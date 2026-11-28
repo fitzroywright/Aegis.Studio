@@ -56,9 +56,9 @@
    const dialog=await showClientQuotes(row.clientId);dialog?.addEventListener('close',()=>changed(),{once:true});return dialog;
   }
   if(a.route==='deposit'){
-   const requests=await json('/api/frontdesk/booking-requests'),request=requests.find(item=>String(item.jobId)===String(row.jobId));
+   const requests=await json('/api/frontdesk/booking-requests'),request=requests.find(item=>String(item.jobId)===String(row.jobId)&&!['Confirmed','Cancelled'].includes(item.status));
    if(!request)throw Error('This job has no Front Desk deposit request. Open the job to review payment requirements.');
-   return openVerifiedDepositForm(request);
+   return openFrontDeskDeposit(request.id,requests);
   }
   if(a.route==='session-plan')return root.studioNavigate('session-plan',{jobId:row.jobId});
   if(a.route==='media')return root.studioNavigate('workspaces',{jobId:row.jobId});

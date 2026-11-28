@@ -12,7 +12,7 @@ namespace Aegis.Studio.Web.FrontDesk;
 
 public sealed record BookingPriceSnapshot(string SessionTypeId,string SessionType,long CatalogRevision,long PriceMinor,long DepositMinor,string Currency,IReadOnlyDictionary<string,int> ResourceRequirements,int SetupBufferMinutes=0,int CleanupBufferMinutes=0);
 public sealed record PendingBookingRequest(Guid WorkspaceId,string ClientName,string ClientEmail,string Title,DateOnly EventDate,decimal RequiredDeposit,string Currency,string? Notes,Guid? ConversationId=null,Guid? ClientId=null,string? ExternalBookingId=null,DateTimeOffset? StartsAtUtc=null,DateTimeOffset? EndsAtUtc=null,string? Location=null,string? ClientPhone=null,string? Destination=null,string BookingSource="FrontDesk",Guid? JobTemplateId=null,Guid[]? SelectedServiceIds=null,BookingPriceSnapshot? PriceSnapshot=null,string? Source=null);
-public sealed record VerifiedDepositRequest(decimal Amount,string Currency,string Provider,string Reference);
+public sealed record VerifiedDepositRequest(decimal Amount,string Currency,string Provider,string Reference,DateOnly? DepositDate=null,string? Notes=null);
 public sealed record FrontDeskRequest(Guid Id,PendingBookingRequest Request,string Status,Guid? JobId,decimal RecordedDeposit,DateTimeOffset CreatedAtUtc,string? IntakeReference=null);
 
 public sealed record GalleryRequestResolution(Guid ClientId,Guid? PublicationId=null,string? Note=null);
@@ -48,6 +48,7 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         string[] sql=[
             "create table if not exists studio_frontdesk_requests(id uuid primary key,workspace_id uuid not null references studio_workspaces(id),payload jsonb not null,status text not null default 'Pending',job_id uuid null references studio_jobs(id),created_by text not null,created_at_utc timestamptz not null default now(),deposit_requested_at_utc timestamptz null)",
             "create table if not exists studio_frontdesk_deposits(id uuid primary key,request_id uuid not null references studio_frontdesk_requests(id),amount numeric(18,2) not null check(amount>0),currency text not null,provider text not null,reference text not null,recorded_by text not null,created_at_utc timestamptz not null default now(),unique(provider,reference))",
+            "alter table studio_frontdesk_deposits add column if not exists deposit_date date, add column if not exists notes text",
             "create index if not exists ix_frontdesk_request_deposits on studio_frontdesk_deposits(request_id)",
             "alter table studio_frontdesk_requests add column if not exists deposit_message_id uuid",
             "drop index if exists ux_frontdesk_external_booking",
@@ -154,17 +155,15 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
     {
         FrontDeskRequestRules.ValidateMoney(payment.Amount,payment.Currency);
         if(string.IsNullOrWhiteSpace(payment.Provider)||payment.Provider.Length>100||string.IsNullOrWhiteSpace(payment.Reference)||payment.Reference.Length>200)throw new ArgumentException("Provider and receipt/reference are required.");
+        if((payment.Notes?.Length??0)>4000)throw new ArgumentException("Deposit notes must be at most 4000 characters.");
         string provider=payment.Provider.Trim().ToLowerInvariant(),reference=payment.Reference.Trim().ToLowerInvariant(),currency=payment.Currency.Trim().ToUpperInvariant();
+        string? notes=string.IsNullOrWhiteSpace(payment.Notes)?null:payment.Notes.Trim();
         using var connection=database.OpenConnection();using var tx=connection.BeginTransaction();
         // Serialize duplicate receipt checks across requests before locking the request.
         Execute(connection,tx,"select pg_advisory_xact_lock(hashtextextended($1,0))",provider+":"+reference);
         FrontDeskRequest current;
         using(var get=new NpgsqlCommand("select r.id,r.payload::text,r.status,r.job_id,greatest(0,coalesce((select sum(d.amount) from studio_frontdesk_deposits d where d.request_id=r.id),0)+coalesce((select sum(e.amount) from studio_financial_events e where e.job_id=r.job_id and e.kind in ('Refund','Reversal')),0)),r.created_at_utc from studio_frontdesk_requests r where r.id=$1 for update",connection,tx))
         {get.Parameters.AddWithValue(id);using var reader=get.ExecuteReader();if(!reader.Read())throw new KeyNotFoundException("Booking request not found.");current=Read(reader);}
-        // Read the total after acquiring the row lock, using a fresh READ COMMITTED snapshot.
-        // A concurrent distinct receipt may have committed while this transaction waited.
-        using(var total=new NpgsqlCommand("select coalesce(sum(amount),0) from studio_frontdesk_deposits where request_id=$1",connection,tx))
-        {total.Parameters.AddWithValue(id);current=current with{RecordedDeposit=Convert.ToDecimal(total.ExecuteScalar())};}
         if(currency!=current.Request.Currency)throw new ArgumentException("Currency must match the booking request.");
         using(var prior=new NpgsqlCommand("select request_id,amount,currency from studio_frontdesk_deposits where provider=$1 and reference=$2",connection,tx))
         {
@@ -172,14 +171,21 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
             if(reader.Read())
             {
                 if(reader.GetGuid(0)!=id || reader.GetDecimal(1)!=payment.Amount || reader.GetString(2)!=currency)throw new ArgumentException("This payment reference was already recorded with different details.");
-                return current;
+                reader.Close();
+                tx.Commit();
+                return GetAll().Single(x=>x.Id==id);
             }
         }
         if(current.Status is "Confirmed" or "Cancelled")throw new ArgumentException("Use Job Billing for payments after confirmation, or resolve the cancelled booking first.");
         Guid depositId=Guid.NewGuid();
-        Execute(connection,tx,"insert into studio_frontdesk_deposits(id,request_id,amount,currency,provider,reference,recorded_by) values($1,$2,$3,$4,$5,$6,$7)",depositId,id,payment.Amount,currency,provider,reference,user);
+        Execute(connection,tx,"insert into studio_frontdesk_deposits(id,request_id,amount,currency,provider,reference,recorded_by,deposit_date,notes) values($1,$2,$3,$4,$5,$6,$7,$8,$9)",depositId,id,payment.Amount,currency,provider,reference,user,(object?)payment.DepositDate??DBNull.Value,(object?)notes??DBNull.Value);
         if(current.JobId is Guid job)
-            Execute(connection,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc) values($1,$2,'Deposit',$3,$4,$5,now()) on conflict(id) do nothing",depositId,job,payment.Amount,currency+" / "+provider+" / "+reference,user);
+        {
+            string ledgerNote=currency+" / "+provider+" / "+reference;
+            if(payment.DepositDate is DateOnly depositDate)ledgerNote+=" / "+depositDate.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+            if(notes is not null)ledgerNote+=" / "+notes;
+            Execute(connection,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc) values($1,$2,'Deposit',$3,$4,$5,now()) on conflict(id) do nothing",depositId,job,payment.Amount,ledgerNote,user);
+        }
         Execute(connection,tx,"update studio_frontdesk_requests set status='AwaitingConfirmation' where id=$1",id);
         tx.Commit();return GetAll().Single(x=>x.Id==id);
     }

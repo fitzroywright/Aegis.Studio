@@ -44,11 +44,21 @@ public sealed class FrontDeskBookingRequestTests
         Assert.NotNull(request.JobId);Assert.Equal(1,fixture.Count("studio_jobs"));
         var partial=store.RecordDeposit(request.Id,new(40,"JMD","Bank","first-receipt"),"frontdesk");
         Assert.Equal(request.JobId,partial.JobId);Assert.Equal(40,partial.RecordedDeposit);
-        var payment=new VerifiedDepositRequest(60,"JMD","Bank","second-receipt");
+        var depositDate=new DateOnly(2026,10,31);
+        var payment=new VerifiedDepositRequest(60,"JMD","Bank","second-receipt",depositDate,"October deposit");
         var results=await Task.WhenAll(Task.Run(()=>store.RecordDeposit(request.Id,payment,"frontdesk")),Task.Run(()=>store.RecordDeposit(request.Id,payment,"frontdesk")));
         Assert.NotNull(results[0].JobId);Assert.Equal(results[0].JobId,results[1].JobId);
         Assert.Equal(1,fixture.Count("studio_jobs"));Assert.Equal(2,fixture.Count("studio_frontdesk_deposits"));Assert.Equal(2,fixture.Count("studio_financial_events"));
         using var connection=fixture.Database.OpenConnection();using var command=new NpgsqlCommand("select status from studio_jobs",connection);Assert.Equal("Pending",command.ExecuteScalar());
+        using(var metadata=new NpgsqlCommand("select d.deposit_date,d.notes,e.note from studio_frontdesk_deposits d join studio_financial_events e on e.id=d.id where d.reference='second-receipt'",connection))
+        using(var reader=metadata.ExecuteReader())
+        {
+            Assert.True(reader.Read());
+            Assert.Equal(depositDate,reader.GetFieldValue<DateOnly>(0));
+            Assert.Equal("October deposit",reader.GetString(1));
+            Assert.Equal("JMD / bank / second-receipt / 2026-10-31 / October deposit",reader.GetString(2));
+            Assert.False(reader.Read());
+        }
         Assert.All(results,x=>Assert.Equal("AwaitingConfirmation",x.Status));
         var other=store.Create(new(fixture.Workspace,"Alex","alex@example.invalid","Second wedding",DateOnly.FromDateTime(DateTime.UtcNow.AddDays(35)),100,"JMD",null),"frontdesk");
         Assert.Throws<ArgumentException>(()=>store.RecordDeposit(other.Id,payment,"frontdesk"));

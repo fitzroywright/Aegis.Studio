@@ -302,7 +302,7 @@ function bindFrontDeskSelection(entry){
  host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
  host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openPendingBookingForm(frontDeskEnquiries.find(e=>e.id===entry.id)).catch(fail));
  host.querySelector('[data-fd-payment]')?.addEventListener('click',()=>launchFrontDeskPos('TakePayment',{jobId:entry.jobId}).catch(fail));
- host.querySelector('[data-fd-deposit]')?.addEventListener('click',()=>openVerifiedDepositForm(entry.request).catch(fail));
+ host.querySelector('[data-fd-deposit]')?.addEventListener('click',()=>openFrontDeskDeposit(entry.request.id));
  host.querySelector('[data-fd-session-plan]')?.addEventListener('click',()=>studioNavigate('session-plan',{jobId:entry.jobId}).catch(fail));
  host.querySelector('[data-fd-edit-client]')?.addEventListener('click',()=>showFrontDeskClients(false,(entry.job||frontDeskDetails.get(String(entry.jobId))?.job)?.clientId||entry.request?.request?.clientId).catch(fail));
  host.querySelector('[data-fd-intake]')?.addEventListener('click',()=>openIntakeDeliveryStatus(entry.conversationId||entry.request?.request?.conversationId).catch(fail));
@@ -486,7 +486,6 @@ async function openPendingBookingForm(enquiry,client){
         }
     };
 }
-function openVerifiedDepositForm(request){return launchFrontDeskPos('RecordDeposit',{bookingId:request.id,jobId:request.jobId});}
 
 async function openFrontDeskClient(jobId) {
     const job = await json('/api/jobs/' + jobId);
