@@ -265,7 +265,10 @@ function renderFrontDesk(selectionOnly=false){
  genericView.querySelector('[data-fd-new-booking]').onclick=()=>window.studioLaunchNewBooking();
  genericView.querySelector('[data-fd-new-client]').onclick=()=>showFrontDeskClients(true).catch(error=>alert(error.message));
  genericView.querySelector('[data-fd-close-register]').onclick=()=>launchFrontDeskPos('CloseRegister').catch(error=>alert(error.message));
- genericView.querySelectorAll('[data-fd-financial-action]').forEach(b=>b.onclick=()=>pickFrontDeskFinancialAction(b.dataset.fdFinancialAction).catch(error=>alert(error.message)));
+ genericView.querySelectorAll('[data-fd-financial-action]').forEach(button=>button.onclick=()=>{
+  const bookingId=entries.find(entry=>String(entry.id)===String(frontDeskSelectedEntry))?.request?.id;
+  pickFrontDeskFinancialAction(button.dataset.fdFinancialAction,bookingId).catch(error=>alert(error.message));
+ });
  genericView.querySelectorAll('[data-fd-arrival]').forEach(b=>b.onclick=()=>{frontDeskArrivalFilter=b.dataset.fdArrival;frontDeskMetricView='';frontDeskTab='today';renderFrontDesk();});
  genericView.querySelectorAll('[data-fd-tab]').forEach(b=>b.onclick=()=>{frontDeskPage=1;frontDeskTab=b.dataset.fdTab;frontDeskAppointmentSort=frontDeskTab==='today'?'time':'received-new';frontDeskMetricView='';frontDeskArrivalFilter='';renderFrontDesk();});
  genericView.querySelectorAll('[data-fd-row-open]').forEach(row=>{const entry=entries.find(e=>String(e.id)===row.dataset.fdRowOpen);const open=()=>{frontDeskSelectedEntry=row.dataset.fdRowOpen;if(frontDeskTab==='all'&&entry?.kind==='enquiry'&&window.StudioNextActions)StudioNextActions.openEnquiry(entry.id).catch(error=>alert(error.message));else if(frontDeskTab==='all'&&entry?.jobId)openFrontDeskJob(entry.jobId).catch(error=>alert(error.message));else renderFrontDesk(true);};row.onclick=event=>{if(!event.target.closest('button'))open();};row.onkeydown=event=>{if(event.target===row&&['Enter',' '].includes(event.key)){event.preventDefault();open();}};row.ondblclick=()=>{if(entry?.jobId&&frontDeskTab!=='all')openFrontDeskJob(entry.jobId).catch(error=>alert(error.message));};const button=row.querySelector('[data-fd-next-open]');if(button)button.onclick=event=>{event.stopPropagation();StudioNextActions.activate(frontDeskNextRow(entry)).catch(error=>alert(error.message));};});

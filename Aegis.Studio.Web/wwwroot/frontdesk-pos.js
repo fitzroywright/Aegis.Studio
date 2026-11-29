@@ -14,19 +14,22 @@ async function launchFrontDeskPos(action,context={}){
 function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
     if(document.body.dataset.studioView!=='frontdesk')throw Error('Financial actions are available from Front Desk.');
     const bookings=requests.filter(b=>!['Confirmed','Cancelled'].includes(b.status));
-    const dialog=studioDialog('Record Deposit',`<form class="subject-form">
-        <label>Amount<input name="amount" type="number" min=".01" max="999999999" step=".01" required autofocus></label>
-        <label>Apply Deposit To<select name="bookingId" required><option value="">Choose a booking…</option>
-        ${bookings.map(b=>`<option value="${esc(b.id)}">${esc(b.request.clientName)} · ${esc(b.request.title)}${b.intakeReference?' · '+esc(b.intakeReference):''}</option>`).join('')}</select></label>
-        <label>Payment Method<select name="method" required><option value="">Choose a payment method…</option><option>Cash</option><option>Card</option><option value="BankTransfer">Bank Transfer</option><option>Other</option></select></label>
-        <label data-reference hidden>Reference Number<input name="reference" maxlength="200" disabled></label>
-        <label>Deposit Date<input name="depositDate" type="date" value="${frontDeskDateKey(new Date())}" required></label>
+    const preselected=bookings.some(b=>b.id===bookingId);
+    const dialog=studioDialog('Record Deposit',`<form class="subject-form fd-deposit-form">
+        <label>Apply Deposit To<select name="bookingId" required ${preselected?'':'autofocus'}><option value="">Choose a booking…</option>
+        ${bookings.map(b=>`<option value="${esc(b.id)}" ${b.id===bookingId?'selected':''}>${esc(b.request.clientName)} · ${esc(b.request.title)}${b.intakeReference?' · '+esc(b.intakeReference):''}</option>`).join('')}</select></label>
+        <div class="fd-deposit-fields">
+            <label>Amount<input name="amount" type="number" min=".01" max="999999999" step=".01" required ${preselected?'autofocus':''}></label>
+            <label>Deposit Date<input name="depositDate" type="date" value="${frontDeskDateKey(new Date())}" required></label>
+        </div>
+        <div class="fd-deposit-fields">
+            <label>Payment Method<select name="method" required><option value="">Choose a payment method…</option><option>Cash</option><option>Card</option><option value="BankTransfer">Bank Transfer</option><option>Other</option></select></label>
+            <label data-reference hidden>Reference Number<input name="reference" maxlength="200" disabled></label>
+        </div>
         <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label>
         <p role="alert" hidden></p>
         <div class="dialog-actions"><button type="button" data-cancel>Cancel</button><button class="primary" type="submit" ${bookings.length?'':'disabled'}>Record Deposit</button></div>
     </form>`);
-    dialog.style.setProperty('--studio-dialog-width','min(460px, calc(100vw - 20px))');
-    dialog.style.setProperty('--studio-dialog-body-padding','12px');
     const form=dialog.querySelector('form');
     const {amount,bookingId:target,method,reference,depositDate,notes}=form.elements;
     const alert=form.querySelector('[role=alert]');
@@ -40,8 +43,7 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
         const due=booking?Math.round((booking.request.requiredDeposit-booking.recordedDeposit)*100)/100:0;
         amount.value=due>0?due:'';
     };
-    if(bookings.some(b=>b.id===bookingId))target.value=bookingId;
-    else if(!bookings.length)showError('No pending bookings.');
+    if(!bookings.length)showError('No pending bookings.');
     suggestAmount();
     target.onchange=suggestAmount;
     method.onchange=()=>{
@@ -100,10 +102,10 @@ async function refreshFrontDeskDeposit(booking){
     }
     if(document.body.dataset.studioView==='frontdesk')renderFrontDeskAfterPayment();
 }
-async function pickFrontDeskFinancialAction(action){
+async function pickFrontDeskFinancialAction(action,bookingId){
     if(document.body.dataset.studioView!=='frontdesk')return alert('Use Front Desk for financial actions.');
     if(action==='CloseRegister')return launchFrontDeskPos(action);
-    if(action==='RecordDeposit')return openFrontDeskDeposit();
+    if(action==='RecordDeposit')return openFrontDeskDeposit(bookingId);
     const jobs=frontDeskJobs.filter(j=>!frontDeskSelectedClientId||j.clientId===frontDeskSelectedClientId);
     const d=studioDialog(action==='TakePayment'?'Take Payment':action==='IssueRefund'?'Issue Refund':'New Sale',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'sale'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><p role="alert"></p></form>`);
     const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(['IssueRefund','ViewReceipt'].includes(action)){await pickFrontDeskSale(action,id);}else{await launchFrontDeskPos(action,{jobId:id});}d.close();}catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
