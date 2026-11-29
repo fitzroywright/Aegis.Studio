@@ -69,7 +69,7 @@
         menu.className='studio-admin-menu studio-reports-menu';
         menu.innerHTML='<summary aria-label="Reports menu"><svg class="studio-navigation-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10m5 10V5m5 15v-8m5 8V8"/><path d="M2 20h20"/></svg>Reports <span aria-hidden="true">⌄</span></summary><div class="studio-admin-popover" aria-label="Reports"></div>';
         const body=menu.querySelector('.studio-admin-popover');
-        for(const [view,label] of [['finance','Finance Reports'],['reports','Management Reports']]){
+        for(const [view,label] of [['finance','Finance Reports'],['reports','Management Reports'],['completed-transactions','Completed Transactions']]){
             const button=document.createElement('button');
             button.type='button';
             button.className='studio-admin-item';
@@ -89,7 +89,7 @@
             const caption=document.createElement('span');
             caption.textContent=label;
             button.append(icon,caption);
-            button.addEventListener('click',()=>{menu.open=false;window.studioNavigate?.(view);});
+            button.addEventListener('click',()=>{menu.open=false;if(view==='completed-transactions'){studioReportActive.finance='completed';window.studioNavigate?.('finance');}else{if(view==='finance')studioReportActive.finance='daily';window.studioNavigate?.(view);}});
             body.append(button);
         }
         menu.addEventListener('keydown',event=>{
