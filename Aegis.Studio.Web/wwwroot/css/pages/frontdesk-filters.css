@@ -186,7 +186,7 @@
 /* Unified reception grid: keep customer details visible with every filter. */
 .fd-unified-work .fd-service-desk{grid-template-columns:minmax(0,1fr) minmax(320px,36%)}
 .fd-unified-work .fd-appointment-list{min-width:0}
-.fd-unified-work .fd-next-table{min-width:765px;table-layout:fixed}
+.fd-unified-work .fd-next-table{min-width:877px;table-layout:fixed}
 .fd-unified-work .sj-job-header{min-width:0;flex-wrap:wrap}
 .fd-unified-work .sj-job-header input{min-width:0;width:100%}
 @media(max-width:900px){.fd-unified-work .fd-service-desk{display:flex;flex-direction:column;overflow:auto}.fd-unified-work .fd-appointment-list{flex:none;max-height:420px}.fd-unified-work .fd-selected-request{flex:none;overflow:visible}}
@@ -216,3 +216,7 @@
 .fd-unified-work .fd-next-table .fd-status-pill{max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:10px;padding:3px 6px;box-sizing:border-box}
 
 .fd-unified-work .fd-next-table td:first-child{white-space:normal;font-size:12px;overflow-wrap:anywhere}
+
+.fd-unified-work .fd-col-due{width:112px}
+.fd-unified-work .fd-next-table td:last-child{white-space:normal;overflow-wrap:anywhere;font-size:11px}
+.fd-unified-work .fd-next-table td:last-child .fd-due-overdue{max-width:100%;box-sizing:border-box;padding:3px 6px}
