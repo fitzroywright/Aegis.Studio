@@ -276,3 +276,7 @@
 .fd-context-panel .fd-money>div:last-child{border-top:1px solid var(--fd-border);margin-top:3px;padding-top:10px}
 .fd-context-panel .fd-money>div:last-child dt{font-weight:700}
 .fd-context-panel .fd-money>div:last-child dd{font-size:17px}
+
+.fd-context-panel .fd-job-title-link{appearance:none;background:none;border:0;border-radius:0;padding:0;margin:0;min-height:0;font:inherit;font-weight:inherit;color:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.fd-context-panel .fd-job-title-link:hover{color:var(--fd-gold,#b98528)}
+.fd-context-panel .fd-job-title-link:focus-visible{outline:2px solid var(--fd-gold,#b98528);outline-offset:3px}
