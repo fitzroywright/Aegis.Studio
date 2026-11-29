@@ -9,6 +9,7 @@
         {view:'session-plan-templates',icon:'i-calendar',label:'Session Plan Templates',parent:'templates'},
         {view:'workflow-automation',icon:'i-grid',label:'Workflow Automation',href:'/admin/workflow-automation'},
         {view:'close-register',icon:'i-pos',label:'Close Register',action:'CloseRegister'},
+        {view:'intake-diagnostics',icon:'i-info',label:'Intake and Email Diagnostics',diagnostics:true},
         {view:'about',icon:'i-info',label:'About',staff:true,separatorBefore:true}
     ];
     function mountMenu(host){
@@ -25,7 +26,7 @@
         for(const entry of entries){
             if(entry.separatorBefore)body.append(separator);
             const button=document.createElement(entry.href?'a':'button');if(entry.href)button.href=entry.href;else button.type='button';button.className='studio-admin-item';const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('class','studio-navigation-icon');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('fill','none');icon.setAttribute('stroke','currentColor');icon.setAttribute('stroke-width','1.6');icon.setAttribute('stroke-linecap','round');icon.setAttribute('stroke-linejoin','round');icon.setAttribute('aria-hidden','true');icon.setAttribute('focusable','false');const use=document.createElementNS('http://www.w3.org/2000/svg','use');use.setAttribute('href','#'+entry.icon);icon.append(use);const label=document.createElement('span');label.textContent=entry.label;button.append(icon,label);button.dataset.studioAdminView=entry.view;button.hidden=!entry.staff;
-            button.onclick=()=>{close();if(entry.action){launchFrontDeskPos(entry.action).catch(error=>alert(error.message));}else if(!entry.href)window.studioNavigate?.(entry.view);};
+            button.onclick=()=>{close();if(entry.diagnostics){window.openIntakeDiagnosticsPicker().catch(error=>alert(error.message));}else if(entry.action){launchFrontDeskPos(entry.action).catch(error=>alert(error.message));}else if(!entry.href)window.studioNavigate?.(entry.view);};
             if(entry.parent==='templates'){if(!templates.parentElement)body.append(templates);templateItems.append(button);}else body.append(button);
             buttons.set(entry.view,button);
         }
