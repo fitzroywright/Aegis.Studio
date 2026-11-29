@@ -304,3 +304,13 @@
 .fd-context-panel .fd-payment-aligned>div>button{box-sizing:border-box;width:100%;height:34px;min-height:34px;padding:5px 8px;font-size:12px;border:1px solid var(--fd-border);border-radius:5px;background:var(--fd-surface);white-space:normal;line-height:1.1}
 .fd-context-panel .fd-payment-extra{display:flex;flex-wrap:wrap;gap:6px}
 @container(max-width:300px){.fd-context-panel .fd-payment-aligned>div{grid-template-columns:minmax(0,0.8fr) minmax(0,1fr) minmax(86px,1fr);gap:6px}.fd-context-panel .fd-payment-aligned>div>button{font-size:11px;padding-inline:3px}.fd-context-panel .fd-payment-aligned dd{font-size:12px}}
+
+/* Match the appointment overview without showing irrelevant appointment or payment fields. */
+.fd-enquiry-panel .fd-context-title{flex-wrap:nowrap;align-items:center}
+.fd-enquiry-panel .fd-context-title h3{flex:1;min-width:0;overflow-wrap:anywhere}
+.fd-enquiry-panel .fd-context-title>.fd-status-pill{flex:0 1 auto;max-width:48%}
+.fd-enquiry-panel .fd-enquiry-body-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,.65fr);gap:12px;align-items:start}
+.fd-enquiry-panel .fd-enquiry-actions{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin:0;min-width:0}
+.fd-enquiry-panel .fd-enquiry-actions>button{flex:0 0 auto;width:100%;min-height:34px;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
+@container(max-width:360px){.fd-enquiry-panel .fd-enquiry-body-layout{grid-template-columns:minmax(0,1fr)}}
+@container(max-width:260px){.fd-enquiry-panel .fd-context-title{flex-wrap:wrap}.fd-enquiry-panel .fd-context-title>.fd-status-pill{max-width:100%}}
