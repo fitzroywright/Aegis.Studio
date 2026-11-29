@@ -19,11 +19,26 @@ window.StudioAttention=(()=>{
   for(const invoice of invoices.filter(item=>item.status==='Overdue'))add({id:'invoice:'+invoice.id,title:'Review overdue invoice — '+(invoice.invoiceNumber||'Invoice'),context:[jobMap.get(String(invoice.jobId))?.title,invoice.dueAtUtc].filter(Boolean).join(' · '),jobId:invoice.jobId,route:invoice.jobId?undefined:'finance'});
   return [...entries.values()];
  }
+ async function intakeConflicts(){
+  let status;let rows;
+  try{rows=await json('/api/frontdesk/intake?received=any',{onResponse:r=>status=r.status});}catch(error){if(status===403)return [];throw error;}
+  const unique=[...new Map((rows||[]).filter(r=>r.conversationId).map(r=>[String(r.conversationId),r])).values()];
+  const items=[];let failed=0;
+  for(let i=0;i<unique.length;i+=6){
+   await Promise.all(unique.slice(i,i+6).map(async row=>{
+    try{const state=await json('/api/intake/'+encodeURIComponent(row.conversationId)+'/status');
+     if(state.rosterConflict)items.push({id:'intake-roster:'+row.conversationId,intakeConversationId:row.conversationId,title:'Review website Session Plan conflict',context:[row.clientName||row.contactName,row.title||row.subject,state.intakeReference].filter(Boolean).join(' · ')});
+    }catch{failed++;}
+   }));
+  }
+  return {items,failed};
+ }
  let pending=null;
  async function load(){
   if(pending)return pending;
   pending=(async()=>{
    const urls=['/api/today/jobs','/api/operations/activities?includeWorkflowDetails=false','/api/production/workload','/api/messages/attention','/api/frontdesk/gallery-access-requests/unresolved','/api/accounts/invoices','/api/crm/tasks?overdue=true'];
+   const conflictsPromise=intakeConflicts().catch(()=>({items:[],failed:1}));
    const results=await Promise.allSettled(urls.map(async(url,index)=>{let status;try{return await json(url,{onResponse:response=>status=response.status});}catch(error){if(index>1&&status===403)return [2,3].includes(index)?{}:[];throw error;}}).concat(window.StudioNextActions?[StudioNextActions.load()]:[]));
    const value=(i,fallback)=>results[i].status==='fulfilled'?results[i].value:fallback;
    let items=project(value(0,[]),value(1,[]),value(2,{}),value(3,{}),Date.now(),value(4,[]),value(5,[]));
@@ -33,7 +48,8 @@ window.StudioAttention=(()=>{
     items=items.filter(item=>!taskIds.has(item.id));
     items.push(...actions.map(row=>({id:'next:'+row.kind+':'+row.entityId,jobId:row.jobId,title:row.action.title+' — '+row.entityTitle,context:[row.action.reason,row.assignedTo||'Unassigned',StudioNextActions.due(row).label,row.waitingReason?'Waiting: '+row.waitingReason:''].filter(Boolean).join(' · '),assignedTo:row.assignedTo,dueAtUtc:row.dueAtUtc,nextAction:row})));
    }
-   return {items,loaded:true,error:results.some(r=>r.status==='rejected')?'Some work could not be loaded. Reopen Needs Attention to retry.':''};
+   const conflicts=await conflictsPromise;items.push(...(conflicts.items||[]));
+   return {items,loaded:true,error:(conflicts.failed||results.some(r=>r.status==='rejected'))?'Some work could not be loaded. Reopen Needs Attention to retry.':''};
   })();try{return await pending;}finally{pending=null;}
  }
  return {load,project};
