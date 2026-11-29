@@ -232,7 +232,7 @@ function mergeJobMessages(teamMessages, clientMessages) {
                 drawer.innerHTML=`<header class="jd-card-heading"><h2 id="job${key}Title">${title}</h2><button type="button" class="jd-link" data-close-drawer aria-label="Close ${title}">×</button></header><div class="jd-footer-drawer-content"></div>`;
                 detailPane.append(drawer);return {get toggle(){return document.querySelector('[data-job-action="activity"]');},drawer,host:drawer.querySelector('.jd-footer-drawer-content')};
             };
-            const activityView=makeDrawer('Activity','Recent Activity');
+            const activityView=makeDrawer('Activity','Activity History');
             const drawerViews=[activityView];
             contents.activity=activityView.host;
 
