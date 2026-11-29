@@ -186,8 +186,9 @@
 /* Unified reception grid: keep customer details visible with every filter. */
 .fd-unified-work .fd-service-desk{grid-template-columns:minmax(0,1fr) minmax(320px,36%)}
 .fd-unified-work .fd-appointment-list{min-width:0}
-.fd-unified-work .fd-next-table{min-width:760px;table-layout:auto}
-.fd-unified-work .sj-job-header{min-width:180px}
+.fd-unified-work .fd-next-table{min-width:640px;table-layout:fixed}
+.fd-unified-work .sj-job-header{min-width:0;flex-wrap:wrap}
+.fd-unified-work .sj-job-header input{min-width:0;width:100%}
 @media(max-width:900px){.fd-unified-work .fd-service-desk{display:flex;flex-direction:column;overflow:auto}.fd-unified-work .fd-appointment-list{flex:none;max-height:420px}.fd-unified-work .fd-selected-request{flex:none;overflow:visible}}
 
 .fd-unified-work .fd-appointment-list>header{flex-wrap:wrap;justify-content:flex-start}
@@ -202,3 +203,14 @@
 .fd-next-table th .fd-sort-header:hover{text-decoration:underline}
 .fd-next-table th .fd-sort-header:focus-visible{outline:2px solid #ffbc6d;outline-offset:2px;border-radius:2px}
 .fd-next-table th .fd-sort-header span{font-size:12px;opacity:.85}
+
+/* Keep categorical columns narrow; client details take remaining space. */
+.fd-unified-work .fd-col-type{width:88px}
+.fd-unified-work .fd-col-source{width:85px}
+.fd-unified-work .fd-col-status{width:110px}
+.fd-unified-work .fd-col-received{width:112px}
+.fd-unified-work .fd-col-client{width:auto}
+.fd-unified-work .fd-next-table :is(th,td):is(:nth-child(1),:nth-child(4),:nth-child(5)){padding-inline:5px}
+.fd-unified-work .fd-next-table :is(td):is(:nth-child(1),:nth-child(4),:nth-child(5)){white-space:normal;overflow-wrap:anywhere;font-size:11px}
+.fd-unified-work .fd-next-table th :is(.sj-column-filter,.sj-column-filter select){width:100%;min-width:0;max-width:100%}
+.fd-unified-work .fd-next-table .fd-status-pill{max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:10px;padding:3px 6px;box-sizing:border-box}
