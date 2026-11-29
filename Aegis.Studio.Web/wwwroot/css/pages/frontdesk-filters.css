@@ -280,3 +280,17 @@
 .fd-context-panel .fd-job-title-link{appearance:none;background:none;border:0;border-radius:0;padding:0;margin:0;min-height:0;font:inherit;font-weight:inherit;color:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .fd-context-panel .fd-job-title-link:hover{color:var(--fd-gold,#b98528)}
 .fd-context-panel .fd-job-title-link:focus-visible{outline:2px solid var(--fd-gold,#b98528);outline-offset:3px}
+
+/* Compact three-column appointment overview below the job title and status. */
+.fd-appointment-panel .fd-context-title{flex-wrap:nowrap;align-items:center}
+.fd-appointment-panel .fd-context-title h3{flex:1;min-width:0;overflow-wrap:anywhere}
+.fd-appointment-panel .fd-context-title>.fd-status-pill{flex:0 1 auto;max-width:48%}
+.fd-appointment-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr);gap:12px;align-items:start;margin-top:4px}
+.fd-appointment-column{min-width:0;display:flex;flex-direction:column;gap:8px}
+.fd-appointment-column+.fd-appointment-column{border-left:1px solid var(--fd-border);padding-left:12px}
+.fd-appointment-column .fd-context-facts{grid-template-columns:minmax(0,1fr);gap:8px}
+.fd-appointment-action [data-fd-selected-next],.fd-appointment-action .studio-next-action,.fd-appointment-action .studio-next-main,.fd-appointment-action .studio-next-meta{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.fd-appointment-action .studio-next-action{display:flex;flex-direction:column;gap:5px}
+.fd-appointment-action .studio-next-link,.fd-appointment-action .studio-next-edit{white-space:normal;text-align:left;overflow-wrap:anywhere}
+@container(max-width:420px){.fd-appointment-columns{grid-template-columns:repeat(2,minmax(0,1fr))}.fd-appointment-column.fd-appointment-action{grid-column:1/-1;border-left:0;border-top:1px solid var(--fd-border);padding:8px 0 0}.fd-appointment-action .fd-context-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container(max-width:260px){.fd-appointment-columns{grid-template-columns:minmax(0,1fr)}.fd-appointment-column+.fd-appointment-column{border-left:0;padding-left:0}.fd-appointment-panel .fd-context-title{flex-wrap:wrap}.fd-appointment-panel .fd-context-title>.fd-status-pill{max-width:100%}}
