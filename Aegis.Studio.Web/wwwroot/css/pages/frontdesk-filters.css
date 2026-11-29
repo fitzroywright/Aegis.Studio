@@ -266,3 +266,13 @@
 .fd-context-panel .fd-production-context:not([open]){display:block}
 .fd-context-panel .fd-production-context .fd-context-facts{padding-top:10px}
 @container(max-width:320px){.fd-context-facts{grid-template-columns:1fr}.fd-context-panel .fd-customer-actions>button{flex:1 1 100%}}
+
+/* Payment summary reads top-to-bottom like a compact account statement. */
+.fd-context-panel .fd-money{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:4px 0}
+.fd-context-panel .fd-money>div{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:7px 0;min-width:0}
+.fd-context-panel .fd-money>div+div{border-left:0;padding-left:0}
+.fd-context-panel .fd-money dt{margin:0;font-size:12px}
+.fd-context-panel .fd-money dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.fd-context-panel .fd-money>div:last-child{border-top:1px solid var(--fd-border);margin-top:3px;padding-top:10px}
+.fd-context-panel .fd-money>div:last-child dt{font-weight:700}
+.fd-context-panel .fd-money>div:last-child dd{font-size:17px}
