@@ -295,9 +295,12 @@
 @container(max-width:420px){.fd-appointment-columns{grid-template-columns:repeat(2,minmax(0,1fr))}.fd-appointment-column.fd-appointment-action{grid-column:1/-1;border-left:0;border-top:1px solid var(--fd-border);padding:8px 0 0}.fd-appointment-action .fd-context-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container(max-width:260px){.fd-appointment-columns{grid-template-columns:minmax(0,1fr)}.fd-appointment-column+.fd-appointment-column{border-left:0;padding-left:0}.fd-appointment-panel .fd-context-title{flex-wrap:wrap}.fd-appointment-panel .fd-context-title>.fd-status-pill{max-width:100%}}
 
-/* Payment figures and actions read as two adjacent vertical columns. */
-.fd-context-panel .fd-payment-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,0.65fr);gap:16px;align-items:start}
-.fd-context-panel .fd-payment-amounts{min-width:0}
-.fd-context-panel .fd-payment-actions{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin:4px 0 0;min-width:0}
-.fd-context-panel .fd-payment-actions>button{flex:0 0 auto;width:100%;min-height:34px;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
-@container(max-width:300px){.fd-context-panel .fd-payment-columns{grid-template-columns:minmax(0,1fr);gap:8px}}
+/* Align amounts and actions on the same three rows. */
+.fd-context-panel .fd-money.fd-payment-aligned{gap:4px}
+.fd-context-panel .fd-payment-aligned>div{display:grid;grid-template-columns:minmax(0,0.7fr) minmax(0,1fr) minmax(110px,1fr);gap:12px;align-items:center;padding:0;min-height:34px}
+.fd-context-panel .fd-payment-aligned dt,.fd-context-panel .fd-payment-aligned dd{margin:0;min-width:0}
+.fd-context-panel .fd-payment-aligned dd{text-align:left}
+.fd-context-panel .fd-payment-aligned>div:last-child{border-top:1px solid var(--fd-border);padding-top:6px;margin-top:2px}
+.fd-context-panel .fd-payment-aligned>div>button{box-sizing:border-box;width:100%;height:34px;min-height:34px;padding:5px 8px;font-size:12px;border:1px solid var(--fd-border);border-radius:5px;background:var(--fd-surface);white-space:normal;line-height:1.1}
+.fd-context-panel .fd-payment-extra{display:flex;flex-wrap:wrap;gap:6px}
+@container(max-width:300px){.fd-context-panel .fd-payment-aligned>div{grid-template-columns:minmax(0,0.8fr) minmax(0,1fr) minmax(86px,1fr);gap:6px}.fd-context-panel .fd-payment-aligned>div>button{font-size:11px;padding-inline:3px}.fd-context-panel .fd-payment-aligned dd{font-size:12px}}
