@@ -220,3 +220,18 @@
 .fd-unified-work .fd-col-due{width:112px}
 .fd-unified-work .fd-next-table td:last-child{white-space:normal;overflow-wrap:anywhere;font-size:11px}
 .fd-unified-work .fd-next-table td:last-child .fd-due-overdue{max-width:100%;box-sizing:border-box;padding:3px 6px}
+
+/* One toolbar, aligned with the grid edges. */
+.fd-unified-work .fd-appointment-list>header.fd-grid-toolbar{--fd-toolbar-button-height:34px;display:flex;flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:12px;padding:14px 24px 10px;overflow-x:auto;flex:none}
+.fd-grid-toolbar .fd-new-actions{flex:0 0 auto;gap:8px}
+.fd-grid-toolbar .fd-grid-date-tools{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto;flex:0 0 auto}
+.fd-grid-toolbar .fd-date[hidden]{display:none}
+.fd-grid-toolbar .fd-date{min-height:var(--fd-toolbar-button-height);white-space:nowrap}
+.fd-grid-toolbar .fd-received-calendar.mw-today-calendar-tools{flex-wrap:nowrap;gap:6px}
+.fd-grid-toolbar .mw-calendar-view-switch,.fd-grid-toolbar .mw-day-nav{display:flex;align-items:center;gap:0;padding:0;height:var(--fd-toolbar-button-height);box-sizing:border-box;white-space:nowrap}
+.fd-grid-toolbar .fd-new-actions>button,.fd-grid-toolbar .mw-calendar-view-switch>button,.fd-grid-toolbar .mw-day-nav button{box-sizing:border-box;height:var(--fd-toolbar-button-height);min-height:var(--fd-toolbar-button-height);max-height:var(--fd-toolbar-button-height);padding:0 10px;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;font-size:12px;line-height:1}
+.fd-grid-toolbar .mw-calendar-view-switch>button.active{background:#234c73;color:#fff;border-color:#234c73}
+.fd-grid-toolbar .mw-calendar-control{position:relative;display:inline-flex;align-items:center;height:var(--fd-toolbar-button-height)}
+.fd-grid-toolbar input[data-fd-received-anchor]{position:absolute;left:0;bottom:0;width:1px;height:1px;min-width:0;min-height:0;padding:0;margin:0;border:0;opacity:0;pointer-events:none}
+.fd-grid-toolbar .mw-day-nav .mw-day-step,.fd-grid-toolbar .mw-day-nav .mw-calendar-trigger{width:34px;min-width:34px;padding:0}
+@media(max-width:760px){.fd-unified-work .fd-appointment-list>header.fd-grid-toolbar{gap:8px;padding-inline:12px}}
