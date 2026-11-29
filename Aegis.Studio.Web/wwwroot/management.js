@@ -110,6 +110,7 @@ const studioReportLayouts={
   ['daily','Daily Finance',['Daily Finance Report']],
   ['overview','Financial Overview',['Net receipts over time','Payment methods','Transaction mix']],
   ['transactions','Transactions',['Transactions — search, filter and export']],
+  ['completed','Completed Transactions',['Completed Transactions']],
   ['receivables','Receivables',['Outstanding by job','Receivables and contractual credit']],
   ['invoices','Invoices',['Invoice status','Invoices']]
  ],
@@ -249,6 +250,35 @@ function studioMountDailyFinance(jobs,workspaces){
  render();
 }
 
+
+function studioMountCompletedTransactions(jobs,workspaces){
+ const host=genericView.querySelector('[data-completed-transactions]');if(!host)return;
+ const today=studioJamaicaDate(new Date()),fromDefault=studioJamaicaDate(new Date(Date.now()-30*86400000));
+ const names=new Map((workspaces||[]).map(w=>[String(w.id),w.name]));
+ const records=(jobs||[]).flatMap(job=>(job.financialEvents||[]).filter(e=>studioReceiptKinds.test(e.kind||'')).map(e=>({...e,jobId:job.id,client:job.clientName||'',title:job.title||'',location:names.get(String(job.workspaceId))||'Not recorded',method:e.paymentMethod||'Not recorded',cashier:e.recordedBy||'Not recorded',date:studioJamaicaDate(e.createdAt||e.createdAtUtc)})));
+ const options=(key,label)=>'<option value="">All '+label+'</option>'+[...new Set(records.map(e=>e[key]))].sort((a,b)=>a.localeCompare(b)).map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('');
+ host.innerHTML='<div class="studio-daily-finance-tools"><label>From<input type="date" data-ct-from value="'+fromDefault+'" max="'+today+'"></label><label>Through<input type="date" data-ct-to value="'+today+'" max="'+today+'"></label><label>Location / workspace<select data-ct-location>'+options('location','locations')+'</select></label><label>Cashier<select data-ct-cashier>'+options('cashier','cashiers')+'</select></label><label>Payment method<select data-ct-method>'+options('method','methods')+'</select></label><label>Search<input type="search" data-ct-search placeholder="Client, job or reference"></label><button type="button" data-ct-export>Export CSV</button></div><div data-ct-result></div><p class="studio-report-disclaimer">Recorded payment, deposit, refund, reversal and POS financial events for accessible jobs. Location is the job workspace, not a verified terminal location. Cashier is the recorded-by value. Not a certified register reconciliation.</p>';
+ const get=k=>host.querySelector('[data-ct-'+k+']'),pageSize=100;let page=1,filtered=[];
+ function render(){
+  const from=get('from').value,to=get('to').value,term=get('search').value.trim().toLowerCase();
+  if(from&&to&&from>to){get('result').innerHTML='<p role="alert">From date must not be after Through date.</p>';filtered=[];return;}
+  filtered=records.filter(e=>e.date&&(!from||e.date>=from)&&(!to||e.date<=to)&&['location','cashier','method'].every(k=>!get(k).value||e[k]===get(k).value)&&(!term||[e.client,e.title,e.note,e.id,e.jobId].join(' ').toLowerCase().includes(term))).sort((a,b)=>new Date(b.createdAt||b.createdAtUtc)-new Date(a.createdAt||a.createdAtUtc));
+  const pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.min(page,pages);
+  const rows=filtered.slice((page-1)*pageSize,page*pageSize);
+  const total=filtered.reduce((n,e)=>n+studioReportNumber(e.amount),0);
+  get('result').innerHTML=studioReportStrip([['Transactions',filtered.length],['Net receipts',money(total)]])+studioReportTable(['Date / time (Jamaica)','Client / job','Location / workspace','Type','Payment method','Cashier','Amount'],rows.map(e=>'<tr><td>'+esc(new Date(e.createdAt||e.createdAtUtc).toLocaleString('en-JM',{timeZone:'America/Jamaica'}))+'</td><td><button type="button" data-open-job="'+esc(e.jobId)+'">'+esc(e.client||e.title)+'</button><small class="studio-report-secondary">'+esc(e.title)+'</small></td><td>'+esc(e.location)+'</td><td>'+esc(e.kind)+'</td><td>'+esc(e.method)+'</td><td>'+esc(e.cashier)+'</td><td>'+esc(money(e.amount))+'</td></tr>'))+'<div class="studio-daily-finance-tools"><button type="button" data-ct-prev '+(page<=1?'disabled':'')+'>Previous</button><span>Page '+page+' of '+pages+'</span><button type="button" data-ct-next '+(page>=pages?'disabled':'')+'>Next</button></div>';
+  get('result').querySelectorAll('[data-open-job]').forEach(b=>b.onclick=()=>openWorkspaceJob(b.dataset.openJob).catch(e=>alert(e.message)));
+  get('prev').onclick=()=>{page--;render();};get('next').onclick=()=>{page++;render();};
+ }
+ for(const k of ['from','to','location','cashier','method','search'])get(k).addEventListener(k==='search'?'input':'change',()=>{page=1;render();});
+ get('export').onclick=()=>{
+  const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+  const rows=[['Timestamp','Client','Job','Location / workspace','Type','Payment method','Cashier','Amount (JMD)','Note'],...filtered.map(e=>[e.createdAt||e.createdAtUtc,e.client,e.title,e.location,e.kind,e.method,e.cashier,e.amount,e.note])];
+  const url=URL.createObjectURL(new Blob([rows.map(row=>row.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='studio-completed-transactions.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ };
+ render();
+}
+
 async function showAccounts(){
     const current=StudioPage.begin('finance');
     conversationView.classList.add('hidden');genericView.classList.remove('hidden');
@@ -269,12 +299,14 @@ async function showAccounts(){
       </div>
       ${window.studioWorkflowCapabilities?.finance?studioReportPanel('Receivables and contractual credit',studioReportTable(['Job / client','Stage','Release','Balance'],receivables.map(x=>`<tr><td><button type="button" data-open-job="${esc(x.jobId)}">${esc(x.title)} · ${esc(x.client)}</button></td><td>${esc(x.stage)}</td><td>${x.decision.authorized?'Authorized':'Held'}</td><td>${esc(money(x.decision.balance))}</td></tr>`))):''}
       ${studioReportPanel('Daily Finance Report','<div data-daily-finance></div>','Date-based operational register')}
+      ${studioReportPanel('Completed Transactions','<div data-completed-transactions></div>','Recorded receipts and refunds')}
       ${studioReportPanel('Transactions — search, filter and export','<div data-finance-filter></div><div data-finance-results></div>','Up to 100 displayed; export includes all matches')}
       ${studioReportPanel('Invoices',studioReportTable(['Invoice','Client','Status','Amount','Actions'],data.invoices.map(i=>`<tr><td><button data-open-job="${esc(i.jobId)}">${esc(i.invoiceNumber)}</button></td><td>${esc(i.clientName)}</td><td>${esc(i.status)}</td><td>${esc(money(i.totalAmount))}</td><td>${i.status==='Draft'?`<button onclick="setInvoiceStatus('${i.id}','Issued')">Issue</button>`:''} <button onclick="issueClientPortal('${i.jobId}')">Client Portal</button></td></tr>`)))}
     </div>`});
     StudioPage.bind(genericView,current);
     studioOrganizeReports('finance');
     studioMountDailyFinance(data.jobs,data.workspaces);
+    studioMountCompletedTransactions(data.jobs,data.workspaces);
     studioBindOperations(data,showAccounts);
     const controls=StudioPage.query(genericView,'[data-finance-filter]'),results=StudioPage.query(genericView,'[data-finance-results]');
     controls.innerHTML=`<label>Find transaction<input data-finance-search type="search" placeholder="Client, job, reference or cashier"></label><label>From<input type="date" data-finance-from value="${data.start.toISOString().slice(0,10)}"></label><label>Through<input type="date" data-finance-to value="${data.now.toISOString().slice(0,10)}"></label><label>Workspace<select data-finance-workspace><option value="">All workspaces</option>${data.workspaces.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label><label>Type<select data-finance-kind><option value="">All types</option>${[...new Set(data.transactions.map(e=>e.kind))].map(k=>`<option>${esc(k)}</option>`).join('')}</select></label><label>Method<select data-finance-method><option value="">All methods</option>${[...new Set(data.receipts.map(e=>e.paymentMethod||'Unrecorded'))].map(k=>`<option>${esc(k)}</option>`).join('')}</select></label><button data-export-filter>Export matching</button><p data-reconcile></p>`;
