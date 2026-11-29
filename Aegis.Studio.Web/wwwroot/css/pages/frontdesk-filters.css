@@ -197,3 +197,8 @@
 .fd-received-calendar .mw-day-current{white-space:nowrap}
 .fd-received-clear{padding:4px 8px;border:1px solid var(--fd-border);border-radius:5px;background:var(--fd-surface);color:inherit;font-size:11px;white-space:nowrap}
 .fd-received-clear[aria-pressed=true]{font-weight:700}
+
+.fd-next-table th .fd-sort-header{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer;text-align:left;flex-shrink:0}
+.fd-next-table th .fd-sort-header:hover{text-decoration:underline}
+.fd-next-table th .fd-sort-header:focus-visible{outline:2px solid #ffbc6d;outline-offset:2px;border-radius:2px}
+.fd-next-table th .fd-sort-header span{font-size:12px;opacity:.85}
