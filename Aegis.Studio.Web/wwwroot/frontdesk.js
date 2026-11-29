@@ -401,13 +401,13 @@ function bindFrontDeskSelection(entry){
  host.querySelector('[data-fd-issue-refund]')?.addEventListener('click',()=>pickFrontDeskSale('IssueRefund',entry.jobId).catch(fail));
  host.querySelector('[data-fd-deposit]')?.addEventListener('click',()=>openFrontDeskDeposit(entry.request.id));
  host.querySelector('[data-fd-session-plan]')?.addEventListener('click',()=>studioNavigate('session-plan',{jobId:entry.jobId}).catch(fail));
- host.querySelector('[data-fd-edit-client]')?.addEventListener('click',()=>showFrontDeskClients(false,(entry.job||frontDeskDetails.get(String(entry.jobId))?.job)?.clientId||entry.request?.request?.clientId).catch(fail));
+ host.querySelector('[data-fd-edit-client]')?.addEventListener('click',()=>editFrontDeskCustomer(frontDeskDetails.get(String(entry.jobId))?.job?.clientId||entry.job?.clientId||entry.request?.request?.clientId).catch(error=>{if(host.isConnected)fail(error);else alert(error.message);}));
 
  host.querySelector('[data-fd-check-in]')?.addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{await json('/api/frontdesk/jobs/'+encodeURIComponent(entry.jobId)+'/check-in',{method:'POST'});frontDeskDetails.delete(String(entry.jobId));await showFrontDesk({workspaceId:frontDeskDashboardWorkspace});}catch(error){fail(error);button.disabled=false;}});
  host.querySelector('[data-fd-confirm]')?.addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{if(!entry.jobId)throw Error('This request has no linked job.');const workflow=await json('/api/jobs/'+entry.jobId+'/workflow-graph');await json('/api/jobs/'+entry.jobId+'/workflow-graph/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'confirm-booking',expectedRevision:workflow.revision,operationId:crypto.randomUUID(),reason:''})});frontDeskDetails.delete(String(entry.jobId));await showFrontDesk({workspaceId:frontDeskDashboardWorkspace});}catch(error){fail(error);button.disabled=false;}});
  host.querySelector('[data-fd-deposit-request]')?.addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{const channels=await json('/api/frontdesk/deposit-delivery-channels');if(!channels.length)throw Error('No deposit delivery channel is configured.');const channel=channels.length===1?channels[0]:prompt('Delivery channel: '+channels.join(' or '),channels[0]);if(!channel)return;if(!channels.includes(channel))throw Error('Choose a configured channel.');await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-requested?channel='+encodeURIComponent(channel),{method:'POST'});fail(Error('Deposit request queued. Check delivery status for acceptance.'));}catch(error){fail(error);}finally{button.disabled=false;}});
  host.querySelector('[data-fd-deposit-delivery]')?.addEventListener('click',async()=>{try{const value=await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-delivery');fail(Error((value.channel||'Delivery')+': '+value.state+(value.lastError?' · '+value.lastError:'')));}catch(error){fail(error);}});
- host.querySelector('[data-fd-edit-enquiry-client]')?.addEventListener('click',()=>showFrontDeskClients(false,frontDeskNextRow(entry)?.clientId||frontDeskDetails.get('enquiry:'+entry.id)?.conversation?.clientId).catch(fail));
+ host.querySelector('[data-fd-edit-enquiry-client]')?.addEventListener('click',()=>editFrontDeskCustomer(frontDeskNextRow(entry)?.clientId||frontDeskDetails.get('enquiry:'+entry.id)?.conversation?.clientId).catch(error=>{if(host.isConnected)fail(error);else alert(error.message);}));
 
  host.querySelector('[data-fd-add-note]')?.addEventListener('click',()=>frontDeskAddContextNote(entry).catch(fail));
  host.querySelector('[data-fd-detail-retry]')?.addEventListener('click',()=>{frontDeskDetails.delete(String(entry.jobId));loadFrontDeskSelectedDetails(entry);});
@@ -649,6 +649,11 @@ async function notifyFrontDeskTeam(jobId) {
 
 loadFrontDeskRole();
 
+async function editFrontDeskCustomer(clientId){
+ if(!clientId)throw Error('This record has no linked customer.');
+ await showFrontDeskClients(false,clientId);
+ await window.StudioClients.editClient(clientId);
+}
 async function showFrontDeskClients(openNew=false,selectedClientId=null){
  await window.studioNavigate('clients',{clientId:selectedClientId||undefined});
  if(openNew)await window.StudioClients.newClient();
