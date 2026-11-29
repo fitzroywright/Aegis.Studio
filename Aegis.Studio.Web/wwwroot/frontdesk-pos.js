@@ -4,7 +4,7 @@ function authorizeFrontDeskPos(action,context){
     return json('/api/frontdesk/pos/launch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...context})});
 }
 async function launchFrontDeskPos(action,context={}){
-    if(document.body.dataset.studioView!=='frontdesk')throw Error('Financial actions are available from Front Desk.');
+    if(action!=='CloseRegister'&&document.body.dataset.studioView!=='frontdesk')throw Error('Financial actions are available from Front Desk.');
     const reusable=frontDeskPosWindow&&!frontDeskPosWindow.closed&&!frontDeskPosWindow.studioPosDirty;
     const target=reusable?frontDeskPosWindow:window.open('about:blank',`StudioPos-${crypto.randomUUID()}`,`popup=yes,width=${screen.availWidth},height=${screen.availHeight},left=0,top=0`);
     if(!target)throw Error('Allow popups for Studio to open this financial operation.');
