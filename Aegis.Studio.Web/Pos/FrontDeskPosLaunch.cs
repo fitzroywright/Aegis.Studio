@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Production;
 using Aegis.Studio.Web.Workflow;
@@ -12,17 +13,31 @@ public sealed record PosLaunch(Guid Token, string Action, Guid? JobId, Guid? Boo
 public static class FrontDeskPosLaunch
 {
     public static readonly string[] Actions = ["NewSale", "TakePayment", "RecordDeposit", "IssueRefund", "ViewReceipt", "CloseRegister"];
-    public static bool Matches(PosLaunch launch,string path,StudioPosStore? pos=null)
+    public static bool CanRefundWalkIn(ClaimsPrincipal user, WorkflowStore workflow) =>
+        user.IsInRole("Administrator") || workflow.IsOperations(user);
+
+    public static bool Matches(PosLaunch launch, string path, StudioPosStore? pos = null)
+        => MatchesSale(launch, path, id => pos?.Get(id));
+
+    internal static bool MatchesSale(PosLaunch launch, string path, Func<Guid, Aegis.Pos.Core.Sale?> findSale)
     {
-        path=path.ToLowerInvariant();
+        path = path.TrimEnd('/').ToLowerInvariant();
+        if (path == "/api/pos/sales") return launch.Action == "NewSale" && launch.JobId is null;
         if(path.StartsWith("/api/pos/register/"))return launch.Action=="CloseRegister";
         if(path.StartsWith("/api/frontdesk/booking-requests/"))return launch.Action=="RecordDeposit"&&launch.BookingId.HasValue&&path== $"/api/frontdesk/booking-requests/{launch.BookingId:D}/deposits";
         if(path.StartsWith("/api/jobs/"))return launch.Action is "NewSale" or "TakePayment"&&launch.JobId.HasValue&&path==$"/api/jobs/{launch.JobId:D}/pos/sales";
-        if(Aegis.Studio.Web.Operations.SensitiveRouteAuthorization.TryParsePosSalePath(path,out var saleId,out var operation))
+        if(SensitiveRouteAuthorization.TryParsePosSalePath(path,out var saleId,out var operation))
         {
             if(launch.Action=="IssueRefund")return saleId==launch.SaleId&&operation is "refunds" or "refunds/hardened";
             if(launch.Action is "NewSale" or "TakePayment" && operation is "complete" or "void")
-                return pos?.Get(saleId)?.ReferenceId==launch.JobId?.ToString("D");
+            {
+                var sale = findSale(saleId);
+                if (sale is null) return false;
+                return launch.JobId is Guid jobId
+                    ? StudioPosStore.GetJobId(sale) == jobId
+                    : launch.Action == "NewSale" && sale.ReferenceType == StudioPosStore.WalkInReferenceType
+                        && sale.ReferenceId == StudioPosStore.WalkInReference(launch.Token);
+            }
         }
         return false;
     }
@@ -34,20 +49,25 @@ public static class FrontDeskPosLaunch
         {
             if (!workflow.IsFrontDesk(user)) return Results.Forbid();
             if (!Actions.Contains(request.Action)) throw new ArgumentException("Choose a Front Desk financial action.");
-            if (request.Action is "NewSale" or "TakePayment" && request.JobId is null) throw new ArgumentException("Choose a Job.");
+            if (request.Action == "TakePayment" && request.JobId is null) throw new ArgumentException("Choose a Job.");
             if (request.Action == "RecordDeposit" && request.BookingId is null) throw new ArgumentException("Choose a booking.");
             if (request.Action is "IssueRefund" or "ViewReceipt" && request.SaleId is null) throw new ArgumentException("Choose a sale.");
             Guid? job = request.JobId;
+            if (request.Action is "NewSale" or "TakePayment" && job is Guid jobId
+                && !app.Services.GetRequiredService<JobAccessService>().HasPermission(user, jobId, "UsePos"))
+                return Results.Forbid();
             if (request.SaleId is Guid saleId)
             {
                 var sale = app.Services.GetRequiredService<StudioPosStore>().Get(saleId) ?? throw new KeyNotFoundException();
-                job = Guid.Parse(sale.ReferenceId);
+                job = StudioPosStore.GetJobId(sale);
+                if (request.Action == "IssueRefund" && job is null && !CanRefundWalkIn(user, workflow))
+                    return Results.Forbid();
             }
             var launch = new PosLaunch(Guid.NewGuid(), request.Action, job, request.BookingId, request.SaleId, WorkflowStore.Name(user));
             using var c = database.OpenConnection();
             Execute(c, null, "delete from studio_pos_launches where expires_at<now()");
             Execute(c, null, "insert into studio_pos_launches(token,action,job_id,booking_id,sale_id,actor,expires_at) values($1,$2,$3,$4,$5,$6,now()+interval '12 hours')", launch.Token, launch.Action, launch.JobId, launch.BookingId, launch.SaleId, launch.Actor);
-            return Results.Ok(new { launch.Token, url = $"/pos-window.html?launch={launch.Token:D}" });
+            return Results.Ok(new { launch.Token, url = launch.Action == "NewSale" ? null : $"/pos-window.html?launch={launch.Token:D}" });
         })).RequireAuthorization();
         app.MapGet("/api/frontdesk/pos/launch/{token:guid}", (Guid token, ClaimsPrincipal user, WorkflowStore workflow, StudioDatabase database) =>
         {
@@ -59,9 +79,9 @@ public static class FrontDeskPosLaunch
         // An unguessable, actor-bound launch context is required for every POS mutation.
         app.Use(async (context, next) =>
         {
-            string path = (context.Request.Path.Value ?? "").ToLowerInvariant();
+            string path = (context.Request.Path.Value ?? "").TrimEnd('/').ToLowerInvariant();
             bool financialWrite = !HttpMethods.IsGet(context.Request.Method) &&
-                (path.StartsWith("/api/pos/sales/") || path.StartsWith("/api/pos/register/") ||
+                (path == "/api/pos/sales" || path.StartsWith("/api/pos/sales/") || path.StartsWith("/api/pos/register/") ||
                  (path.StartsWith("/api/jobs/") && path.EndsWith("/pos/sales")) ||
                  (path.StartsWith("/api/frontdesk/booking-requests/") && path.EndsWith("/deposits")));
             if (financialWrite)
@@ -77,7 +97,7 @@ public static class FrontDeskPosLaunch
                 var launch=new PosLaunch(token,r.GetString(0),r.IsDBNull(1)?null:r.GetGuid(1),r.IsDBNull(2)?null:r.GetGuid(2),r.IsDBNull(3)?null:r.GetGuid(3),WorkflowStore.Name(context.User));
                 r.Close();
                 if(!Matches(launch,path,context.RequestServices.GetRequiredService<StudioPosStore>())){context.Response.StatusCode=403;return;}
-                context.Items["StudioPosAction"]=launch.Action;
+                context.Items[typeof(PosLaunch)] = launch;
             }
             await next();
         });

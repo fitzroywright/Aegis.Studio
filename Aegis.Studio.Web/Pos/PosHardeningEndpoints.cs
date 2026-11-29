@@ -3,6 +3,7 @@ using Aegis.Pos.Core;
 using Aegis.Studio.Web.Configuration;
 using Aegis.Studio.Web.Diagnostics;
 using Aegis.Studio.Web.Operations;
+using Aegis.Studio.Web.Workflow;
 using Microsoft.AspNetCore.Authorization;
 
 namespace Aegis.Studio.Web.Pos;
@@ -33,6 +34,13 @@ public static class PosHardeningEndpoints
         app.MapStudioEngineeringDiagnostics();
 
         app.MapGet("/api/pos/catalog", (PosCatalogStore catalog) => Results.Ok(catalog.GetAll()));
+
+        app.MapGet("/api/pos/sales/walk-in", (int? offset, ClaimsPrincipal user, WorkflowStore workflow, StudioPosStore pos) =>
+        {
+            if (!workflow.IsFrontDesk(user)) return Results.Forbid();
+            var sales = pos.GetCompletedWalkInSales(Math.Max(0, offset ?? 0));
+            return Results.Ok(new { sales = sales.Take(50), hasMore = sales.Count > 50, canRefund = FrontDeskPosLaunch.CanRefundWalkIn(user, workflow) });
+        }).RequireAuthorization();
 
         RouteGroupBuilder catalogAdmin = app.MapGroup("/api/admin/pos/catalog")
             .RequireAuthorization(new AuthorizeAttribute { Roles = "Administrator" });
@@ -82,10 +90,9 @@ public static class PosHardeningEndpoints
             {
                 return Results.NotFound();
             }
-            if (!Guid.TryParse(sale.ReferenceId, out Guid jobId) || studio.GetJob(jobId) is not StudioJob job)
-            {
-                return Results.NotFound();
-            }
+            Guid? jobId = StudioPosStore.GetJobId(sale);
+            StudioJob? job = jobId.HasValue ? studio.GetJob(jobId.Value) : null;
+            if (job is null && sale.ReferenceType != StudioPosStore.WalkInReferenceType) return Results.NotFound();
             PosReceiptDocument receipt = receipts.GetOrCreate(sale, job, sale.CashierUserId ?? "Aegis.Studio");
             return Results.Ok(receipt);
         });
@@ -97,10 +104,9 @@ public static class PosHardeningEndpoints
             {
                 return Results.NotFound();
             }
-            if (!Guid.TryParse(sale.ReferenceId, out Guid jobId) || studio.GetJob(jobId) is not StudioJob job)
-            {
-                return Results.NotFound();
-            }
+            Guid? jobId = StudioPosStore.GetJobId(sale);
+            StudioJob? job = jobId.HasValue ? studio.GetJob(jobId.Value) : null;
+            if (job is null && sale.ReferenceType != StudioPosStore.WalkInReferenceType) return Results.NotFound();
             PosReceiptDocument receipt = receipts.GetOrCreate(sale, job, sale.CashierUserId ?? "Aegis.Studio");
             return Results.Text(receipts.RenderText(receipt), "text/plain; charset=utf-8");
         });

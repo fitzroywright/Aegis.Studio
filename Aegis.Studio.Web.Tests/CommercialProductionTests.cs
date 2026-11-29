@@ -46,6 +46,60 @@ public class CommercialProductionTests
         Assert.False(FrontDeskPosLaunch.Matches(launch,"/api/pos/register/open"));
         Assert.True(FrontDeskPosLaunch.Matches(launch with{Action="RecordDeposit",BookingId=booking},$"/api/frontdesk/booking-requests/{booking:D}/deposits"));
     }
+    [Fact]
+    public void WalkInLaunchCanOnlyCreateAndCompleteItsOwnWalkInSale()
+    {
+        var launch = new PosLaunch(Guid.NewGuid(), "NewSale", null, null, null, "Cashier");
+        var sale = new Sale(Guid.NewGuid(), StudioPosStore.WalkInReferenceType, StudioPosStore.WalkInReference(launch.Token), DateTimeOffset.UtcNow);
+        string complete = $"/api/pos/sales/{sale.Id:D}/complete";
+        Assert.True(FrontDeskPosLaunch.Matches(launch, "/api/pos/sales/"));
+        Assert.False(FrontDeskPosLaunch.Matches(launch with { Action = "TakePayment" }, "/api/pos/sales"));
+        Assert.False(FrontDeskPosLaunch.Matches(launch, $"/api/jobs/{Guid.NewGuid():D}/pos/sales"));
+        Assert.True(FrontDeskPosLaunch.MatchesSale(launch, complete, _ => sale));
+        Assert.False(FrontDeskPosLaunch.MatchesSale(launch with { Token = Guid.NewGuid() }, complete, _ => sale));
+        Assert.False(FrontDeskPosLaunch.MatchesSale(launch, complete, _ => null));
+        Assert.False(FrontDeskPosLaunch.MatchesSale(launch, complete, _ =>
+            new Sale(sale.Id, StudioPosStore.JobReferenceType, sale.ReferenceId, sale.CreatedAtUtc)));
+    }
+
+    [StudioPostgresFact]
+    public void WalkInSaleCompletesWithReceiptAndRefundWithoutPostingToAJob()
+    {
+        using var context = new IntegratedWorkflowTests.WorkflowContext();
+        var db = context.Database;
+        var audit = new PosAuditStore(db);
+        var pos = new StudioPosStore(db, audit);
+        var studio = new StudioStore(db, new WorkspaceStore(db));
+        var product = new PosCatalogStore(db).Save(new("RETAIL-FRAME", "Frame", "Retail", 750, TaxRate: 10, ThumbnailUrl: "https://example.test/frame.jpg"));
+        Assert.Equal("https://example.test/frame.jpg", new PosCatalogStore(db).Get(product.Id)?.ThumbnailUrl);
+        var launch = Guid.NewGuid();
+        var request = new CreateStudioSaleRequest(
+            [new(product.Code, product.Name, 825, 2, CatalogItemId: product.Id)],
+            Guid.NewGuid(), ExpectedTotal: 1650);
+        Assert.Throws<InvalidOperationException>(() => pos.Create(null, request with { ExpectedTotal = 1500 }, studio, "Cashier", walkInLaunch: launch));
+        var draft = pos.Create(null, request, studio, "Cashier", walkInLaunch: launch);
+        Assert.Equal(draft.Id, pos.Create(null, request, studio, "Cashier", walkInLaunch: launch).Id);
+        Assert.Null(StudioPosStore.GetJobId(draft));
+        var payment = new CompleteStudioSaleRequest([new(TenderKind.Cash, 1650, null)], "StudioWeb");
+        var completed = pos.Complete(draft.Id, payment, studio, "Cashier");
+        Assert.Equal(SaleStatus.Completed, completed.Status);
+        Assert.Equal(completed.Id, pos.Complete(draft.Id, payment, studio, "Cashier").Id);
+        Assert.Contains(pos.GetCompletedWalkInSales(0), sale => sale.Id == draft.Id);
+        Assert.Empty(pos.GetForJob(context.Job));
+        var receipts = new PosReceiptStore(db);
+        var receipt = receipts.GetOrCreate(completed, null, "Cashier");
+        Assert.Null(receipt.JobId);
+        Assert.Equal("Walk-in", receipt.ClientName);
+        Assert.Equal(receipt.Id, receipts.GetOrCreate(completed, null, "Cashier").Id);
+        Assert.DoesNotContain("Job:", receipts.RenderText(receipt));
+        var refund = new RefundStudioSaleRequest(
+            [new(completed.Lines.Single().Id, 825, 1)], [new(TenderKind.Cash, 825, null)], "Return", Guid.NewGuid());
+        pos.Refund(completed.Id, refund, studio, "Manager");
+        Assert.Single(pos.Refund(completed.Id, refund, studio, "Manager").Refunds);
+        Assert.All(audit.GetRecent().Where(entry => entry.SaleId == completed.Id), entry => Assert.Null(entry.JobId));
+        Assert.Equal(0, Scalar(context.Connection, "select count(*)::int from studio_financial_events"));
+    }
+
     [StudioPostgresFact] public void CatalogToJobToSaleToProductionUsesImmutableVersionsAndOneWorkOrder()
     {
         using var context=new IntegratedWorkflowTests.WorkflowContext();var db=context.Database;var c=context.Connection;

@@ -3,6 +3,7 @@ using Aegis.Studio.Domain.Bookings;
 using Aegis.Studio.Web.Bookings;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Pos;
+using Aegis.Studio.Web.Workflow;
 
 namespace Aegis.Studio.Web.Operations;
 
@@ -41,7 +42,7 @@ public static class SensitiveRouteAuthorization
             {
                 StudioPosStore pos = context.RequestServices.GetRequiredService<StudioPosStore>();
                 Sale? sale = pos.Get(saleId);
-                if (sale is not null && Guid.TryParse(sale.ReferenceId, out Guid jobId))
+                if (sale is not null && StudioPosStore.GetJobId(sale) is Guid jobId)
                 {
                     JobAccessService access = context.RequestServices.GetRequiredService<JobAccessService>();
                     string? permission = RequiredPosPermission(context.Request.Method, operation);
@@ -51,6 +52,18 @@ public static class SensitiveRouteAuthorization
                         return;
                     }
                     if (permission is not null && !access.HasPermission(context.User, jobId, permission))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        return;
+                    }
+                }
+                else if (sale?.ReferenceType == StudioPosStore.WalkInReferenceType)
+                {
+                    var workflow = context.RequestServices.GetRequiredService<WorkflowStore>();
+                    string? permission = RequiredPosPermission(context.Request.Method, operation);
+                    if (context.User.Identity?.IsAuthenticated != true || !workflow.IsFrontDesk(context.User)
+                        || (permission == "RefundVoidPos" && !FrontDeskPosLaunch.CanRefundWalkIn(context.User, workflow))
+                        || (permission is null && !HttpMethods.IsGet(context.Request.Method)))
                     {
                         context.Response.StatusCode = StatusCodes.Status403Forbidden;
                         return;

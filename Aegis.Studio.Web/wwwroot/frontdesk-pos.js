@@ -5,6 +5,7 @@ function authorizeFrontDeskPos(action,context){
 }
 async function launchFrontDeskPos(action,context={}){
     if(action!=='CloseRegister'&&document.body.dataset.studioView!=='frontdesk')throw Error('Financial actions are available from Front Desk.');
+    if(action==='NewSale')return openFrontDeskNewSale(context.jobId);
     const reusable=frontDeskPosWindow&&!frontDeskPosWindow.closed&&!frontDeskPosWindow.studioPosDirty;
     const target=reusable?frontDeskPosWindow:window.open('about:blank',`StudioPos-${crypto.randomUUID()}`,`popup=yes,width=${screen.availWidth},height=${screen.availHeight},left=0,top=0`);
     if(!target)throw Error('Allow popups for Studio to open this financial operation.');
@@ -102,12 +103,264 @@ async function refreshFrontDeskDeposit(booking){
     }
     if(document.body.dataset.studioView==='frontdesk')renderFrontDeskAfterPayment();
 }
+async function openFrontDeskNewSale(jobId=''){
+    const existing=document.querySelector('.pos-new-sale[open]');
+    if(existing)return existing;
+    const jobs=frontDeskJobs;
+    const dialog=studioDialog('New Sale',`<form class="pos-new-sale-form">
+        <fieldset class="pos-new-sale-columns">
+            <section aria-label="Items">
+                <h3>Items</h3>
+                <input name="search" type="search" placeholder="Search items" aria-label="Search items" autofocus>
+                <div class="pos-new-sale-items" data-items><p role="status">Loading items…</p></div>
+            </section>
+            <section aria-label="Cart">
+                <h3>Cart</h3>
+                <div class="pos-new-sale-cart" data-cart></div>
+                <div class="pos-new-sale-total"><strong>Total</strong><output aria-live="polite" data-total></output></div>
+                <label>Payment method<select name="payment"><option>Cash</option><option>Card</option><option value="BankTransfer">Bank transfer</option><option>Other</option></select></label>
+                <label data-payment-reference hidden>Payment reference<input name="reference" maxlength="200"></label>
+                <details class="pos-new-sale-job" ${jobId?'open':''}>
+                    <summary>Link to a job (optional)</summary>
+                    <label><span class="sr-only">Job</span><select name="jobId" aria-label="Job" data-job-picker>
+                        <option value="">No job (walk-in)</option>${StudioSubjectPicker.jobOptions(jobs,jobId)}
+                    </select></label>
+                    <button class="action" type="button" data-agreed-items hidden>Add agreed items</button>
+                </details>
+            </section>
+        </fieldset>
+        <p class="pos-new-sale-error" role="alert" hidden></p>
+        <footer class="pos-new-sale-footer">
+            <button type="button" class="action" data-cancel>Cancel</button>
+            <button type="submit" class="primary" disabled>Complete Sale</button>
+        </footer>
+    </form>`);
+    dialog.classList.add('pos-new-sale');
+    const title=dialog.querySelector('h2');
+    title.id='posNewSaleTitle';
+    dialog.setAttribute('aria-labelledby',title.id);
+    const form=dialog.querySelector('form');
+    const fields=form.querySelector('fieldset');
+    const {search,payment,reference,jobId:job}=form.elements;
+    const items=form.querySelector('[data-items]');
+    const cart=form.querySelector('[data-cart]');
+    const total=form.querySelector('[data-total]');
+    const agreedItems=form.querySelector('[data-agreed-items]');
+    const alert=form.querySelector('[role=alert]');
+    const submit=form.querySelector('[type=submit]');
+    const cancel=form.querySelector('[data-cancel]');
+    const close=dialog.querySelector('[data-close]');
+    let catalog=[], agreements=[], assets=[], lines=[], pendingJob=false, jobRevision=0, busy=false, attempt=null;
+    const showError=message=>{alert.hidden=!message;alert.textContent=message;};
+    const requiresJob=item=>item.requiresProduction||item.bundle?.some(part=>catalog.find(entry=>entry.id===part.catalogItemId)?.requiresProduction);
+    const priceFor=item=>agreements.find(entry=>entry.confirmed&&entry.catalogItemId===item.id)?.unitPrice
+        ?? Math.round(Math.round(item.unitPrice*100)*(10000+Math.round((item.taxRate||0)*100))/10000)/100;
+    const linePrice=line=>line.agreement?.unitPrice??priceFor(line.item);
+    const saleTotal=()=>lines.reduce((sum,line)=>sum+Math.round(linePrice(line)*100)*line.quantity,0)/100;
+    const canComplete=()=>!busy&&(attempt||(!pendingJob&&lines.length>0&&saleTotal()>0&&
+        (job.value||!lines.some(line=>requiresJob(line.item)))));
+    const renderItems=()=>{
+        const term=search.value.trim().toLowerCase();
+        const shown=catalog.filter(item=>[item.name,item.code,item.category].join(' ').toLowerCase().includes(term));
+        items.innerHTML=shown.map(item=>`<button type="button" class="pos-catalog-item" data-item="${esc(item.id)}">
+            <span class="pos-new-sale-item-label">
+                ${item.thumbnailUrl?`<img src="${esc(item.thumbnailUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}
+                <span><b>${esc(item.name)}</b>${requiresJob(item)&&!job.value?'<small>Requires a job for production</small>':''}</span>
+            </span>
+            <strong>${money(priceFor(item))}</strong><span aria-hidden="true">＋</span>
+        </button>`).join('')||'<p class="muted">No matching items.</p>';
+    };
+    items.addEventListener('error',event=>{if(event.target.matches('img'))event.target.remove();},true);
+    const renderCart=()=>{
+        cart.innerHTML=lines.map((line,index)=>{
+            const options=Object.entries(line.item.options||{});
+            const production=requiresJob(line.item);
+            return `<div class="pos-new-sale-line">
+                <div class="pos-new-sale-line-row">
+                    <span>${esc(line.item.name)}</span>
+                    <span class="pos-new-sale-stepper">${line.agreement?
+                        `<span>× ${line.quantity}</span><button type="button" data-qty="${index}" data-delta="-${line.quantity}" aria-label="Remove ${esc(line.item.name)}">×</button>`:
+                        `<button type="button" data-qty="${index}" data-delta="-1" aria-label="Decrease ${esc(line.item.name)} quantity">−</button><span>${line.quantity}</span><button type="button" data-qty="${index}" data-delta="1" aria-label="Increase ${esc(line.item.name)} quantity">＋</button>`}</span>
+                    <span>${money(linePrice(line)*line.quantity)}</span>
+                </div>
+                ${line.agreement?.specifications?`<small>${esc(line.agreement.specifications)}</small>`:''}
+                ${(!line.agreement&&options.length)||production?`<details class="pos-new-sale-options" ${line.expanded?'open':''} data-options="${index}">
+                    <summary>Item options</summary>
+                    ${line.agreement?'':options.map(([name,values],option)=>`<label>${esc(name)}<select data-line="${index}" data-option="${option}">${values.map(value=>`<option ${value===line.options[name]?'selected':''}>${esc(value)}</option>`).join('')}</select></label>`).join('')}
+                    ${production&&job.value?`<label>Approved image<select data-line="${index}" data-asset><option value="">Choose during production</option>${assets.map(asset=>`<option value="${esc(asset.id)}" ${asset.id===line.asset?'selected':''}>${esc(asset.fileName||asset.assetKey)}</option>`).join('')}</select></label>`:''}
+                </details>`:''}
+            </div>`;
+        }).join('')||'<p class="muted">Cart is empty.</p>';
+        total.textContent=money(saleTotal());
+        agreedItems.hidden=!agreements.some(entry=>entry.confirmed&&!lines.some(line=>line.agreement?.id===entry.id));
+        submit.disabled=!canComplete();
+    };
+    const loadCatalog=async()=>{
+        catalog=await json('/api/pos/catalog');
+        const available=new Map(catalog.map(item=>[item.id,item]));
+        lines=lines.filter(line=>available.has(line.item.id));
+        lines.forEach(line=>{line.item=available.get(line.item.id);});
+        if(dialog.open){renderItems();renderCart();}
+    };
+    const loadJob=async()=>{
+        const revision=++jobRevision;
+        const selected=job.value;
+        agreements=[];
+        assets=[];
+        lines=lines.filter(line=>!line.agreement);
+        lines.forEach(line=>{line.asset=null;});
+        pendingJob=Boolean(selected);
+        renderItems();
+        renderCart();
+        if(!selected)return;
+        try{
+            const [order,sources]=await Promise.all([
+                json(`/api/jobs/${selected}/commercial/agreement`),
+                json(`/api/jobs/${selected}/commercial/approved-sources`).catch(()=>[])
+            ]);
+            if(revision!==jobRevision||!dialog.open)return;
+            agreements=order.filter(entry=>!entry.saleLineId&&catalog.some(item=>item.id===entry.catalogItemId))
+                .sort((a,b)=>a.id.localeCompare(b.id));
+            assets=sources;
+        }catch(error){
+            if(revision!==jobRevision||!dialog.open)return;
+            job.value='';
+            job.dispatchEvent(new Event('change',{bubbles:true}));
+            showError(error.message);
+        }finally{
+            if(revision===jobRevision&&dialog.open){
+                pendingJob=false;
+                renderItems();
+                renderCart();
+            }
+        }
+    };
+    items.onclick=event=>{
+        const id=event.target.closest('[data-item]')?.dataset.item;
+        const item=catalog.find(entry=>entry.id===id);
+        if(!item||busy||attempt)return;
+        const existingLine=lines.find(line=>line.item.id===id&&!line.agreement);
+        if(existingLine)existingLine.quantity++;
+        else lines.push({item,quantity:1,options:Object.fromEntries(Object.entries(item.options||{}).map(([name,values])=>[name,values[0]])),expanded:Boolean(Object.keys(item.options||{}).length)});
+        showError('');
+        if(requiresJob(item)&&!job.value){
+            job.closest('details').open=true;
+            showError('Link this sale to a job to send the item to production.');
+        }
+        renderCart();
+    };
+    cart.onclick=event=>{
+        const button=event.target.closest('[data-qty]');
+        if(!button||busy||attempt)return;
+        const index=Number(button.dataset.qty);
+        const line=lines[index];
+        line.quantity+=Number(button.dataset.delta);
+        if(line.quantity<=0)lines.splice(index,1);
+        showError('');
+        renderCart();
+        (cart.querySelector(`[data-qty="${index}"][data-delta="${button.dataset.delta}"]`)||
+            cart.querySelector('[data-qty]')||search).focus();
+    };
+    cart.addEventListener('toggle',event=>{
+        if(event.target.matches('[data-options]')&&lines[event.target.dataset.options])
+            lines[event.target.dataset.options].expanded=event.target.open;
+    },true);
+    cart.onchange=event=>{
+        const input=event.target;
+        const line=lines[input.dataset.line];
+        if(!line)return;
+        if(input.hasAttribute('data-asset'))line.asset=input.value||null;
+        else line.options[Object.keys(line.item.options)[input.dataset.option]]=input.value;
+    };
+    agreedItems.onclick=()=>{
+        for(const agreement of agreements.filter(entry=>entry.confirmed)){
+            if(lines.some(line=>line.agreement?.id===agreement.id))continue;
+            lines.push({agreement,item:catalog.find(item=>item.id===agreement.catalogItemId),quantity:agreement.quantity});
+        }
+        renderCart();
+    };
+    search.oninput=renderItems;
+    search.onkeydown=event=>{if(event.key==='Enter')event.preventDefault();};
+    job.onchange=()=>{showError('');void loadJob();};
+    payment.onchange=()=>{reference.closest('label').hidden=payment.value==='Cash';};
+    const warnBeforeLeaving=event=>{if(busy||attempt)event.preventDefault();};
+    window.addEventListener('beforeunload',warnBeforeLeaving);
+    dialog.addEventListener('close',()=>window.removeEventListener('beforeunload',warnBeforeLeaving),{once:true});
+    const dismiss=()=>{if(!busy)dialog.close();};
+    cancel.onclick=close.onclick=dismiss;
+    dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+    form.onsubmit=async event=>{
+        event.preventDefault();
+        if(!canComplete())return;
+        const selected=job.value||null;
+        const amount=saleTotal();
+        attempt??={
+            clientRequestId:crypto.randomUUID(),jobId:selected,
+            lines:lines.map(line=>({
+                catalogItemId:line.item.id, description:line.item.name, unitPrice:linePrice(line), quantity:line.quantity,
+                agreementId:line.agreement?.id,sourceAssetId:line.asset,
+                specifications:line.agreement?.specifications??(Object.entries(line.options||{}).map(([name,value])=>`${name}: ${value}`).join(' · ')||null)
+            })),
+            amount, tender:{kind:payment.value,amount,reference:payment.value==='Cash'?null:reference.value.trim()||null}
+        };
+        busy=true;
+        fields.disabled=submit.disabled=cancel.disabled=close.disabled=true;
+        submit.textContent='Completing…';
+        showError('');
+        try{
+            attempt.launch??=await authorizeFrontDeskPos('NewSale',{jobId:attempt.jobId});
+            const headers={'Content-Type':'application/json','X-Studio-Pos-Launch':attempt.launch.token};
+            attempt.sale??=await json(attempt.jobId?`/api/jobs/${attempt.jobId}/pos/sales`:'/api/pos/sales',{
+                method:'POST',headers,body:JSON.stringify({lines:attempt.lines,clientRequestId:attempt.clientRequestId,expectedTotal:attempt.amount})
+            });
+            const sale=await json(`/api/pos/sales/${attempt.sale.id}/complete`,{
+                method:'POST',headers,body:JSON.stringify({tenders:[attempt.tender],terminalId:'StudioWeb'})
+            });
+            busy=false;
+            attempt=null;
+            close.disabled=false;
+            title.textContent='Sale completed';
+            const body=dialog.querySelector('.studio-dialog-body');
+            body.innerHTML='<p role="status">Sale completed.</p><button type="button" class="action" data-receipt>View receipt</button><p role="alert"></p>';
+            const receiptButton=body.querySelector('[data-receipt]');
+            receiptButton.onclick=async()=>{
+                receiptButton.disabled=true;
+                try{await showPosReceipt(sale.id,false,dialog);}
+                catch(error){body.querySelector('[role=alert]').textContent=error.message;receiptButton.disabled=false;}
+            };
+            receiptButton.click();
+            void sendSaleToDeviceAgent(sale);
+            if(selected)void refreshFrontDeskAfterPos();
+        }catch(error){
+            const canEdit=!attempt.launch||(!attempt.sale&&error.status>=400&&error.status<500);
+            if(canEdit)attempt=null;
+            busy=false;
+            fields.disabled=Boolean(attempt);
+            cancel.disabled=close.disabled=false;
+            submit.disabled=!canComplete();
+            submit.textContent=attempt?'Retry Sale':'Complete Sale';
+            showError(error.message);
+            if(canEdit&&error.status===400){
+                try{await loadCatalog();await loadJob();}
+                catch{ /* Keep the checkout error visible if prices cannot be reloaded. */ }
+                showError(error.message);
+            }
+        }
+    };
+    renderCart();
+    try{await loadCatalog();if(dialog.open&&job.value)await loadJob();}
+    catch(error){if(dialog.open){items.textContent='';showError(error.message);}}
+    return dialog;
+}
+
 async function pickFrontDeskFinancialAction(action,bookingId){
     if(document.body.dataset.studioView!=='frontdesk')return alert('Use Front Desk for financial actions.');
     if(action==='CloseRegister')return launchFrontDeskPos(action);
     if(action==='RecordDeposit')return openFrontDeskDeposit(bookingId);
+    if(action==='NewSale')return openFrontDeskNewSale();
+    if(action==='WalkInSales')return openFrontDeskWalkInSales();
     const jobs=frontDeskJobs.filter(j=>!frontDeskSelectedClientId||j.clientId===frontDeskSelectedClientId);
-    const d=studioDialog(action==='TakePayment'?'Take Payment':action==='IssueRefund'?'Issue Refund':'New Sale',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'sale'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><p role="alert"></p></form>`);
+    const d=studioDialog(action==='TakePayment'?'Take Payment':action==='IssueRefund'?'Issue Refund':'View Receipt',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'transaction'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><p role="alert"></p></form>`);
     const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(['IssueRefund','ViewReceipt'].includes(action)){await pickFrontDeskSale(action,id);}else{await launchFrontDeskPos(action,{jobId:id});}d.close();}catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
 }
 async function pickFrontDeskSale(action,jobId){
@@ -119,11 +372,50 @@ function renderFrontDeskAfterPayment(){
     renderFrontDesk();
     for(const p of positions){const el=p.id?document.getElementById(p.id):[...genericView.querySelectorAll('*')].find(e=>e.className===p.cls);if(el){el.scrollTop=p.top;el.scrollLeft=p.left;}}
 }
-window.addEventListener('message',async event=>{
-    if(event.origin!==location.origin||!frontDeskPosWindows.has(event.source)||event.data?.type!=='studio-pos-completed')return;
-    if(document.body.dataset.studioView==='delivery'){await StudioWorkflowViews.showDelivery();return;}
+async function refreshFrontDeskAfterPos(){
     if(document.body.dataset.studioView!=='frontdesk')return;
-    try{const [jobs,requests]=await Promise.all([json('/api/jobs'),json('/api/frontdesk/booking-requests')]);frontDeskJobs=jobs;frontDeskRequests=requests;frontDeskDetails.clear();renderFrontDeskAfterPayment();}catch(error){console.error('Front Desk update failed',error);}
+    try{
+        const [jobs,requests]=await Promise.all([json('/api/jobs'),json('/api/frontdesk/booking-requests')]);
+        if(document.body.dataset.studioView!=='frontdesk')return;
+        frontDeskJobs=jobs;
+        frontDeskRequests=requests;
+        frontDeskDetails.clear();
+        renderFrontDeskAfterPayment();
+    }catch(error){console.error('Front Desk update failed',error);}
+}
+window.addEventListener('message',event=>{
+    if(event.origin!==location.origin||!frontDeskPosWindows.has(event.source)||event.data?.type!=='studio-pos-completed')return;
+    if(document.body.dataset.studioView==='delivery')return StudioWorkflowViews.showDelivery();
+    return refreshFrontDeskAfterPos();
 });
 
-
+async function openFrontDeskWalkInSales(){
+    const dialog=studioDialog('Walk-in sales','<div class="pos-walk-in-history" data-walk-in-history></div>');
+    const host=dialog.querySelector('[data-walk-in-history]');
+    const load=async offset=>{
+        host.innerHTML='<p role="status">Loading sales…</p>';
+        try{
+            const {sales,hasMore,canRefund}=await json(`/api/pos/sales/walk-in?offset=${offset}`);
+            if(!dialog.open)return;
+            host.innerHTML=sales.map(sale=>`<div class="pos-sale">
+                <div><b>${money(sale.total)}</b><div class="meta">${new Date(sale.completedAtUtc).toLocaleString()} · ${esc(sale.id.slice(0,8).toUpperCase())}</div>
+                ${sale.refundedAmount?`<div class="meta">Refunded ${money(sale.refundedAmount)}</div>`:''}</div>
+                <div class="pos-actions"><button class="action" data-receipt-sale="${esc(sale.id)}">Receipt</button>
+                ${canRefund&&sale.refundedAmount<sale.total?`<button class="action" data-refund-sale="${esc(sale.id)}">Issue refund</button>`:''}</div>
+            </div>`).join('')||'<p>No completed walk-in sales.</p>';
+            host.insertAdjacentHTML('beforeend',`<div class="dialog-actions">
+                ${offset?'<button type="button" data-previous>Previous</button>':''}
+                ${hasMore?'<button type="button" data-next>Next</button>':''}
+                <p role="alert"></p>
+            </div>`);
+            host.querySelector('[data-previous]')?.addEventListener('click',()=>load(offset-50));
+            host.querySelector('[data-next]')?.addEventListener('click',()=>load(offset+50));
+            host.querySelectorAll('[data-receipt-sale]').forEach(button=>button.onclick=()=>showPosReceipt(button.dataset.receiptSale)
+                .catch(error=>{host.querySelector('[role=alert]').textContent=error.message;}));
+            host.querySelectorAll('[data-refund-sale]').forEach(button=>button.onclick=()=>launchFrontDeskPos('IssueRefund',{saleId:button.dataset.refundSale})
+                .then(()=>dialog.close()).catch(error=>{host.querySelector('[role=alert]').textContent=error.message;}));
+        }catch(error){host.textContent=error.message;}
+    };
+    await load(0);
+    return dialog;
+}

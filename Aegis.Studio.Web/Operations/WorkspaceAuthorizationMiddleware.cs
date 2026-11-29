@@ -159,7 +159,7 @@ public sealed class WorkspaceAuthorizationMiddleware
 
     private static Guid? ResolveSaleJob(StudioDatabase database,Guid saleId)
     {
-        using NpgsqlConnection connection=database.OpenConnection();using NpgsqlCommand command=connection.CreateCommand();command.CommandText="select reference_id from studio_pos_sales where id=$1";command.Parameters.AddWithValue(saleId);object? value=command.ExecuteScalar();return value is string text&&Guid.TryParse(text,out Guid id)?id:null;
+        using NpgsqlConnection connection=database.OpenConnection();using NpgsqlCommand command=connection.CreateCommand();command.CommandText="select reference_id from studio_pos_sales where id=$1 and reference_type='StudioJob'";command.Parameters.AddWithValue(saleId);object? value=command.ExecuteScalar();return value is string text&&Guid.TryParse(text,out Guid id)?id:null;
     }
 
     private static async Task<Guid?> ReadWorkspaceIdFromJsonBody(HttpContext context)

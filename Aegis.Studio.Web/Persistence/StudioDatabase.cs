@@ -296,19 +296,20 @@ public sealed class StudioDatabase
                 id uuid primary key,
                 action text not null,
                 sale_id uuid not null,
-                job_id uuid not null,
+                job_id uuid null,
                 user_id text not null,
                 amount numeric(18,2) not null,
                 detail text null,
                 created_at_utc timestamptz not null
             );
+            alter table studio_pos_audit alter column job_id drop not null;
             create index if not exists ix_studio_pos_audit_created on studio_pos_audit(created_at_utc desc);
 
             create table if not exists studio_pos_receipts
             (
                 id uuid primary key,
                 sale_id uuid not null unique,
-                job_id uuid not null,
+                job_id uuid null,
                 receipt_number text not null unique,
                 client_name text not null,
                 job_title text not null,
@@ -317,6 +318,7 @@ public sealed class StudioDatabase
                 total numeric(18,2) not null,
                 created_at_utc timestamptz not null
             );
+            alter table studio_pos_receipts alter column job_id drop not null;
             create table if not exists studio_pos_receipt_lines
             (
                 id uuid primary key,

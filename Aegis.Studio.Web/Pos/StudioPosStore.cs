@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Aegis.Pos.Core;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
@@ -8,6 +9,15 @@ namespace Aegis.Studio.Web.Pos;
 
 public sealed class StudioPosStore
 {
+    public const string JobReferenceType = "StudioJob";
+    public const string WalkInReferenceType = "WalkIn";
+
+    public static Guid? GetJobId(Sale sale) =>
+        sale.ReferenceType == JobReferenceType && Guid.TryParse(sale.ReferenceId, out Guid id) ? id : null;
+
+    internal static string WalkInReference(Guid launchToken) =>
+        Convert.ToHexString(SHA256.HashData(launchToken.ToByteArray()));
+
     private readonly StudioDatabase database;
     private readonly PosAuditStore audit;
 
@@ -20,6 +30,9 @@ public sealed class StudioPosStore
     public IReadOnlyList<Sale> GetForJob(Guid jobId)
         => GetSnapshots("where reference_type='StudioJob' and reference_id=$1", jobId.ToString("D")).Select(Rehydrate).ToList();
 
+    public IReadOnlyList<Sale> GetCompletedWalkInSales(int offset) =>
+        GetSnapshots("where reference_type='WalkIn' and status=2", null, offset).Select(Rehydrate).ToList();
+
     public IReadOnlyList<Sale> GetAll() => GetSnapshots(string.Empty, null).Select(Rehydrate).ToList();
 
     public Sale? Get(Guid saleId)
@@ -28,25 +41,34 @@ public sealed class StudioPosStore
         return snapshot is null ? null : Rehydrate(snapshot);
     }
 
-    public Sale Create(Guid jobId, CreateStudioSaleRequest request, StudioStore studio, string userId, bool allowPriceOverride = false)
+    public Sale Create(Guid? jobId, CreateStudioSaleRequest request, StudioStore studio, string userId, bool allowPriceOverride = false, Guid? walkInLaunch = null)
     {
-        using var creationLock=request.ClientRequestId is Guid requestId?new PosOperationLock(database,"POSCreate:"+jobId+":"+requestId):null;
-        if (studio.GetJob(jobId) is null) throw new KeyNotFoundException("Job was not found.");
+        string referenceType = jobId.HasValue ? JobReferenceType : WalkInReferenceType;
+        string referenceId = jobId is Guid referenceJob
+            ? referenceJob.ToString("D")
+            : WalkInReference(walkInLaunch ?? throw new ArgumentException("A walk-in checkout launch is required."));
+        using var creationLock = request.ClientRequestId is Guid requestId
+            ? new PosOperationLock(database, $"POSCreate:{referenceType}:{referenceId}:{requestId}")
+            : null;
+        if (jobId is Guid linkedJob && studio.GetJob(linkedJob) is null) throw new KeyNotFoundException("Job was not found.");
+        if (jobId is null && (request.ApplyToJobBalance || request.Lines?.Any(line => line.SourceAssetId.HasValue || line.AgreementId.HasValue) == true))
+            throw new ArgumentException("Job payments, agreements and approved images require a linked job.");
         if (request.Lines is null || request.Lines.Count == 0) throw new InvalidOperationException("At least one sale line is required.");
 
         if (request.ClientRequestId.HasValue)
         {
             using NpgsqlConnection connection = database.OpenConnection();
             using NpgsqlCommand command = connection.CreateCommand();
-            command.CommandText = "select id from studio_pos_sales where reference_type='StudioJob' and reference_id=$1 and client_request_id=$2 limit 1";
-            command.Parameters.AddWithValue(jobId.ToString("D"));
+            command.CommandText = "select id from studio_pos_sales where reference_type=$1 and reference_id=$2 and client_request_id=$3 limit 1";
+            command.Parameters.AddWithValue(referenceType);
+            command.Parameters.AddWithValue(referenceId);
             command.Parameters.AddWithValue(request.ClientRequestId.Value);
             object? existingId = command.ExecuteScalar();
             if (existingId is Guid id) return Get(id)!;
         }
 
         if(request.ApplyToJobBalance && (request.Lines.Any(l=>l.Code!="BALANCE"||l.Quantity!=1)||request.Lines.Count!=1))throw new InvalidOperationException("Balance payments require a single balance payment line.");
-        Sale sale = new(Guid.NewGuid(), "StudioJob", jobId.ToString("D"), DateTimeOffset.UtcNow);
+        Sale sale = new(Guid.NewGuid(), referenceType, referenceId, DateTimeOffset.UtcNow);
         var snapshots=new List<(PosCatalogItem Item,decimal Net,CatalogProductionSnapshot[] Frozen)?>();
         var catalog=new PosCatalogStore(database);
         foreach (CreateStudioSaleLineRequest line in request.Lines)
@@ -54,18 +76,34 @@ public sealed class StudioPosStore
             PosCatalogItem? item=line.CatalogItemId is Guid catalogId?catalog.Get(catalogId):catalog.GetAll().FirstOrDefault(p=>p.Code.Equals(line.Code,StringComparison.OrdinalIgnoreCase));
             if(item is null)
             {
+                if (line.CatalogItemId.HasValue) throw new ArgumentException("Catalog item is no longer available.");
                 if(!request.ApplyToJobBalance&&!allowPriceOverride)throw new UnauthorizedAccessException("Manual charges require price-override permission.");
                 snapshots.Add(null);sale.AddLine(SaleLine.Create(line.Code??string.Empty,line.Description,line.UnitPrice,line.Quantity));continue;
             }
             if(!item.IsActive)throw new ArgumentException("Catalog item is inactive.");
             decimal gross=decimal.Round(item.UnitPrice*(1+item.TaxRate/100),2,MidpointRounding.AwayFromZero);
-            using(var agreements=database.OpenConnection())using(var price=CommercialTemplateStore.Command(agreements,null,"select confirmed_unit_price from studio_job_catalog_agreements where job_id=$1 and catalog_item_id=$2 and confirmed_at is not null and sale_line_id is null order by id limit 1",jobId,item.Id))
-                if(price.ExecuteScalar() is decimal agreed)gross=agreed;
-            decimal charged=CommercialRules.Price(gross,line.UnitPrice,line.DiscountPercent,allowPriceOverride);
-            decimal net=decimal.Round(charged/(1+item.TaxRate/100),2,MidpointRounding.AwayFromZero);
-            snapshots.Add((item,net,CatalogWorkOrders.Freeze(item,database)));
+            if (jobId.HasValue)
+            {
+                using var agreements = database.OpenConnection();
+                using var price = CommercialTemplateStore.Command(agreements, null,
+                    """
+                    select confirmed_unit_price from studio_job_catalog_agreements
+                    where job_id=$1 and catalog_item_id=$2 and confirmed_at is not null and sale_line_id is null
+                        and ($3::uuid is null or id=$3) order by id limit 1
+                    """, jobId.Value, item.Id, line.AgreementId);
+                if (price.ExecuteScalar() is decimal agreed) gross = agreed;
+            }
+            decimal? requested = request.ExpectedTotal.HasValue ? null : line.UnitPrice;
+            decimal charged = CommercialRules.Price(gross, requested, line.DiscountPercent, allowPriceOverride);
+            decimal net = decimal.Round(charged / (1 + item.TaxRate / 100), 2, MidpointRounding.AwayFromZero);
+            var frozen = CatalogWorkOrders.Freeze(item, database);
+            if (jobId is null && (item.RequiresProduction || frozen.Any(part => part.Product.RequiresProduction)))
+                throw new ArgumentException($"{item.Name} requires a linked job for production.");
+            snapshots.Add((item, net, frozen));
             sale.AddLine(SaleLine.Create(item.Code,item.Name,charged,line.Quantity));
         }
+        if (request.ExpectedTotal is decimal expected && sale.Total != expected)
+            throw new InvalidOperationException("The sale total changed. Review the current prices before completing the sale.");
         Save(sale, false, request.ClientRequestId,request.ApplyToJobBalance,request.Lines,snapshots);
         audit.Record("SaleCreated", sale.Id, jobId, userId, sale.Total, $"{sale.Lines.Count} line(s)");
         return sale;
@@ -76,12 +114,17 @@ public sealed class StudioPosStore
         using var operationLock=new PosOperationLock(database,"POS:"+saleId.ToString("D"));
         PersistedSale snapshot = GetSnapshot(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
         Sale sale = Rehydrate(snapshot);
-        Guid jobId = Guid.Parse(sale.ReferenceId);
-        using var jobLock=new PosOperationLock(database,"POSAgreement:"+jobId);
+        Guid? jobId = GetJobId(sale);
+        using var jobLock = jobId.HasValue ? new PosOperationLock(database, "POSAgreement:" + jobId) : null;
         using(var agreementConnection=database.OpenConnection())
         using(var agreementGuard=CommercialTemplateStore.Command(agreementConnection,null,"select exists(select 1 from studio_catalog_line_snapshots snap join studio_pos_sale_lines l on l.id=snap.sale_line_id join studio_job_catalog_agreements a on a.id=snap.agreement_id where l.sale_id=$1 and a.sale_line_id is not null and a.sale_line_id<>l.id)",sale.Id))
             if((bool)agreementGuard.ExecuteScalar()!)throw new InvalidOperationException("This confirmed agreement was already sold. Refresh the order before taking payment.");
-        if (sale.Status == SaleStatus.Completed) { EnsureFinancialEventPosted(sale, snapshot, studio); ProductionOrderLinker.SyncCompletedSale(database,sale.Id,cashierUserId); return sale; }
+        if (sale.Status == SaleStatus.Completed)
+        {
+            EnsureFinancialEventPosted(sale, snapshot, studio);
+            if (jobId.HasValue) ProductionOrderLinker.SyncCompletedSale(database, sale.Id, cashierUserId);
+            return sale;
+        }
         if (sale.Status == SaleStatus.Voided) throw new InvalidOperationException("A voided sale cannot be completed.");
         if (request.Tenders is null || request.Tenders.Count == 0) throw new InvalidOperationException("At least one tender is required.");
         Tender[] tenders = request.Tenders.Select(x => Tender.Create(x.Kind, x.Amount, x.Reference)).ToArray();
@@ -89,7 +132,7 @@ public sealed class StudioPosStore
         sale.Complete(tenders, DateTimeOffset.UtcNow, cashierUserId, request.TerminalId ?? "StudioWeb");
         snapshot = Save(sale, snapshot.FinancialEventPosted, snapshot.ClientRequestId);
         EnsureFinancialEventPosted(sale, snapshot, studio);
-        ProductionOrderLinker.SyncCompletedSale(database,sale.Id,cashierUserId);
+        if (jobId.HasValue) ProductionOrderLinker.SyncCompletedSale(database,sale.Id,cashierUserId);
         audit.Record("SaleCompleted", sale.Id, jobId, cashierUserId, sale.Total, string.Join(", ", sale.Tenders.Select(t => $"{t.Kind}:{t.Amount:N2}")));
         return sale;
     }
@@ -101,7 +144,7 @@ public sealed class StudioPosStore
         Sale sale = Rehydrate(snapshot);
         sale.Void(userId, DateTimeOffset.UtcNow, reason);
         Save(sale, snapshot.FinancialEventPosted, snapshot.ClientRequestId);
-        audit.Record("SaleVoided", sale.Id, Guid.Parse(sale.ReferenceId), userId, sale.Total, reason);
+        audit.Record("SaleVoided", sale.Id, GetJobId(sale), userId, sale.Total, reason);
         return sale;
     }
 
@@ -110,7 +153,13 @@ public sealed class StudioPosStore
         using var operationLock=new PosOperationLock(database,"POS:"+saleId.ToString("D"));
         PersistedSale snapshot = GetSnapshot(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
         Sale sale = Rehydrate(snapshot);
-        if(request.OperationId.HasValue&&sale.Refunds.Any(r=>r.Id==request.OperationId.Value)){EnsureRefundFinancialEvents(sale,snapshot,studio,userId);ProductionOrderLinker.SyncCompletedSale(database,saleId,userId);return sale;}
+        Guid? jobId = GetJobId(sale);
+        if (request.OperationId.HasValue && sale.Refunds.Any(r => r.Id == request.OperationId.Value))
+        {
+            EnsureRefundFinancialEvents(sale, snapshot, studio, userId);
+            if (jobId.HasValue) ProductionOrderLinker.SyncCompletedSale(database, saleId, userId);
+            return sale;
+        }
         if (request.Lines is null || request.Lines.Count == 0) throw new InvalidOperationException("At least one refund line is required.");
         if (request.Tenders is null || request.Tenders.Count == 0) throw new InvalidOperationException("At least one refund tender is required.");
         if (string.IsNullOrWhiteSpace(request.Reason)) throw new InvalidOperationException("Refund reason is required.");
@@ -119,9 +168,8 @@ public sealed class StudioPosStore
         Refund refund = new(request.OperationId??Guid.NewGuid(), sale.Id, lines, tenders, request.Reason.Trim(), DateTimeOffset.UtcNow);
         sale.RecordRefund(refund);
         Save(sale, snapshot.FinancialEventPosted, snapshot.ClientRequestId);
-        Guid jobId = Guid.Parse(sale.ReferenceId);
-        studio.AddFinancialEvent(jobId, new AddFinancialEventRequest(snapshot.AppliesToBalance?"Refund":"POS Refund", -refund.Total, $"Refund {refund.Id}: {refund.Reason}",string.Join(" + ",refund.Tenders.Select(t=>t.Kind.ToString()).Distinct())),userId,refund.Id);
-        ProductionOrderLinker.SyncCompletedSale(database,sale.Id,userId);
+        EnsureRefundFinancialEvents(sale, snapshot, studio, userId);
+        if (jobId.HasValue) ProductionOrderLinker.SyncCompletedSale(database, sale.Id, userId);
         audit.Record("RefundCompleted", sale.Id, jobId, userId, -refund.Total, refund.Reason);
         return sale;
     }
@@ -134,13 +182,13 @@ public sealed class StudioPosStore
 
     private static void EnsureRefundFinancialEvents(Sale sale,PersistedSale snapshot,StudioStore studio,string actor)
     {
-        foreach(var refund in sale.Refunds)studio.AddFinancialEvent(Guid.Parse(sale.ReferenceId),new AddFinancialEventRequest(snapshot.AppliesToBalance?"Refund":"POS Refund",-refund.Total,$"Refund {refund.Id}: {refund.Reason}",string.Join(" + ",refund.Tenders.Select(t=>t.Kind.ToString()).Distinct())),actor,refund.Id);
+        if (GetJobId(sale) is not Guid jobId) return;
+        foreach(var refund in sale.Refunds)studio.AddFinancialEvent(jobId,new AddFinancialEventRequest(snapshot.AppliesToBalance?"Refund":"POS Refund",-refund.Total,$"Refund {refund.Id}: {refund.Reason}",string.Join(" + ",refund.Tenders.Select(t=>t.Kind.ToString()).Distinct())),actor,refund.Id);
     }
     private void EnsureFinancialEventPosted(Sale sale, PersistedSale snapshot, StudioStore studio)
     {
         EnsureRefundFinancialEvents(sale,snapshot,studio,sale.CashierUserId??"Studio");
-        if (snapshot.FinancialEventPosted) return;
-        Guid jobId = Guid.Parse(sale.ReferenceId);
+        if (snapshot.FinancialEventPosted || GetJobId(sale) is not Guid jobId) return;
         string tenderSummary = string.Join(", ", sale.Tenders.Select(x => $"{x.Kind} {x.Amount:N2}"));
         studio.AddFinancialEvent(jobId, new AddFinancialEventRequest(snapshot.AppliesToBalance?"Payment":"POS Sale", sale.Total, $"Sale {sale.Id}: {tenderSummary}",string.Join(" + ",sale.Tenders.Select(t=>t.Kind.ToString()).Distinct())),sale.CashierUserId,sale.Id);
         Save(sale, true, snapshot.ClientRequestId);
@@ -184,6 +232,7 @@ public sealed class StudioPosStore
                         CommercialTemplateStore.Execute(connection,transaction,"update studio_catalog_line_snapshots set agreement_id=$2 where sale_line_id=$1",line.Id,agreement);
                     }
                 }
+                if (sale.ReferenceType != JobReferenceType) continue;
                 if(!ProductionOrderLinker.RequiresOutput(line.Code)&&request.SourceAssetId is null&&!(catalogSnapshots?[i]?.Frozen.Any(p=>p.Product.RequiresProduction)??false))continue;
                 Guid? approved=null;
                 if(request.SourceAssetId is Guid asset)
@@ -217,11 +266,16 @@ public sealed class StudioPosStore
         foreach(string sql in deletes){using var command=new NpgsqlCommand(sql,connection,transaction);command.Parameters.AddWithValue(saleId);command.ExecuteNonQuery();}
     }
 
-    private IReadOnlyList<PersistedSale> GetSnapshots(string whereClause, string? referenceId)
+    private IReadOnlyList<PersistedSale> GetSnapshots(string whereClause, string? referenceId, int? offset = null)
     {
         using NpgsqlConnection connection = database.OpenConnection(); using NpgsqlCommand command = connection.CreateCommand();
-        command.CommandText = $"select id from studio_pos_sales {whereClause} order by created_at_utc desc";
+        command.CommandText = $"select id from studio_pos_sales {whereClause} order by created_at_utc desc, id desc";
         if (referenceId is not null) command.Parameters.AddWithValue(referenceId);
+        if (offset.HasValue)
+        {
+            command.CommandText += " limit 51 offset @offset";
+            command.Parameters.AddWithValue("offset", offset.Value);
+        }
         using NpgsqlDataReader reader = command.ExecuteReader(); List<Guid> ids=[]; while(reader.Read()) ids.Add(reader.GetGuid(0)); reader.Close();
         return ids.Select(id => GetSnapshot(id)!).Where(x=>x is not null).ToList();
     }
@@ -246,7 +300,7 @@ public sealed class StudioPosStore
 
 public sealed record PersistedSale(Guid Id,string ReferenceType,string ReferenceId,DateTimeOffset CreatedAtUtc,DateTimeOffset? SubmittedAtUtc,DateTimeOffset? CompletedAtUtc,DateTimeOffset? VoidedAtUtc,string? VoidedBy,string? VoidReason,string? CashierUserId,string? TerminalId,SaleStatus Status,List<SaleLine> Lines,List<Tender> Tenders,List<PersistedRefund> Refunds,bool FinancialEventPosted,Guid? ClientRequestId=null,bool AppliesToBalance=false);
 public sealed record PersistedRefund(Guid Id,List<RefundLine> Lines,List<Tender> Tenders,string Reason,DateTimeOffset CreatedAtUtc);
-public sealed record CreateStudioSaleRequest(IReadOnlyList<CreateStudioSaleLineRequest> Lines,Guid? ClientRequestId=null,bool ApplyToJobBalance=false);
+public sealed record CreateStudioSaleRequest(IReadOnlyList<CreateStudioSaleLineRequest> Lines,Guid? ClientRequestId=null,bool ApplyToJobBalance=false,decimal? ExpectedTotal=null);
 public sealed record CreateStudioSaleLineRequest(string? Code,string Description,decimal UnitPrice,int Quantity,Guid? SourceAssetId=null,Guid? CatalogItemId=null,string? Specifications=null,decimal DiscountPercent=0,Guid? AgreementId=null);
 public sealed record CompleteStudioSaleRequest(IReadOnlyList<StudioTenderRequest> Tenders,string? TerminalId);
 public sealed record StudioTenderRequest(TenderKind Kind,decimal Amount,string? Reference);

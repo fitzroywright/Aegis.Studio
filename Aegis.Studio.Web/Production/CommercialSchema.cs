@@ -24,6 +24,7 @@ public static class CommercialSchema
         alter table studio_pos_catalog add column if not exists work_order_template_id uuid null references studio_commercial_templates(id);
         alter table studio_pos_catalog add column if not exists bundle jsonb not null default '[]';
         alter table studio_pos_catalog add column if not exists price_list_key text not null default 'Standard';
+        alter table studio_pos_catalog add column if not exists thumbnail_url text not null default '';
         create table if not exists studio_catalog_line_snapshots(
           sale_line_id uuid primary key references studio_pos_sale_lines(id),catalog_item_id uuid not null references studio_pos_catalog(id),
           catalog_price numeric(18,2) not null,net_unit_price numeric(18,2) not null,tax_rate numeric(5,2) not null,

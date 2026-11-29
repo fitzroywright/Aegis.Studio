@@ -722,23 +722,43 @@ app.MapPost("/api/jobs/{jobId:guid}/pos/sales", (Guid jobId, CreateStudioSaleReq
 {
     if (studio.GetJob(jobId) is null) return Results.NotFound();
     if (!access.HasPermission(user, jobId, "UsePos")) return Results.Forbid();
-    if(request.ApplyToJobBalance != (context.Items["StudioPosAction"] as string == "TakePayment")) return Results.BadRequest(new{error="Use the requested Front Desk financial operation."});
-    if (request.Lines is null || request.Lines.Count == 0 || request.Lines.Any(x => string.IsNullOrWhiteSpace(x.Description) || x.UnitPrice < 0m || x.Quantity <= 0)) return Results.BadRequest(new { error = "At least one valid sale line is required." });
-    try { Sale sale = pos.Create(jobId, request, studio, context.User.Identity?.Name ?? "Studio", context.User.IsInRole("Administrator") || context.User.IsInRole("Operations Manager")); return Results.Created($"/api/pos/sales/{sale.Id}", sale); } catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+    return CreatePosSale(jobId, request, context, studio, pos);
 });
+app.MapPost("/api/pos/sales", (CreateStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos) =>
+    CreatePosSale(null, request, context, studio, pos)).RequireAuthorization();
+
+static IResult CreatePosSale(Guid? jobId, CreateStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos)
+{
+    if (context.Items[typeof(PosLaunch)] is not PosLaunch launch || launch.JobId != jobId)
+        return Results.Forbid();
+    if (request.ApplyToJobBalance != (launch.Action == "TakePayment"))
+        return Results.BadRequest(new { error = "Use the requested Front Desk financial operation." });
+    if (request.Lines is null || request.Lines.Count == 0 || request.Lines.Any(x => string.IsNullOrWhiteSpace(x.Description) || x.UnitPrice < 0m || x.Quantity <= 0))
+        return Results.BadRequest(new { error = "At least one valid sale line is required." });
+    if (jobId is null && request.ClientRequestId is null)
+        return Results.BadRequest(new { error = "A checkout request ID is required." });
+    try
+    {
+        var user = context.User;
+        Sale sale = pos.Create(jobId, request, studio, user.Identity?.Name ?? "Studio",
+            user.IsInRole("Administrator") || user.IsInRole("Operations Manager"), launch.Token);
+        return Results.Created($"/api/pos/sales/{sale.Id}", sale);
+    }
+    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+}
 app.MapGet("/api/pos/sales/{saleId:guid}", (Guid saleId, StudioPosStore pos) => pos.Get(saleId) is Sale sale ? Results.Ok(sale) : Results.NotFound());
 app.MapPost("/api/pos/sales/{saleId:guid}/complete", (Guid saleId, CompleteStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos) => { if (pos.Get(saleId) is null) return Results.NotFound(); string userId = context.User.Identity?.Name ?? "Studio"; try { return Results.Ok(pos.Complete(saleId, request, studio, userId)); } catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); } });
 app.MapPost("/api/pos/sales/{saleId:guid}/void", (Guid saleId, VoidStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos, ClaimsPrincipal user, JobAccessService access) =>
 {
     Sale? sale = pos.Get(saleId); if (sale is null) return Results.NotFound();
-    if (!Guid.TryParse(sale.ReferenceId, out Guid jobId) || !access.HasPermission(user, jobId, "RefundVoidPos")) return Results.Forbid();
+    if (StudioPosStore.GetJobId(sale) is Guid jobId && !access.HasPermission(user, jobId, "RefundVoidPos")) return Results.Forbid();
     if (string.IsNullOrWhiteSpace(request.Reason)) return Results.BadRequest(new { error = "Void reason is required." });
     try { return Results.Ok(pos.Void(saleId, context.User.Identity?.Name ?? "Studio", request.Reason)); } catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
 app.MapPost("/api/pos/sales/{saleId:guid}/refunds", (Guid saleId, RefundStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos, ClaimsPrincipal user, JobAccessService access) =>
 {
     Sale? sale = pos.Get(saleId); if (sale is null) return Results.NotFound();
-    if (!Guid.TryParse(sale.ReferenceId, out Guid jobId) || !access.HasPermission(user, jobId, "RefundVoidPos")) return Results.Forbid();
+    if (StudioPosStore.GetJobId(sale) is Guid jobId && !access.HasPermission(user, jobId, "RefundVoidPos")) return Results.Forbid();
     try { return Results.Ok(pos.Refund(saleId, request, studio, context.User.Identity?.Name ?? "Studio")); } catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
 app.MapGet("/api/pos/device-agent", (IConfiguration configuration) => Results.Ok(new { baseUrl = configuration["PosDeviceAgent:BaseUrl"] ?? "https://localhost:7399" }));
