@@ -336,11 +336,13 @@ function frontDeskSelectedMarkup(entry){
   const client=frontDeskClients.find(c=>String(c.id)===String(next?.clientId||conversation?.clientId||''));
   return `<section class="fd-selected-request fd-context-panel fd-enquiry-panel" aria-label="Selected enquiry">
    <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(entry.name)}</h2><p>${esc(entry.contact||'Contact not supplied')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-enquiry-client>✎ Edit customer</button>':''}</header>
-   <section class="fd-context-section"><div class="fd-context-title"><h3>${esc(entry.title)}</h3>${frontDeskStatusPill(frontDeskGridStatusOf(entry))}</div>
-   ${nextMarkup}
-   <dl class="fd-context-facts">${fact('Date received',received)}${fact('Source',esc(entry.source==='Unknown'?'Not recorded':entry.source||'Not recorded'))}${fact('Responsible person',responsible)}${fact('Follow-up due',dueMarkup)}</dl></section>
-   <section class="fd-context-section"><h3>Enquiry details</h3><p class="fd-enquiry-message">${esc(original)}</p></section>
-   <div class="fd-customer-actions fd-context-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button>${next?.canManage?'<button type="button" class="action" data-fd-edit-next>Assign / set follow-up</button>':''}</div>
+   <section class="fd-context-section"><div class="fd-context-title"><h3><button type="button" class="fd-job-title-link" data-fd-open-enquiry title="Open enquiry">${esc(entry.title)}</button></h3>${frontDeskStatusPill(frontDeskGridStatusOf(entry))}</div>
+   <div class="fd-appointment-columns fd-enquiry-columns">
+    <section class="fd-appointment-column" aria-label="Enquiry information"><dl class="fd-context-facts">${fact('Source',esc(entry.source==='Unknown'?'Not recorded':entry.source||'Not recorded'))}${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}</dl></section>
+    <section class="fd-appointment-column" aria-label="Received and follow-up dates"><dl class="fd-context-facts">${fact('Date received',received)}${fact('Follow-up due',dueMarkup)}</dl></section>
+    <section class="fd-appointment-column fd-appointment-action" aria-label="Next action and responsibility">${nextMarkup}<dl class="fd-context-facts">${fact('Responsible person',responsible)}</dl></section>
+   </div></section>
+   <section class="fd-context-section"><h3>Enquiry details</h3><div class="fd-enquiry-body-layout"><p class="fd-enquiry-message">${esc(original)}</p><div class="fd-customer-actions fd-context-actions fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button></div></div></section>
    <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${next?.canManage?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.'}</div></section><p role="alert" data-fd-selection-error></p></section>`;
  }
  const detail=frontDeskDetails.get(String(entry.jobId)),job=detail?.job||entry.job||{},request=entry.request?.request||{};
@@ -391,6 +393,7 @@ function bindFrontDeskSelection(entry){
  if(window.StudioNextActions&&host.querySelector('[data-fd-selected-next]'))StudioNextActions.mount(host.querySelector('[data-fd-selected-next]'),frontDeskNextRow(entry),{compact:true,showResponsibility:false,showDue:false});
  const fail=error=>{if(host.isConnected)host.querySelector('[data-fd-selection-error]').textContent=error.message||String(error);};
  host.querySelector('[data-fd-open-selected]')?.addEventListener('click',()=>openFrontDeskJob(entry.jobId).catch(fail));
+ host.querySelector('[data-fd-open-enquiry]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
  host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:true}).catch(fail));
  host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openPendingBookingForm(frontDeskEnquiries.find(e=>e.id===entry.id)).catch(fail));
  host.querySelector('[data-fd-payment]')?.addEventListener('click',()=>launchFrontDeskPos('TakePayment',{jobId:entry.jobId}).catch(fail));
@@ -405,7 +408,7 @@ function bindFrontDeskSelection(entry){
  host.querySelector('[data-fd-deposit-request]')?.addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{const channels=await json('/api/frontdesk/deposit-delivery-channels');if(!channels.length)throw Error('No deposit delivery channel is configured.');const channel=channels.length===1?channels[0]:prompt('Delivery channel: '+channels.join(' or '),channels[0]);if(!channel)return;if(!channels.includes(channel))throw Error('Choose a configured channel.');await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-requested?channel='+encodeURIComponent(channel),{method:'POST'});fail(Error('Deposit request queued. Check delivery status for acceptance.'));}catch(error){fail(error);}finally{button.disabled=false;}});
  host.querySelector('[data-fd-deposit-delivery]')?.addEventListener('click',async()=>{try{const value=await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-delivery');fail(Error((value.channel||'Delivery')+': '+value.state+(value.lastError?' · '+value.lastError:'')));}catch(error){fail(error);}});
  host.querySelector('[data-fd-edit-enquiry-client]')?.addEventListener('click',()=>showFrontDeskClients(false,frontDeskNextRow(entry)?.clientId||frontDeskDetails.get('enquiry:'+entry.id)?.conversation?.clientId).catch(fail));
- host.querySelector('[data-fd-edit-next]')?.addEventListener('click',()=>StudioNextActions.edit(frontDeskNextRow(entry)).catch(fail));
+
  host.querySelector('[data-fd-add-note]')?.addEventListener('click',()=>frontDeskAddContextNote(entry).catch(fail));
  host.querySelector('[data-fd-detail-retry]')?.addEventListener('click',()=>{frontDeskDetails.delete(String(entry.jobId));loadFrontDeskSelectedDetails(entry);});
  if(entry.kind==='enquiry'&&!frontDeskDetails.has('enquiry:'+entry.id))loadFrontDeskEnquiryDetails(entry);
