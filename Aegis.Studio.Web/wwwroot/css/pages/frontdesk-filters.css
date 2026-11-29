@@ -213,7 +213,7 @@
 .fd-unified-work .fd-next-table :is(th,td):is(:nth-child(2),:nth-child(3),:nth-child(4)){padding-inline:5px}
 .fd-unified-work .fd-next-table :is(td):is(:nth-child(2),:nth-child(3),:nth-child(4)){white-space:normal;overflow-wrap:anywhere;font-size:11px}
 .fd-unified-work .fd-next-table th :is(.sj-column-filter,.sj-column-filter select){width:100%;min-width:0;max-width:100%}
-.fd-unified-work .fd-next-table .fd-status-pill{max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:10px;padding:3px 6px;box-sizing:border-box}
+.fd-unified-work .fd-status-pill{max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:10px;padding:3px 6px;box-sizing:border-box}
 
 .fd-unified-work .fd-next-table td:first-child{white-space:normal;font-size:12px;overflow-wrap:anywhere}
 
