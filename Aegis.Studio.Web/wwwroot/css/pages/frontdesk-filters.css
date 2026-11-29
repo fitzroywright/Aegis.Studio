@@ -189,3 +189,11 @@
 .fd-unified-work .fd-next-table{min-width:760px;table-layout:auto}
 .fd-unified-work .sj-job-header{min-width:180px}
 @media(max-width:900px){.fd-unified-work .fd-service-desk{display:flex;flex-direction:column;overflow:auto}.fd-unified-work .fd-appointment-list{flex:none;max-height:420px}.fd-unified-work .fd-selected-request{flex:none;overflow:visible}}
+
+.fd-unified-work .fd-appointment-list>header{flex-wrap:wrap;justify-content:flex-start}
+.fd-unified-work .fd-appointment-list>header h2{margin-right:auto}
+.fd-received-calendar.mw-today-calendar-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.fd-received-calendar .mw-calendar-control{position:relative}
+.fd-received-calendar .mw-day-current{white-space:nowrap}
+.fd-received-clear{padding:4px 8px;border:1px solid var(--fd-border);border-radius:5px;background:var(--fd-surface);color:inherit;font-size:11px;white-space:nowrap}
+.fd-received-clear[aria-pressed=true]{font-weight:700}
