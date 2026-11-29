@@ -571,3 +571,22 @@
 .crm-preview-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:12px 0}.crm-preview-actions button{min-height:34px;border-radius:6px;font-size:12px}
 .crm-directory-preview section{border-top:1px solid var(--crm-line,#ddd);padding:12px 0}.crm-directory-preview section header{display:flex;justify-content:space-between;align-items:center;gap:8px}.crm-directory-preview h3{font-size:14px;margin:0}.crm-directory-preview article{padding:8px 0;border-bottom:1px solid var(--crm-line,#eee)}.crm-directory-preview article small{display:block;opacity:.8;margin-top:4px;overflow-wrap:anywhere}.crm-directory-preview article button{text-align:left}
 @media(max-width:950px){.crm-directory-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-directory-layout{position:relative}.crm-directory-preview{position:absolute;right:0;top:0;bottom:0;width:min(100%,420px);z-index:5;box-shadow:-8px 0 20px #0002}.crm-jobs-parity .crm-jobs-board{overflow:auto}}
+
+/* Keep the Clients workspace aligned with the compact Jobs grid. */
+.crm-jobs-parity .crm-jobs-board{padding:8px;gap:5px}
+.crm-jobs-parity .crm-jobs-summary{padding:2px 0;min-height:32px;gap:8px}
+.crm-jobs-parity .crm-jobs-commands{gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.crm-jobs-parity .crm-jobs-commands .crm-filter-drawer{position:relative;max-width:none;margin:0;padding:0;z-index:5}
+.crm-jobs-parity .crm-jobs-commands .crm-filter-drawer>summary{min-height:28px;padding:4px 8px;font-size:11px}
+.crm-jobs-parity .crm-jobs-commands .crm-filters{position:absolute;right:0;top:100%;width:min(540px,80vw);max-height:60vh;overflow:auto;z-index:15;box-shadow:0 5px 18px #0002}
+.crm-jobs-parity .crm-jobs-table th:nth-child(2):has([data-search]){display:table-cell;min-height:0}
+.crm-jobs-parity .crm-column-heading{display:flex;align-items:center;gap:6px;min-width:0}
+.crm-jobs-parity .crm-column-heading>[data-sort]{flex:0 0 auto}
+.crm-jobs-parity .crm-column-heading .crm-sort-icon{font-size:14px;line-height:1;padding:2px}
+.crm-jobs-parity .crm-column-heading input[data-search]{width:100%;min-width:75px;max-width:260px;flex:1 1 120px}
+.crm-jobs-parity .crm-column-heading select[data-inline-filter]{width:100%;min-width:0;flex:1 1 auto;height:25px;min-height:25px;padding:2px 4px;border-radius:4px;border:1px solid #7893ae;background:#2c537c;color:#fff;font-size:11px}
+.crm-jobs-parity .crm-jobs-table col.crm-col-relationshipStatus{width:145px}
+.crm-jobs-parity .crm-jobs-table col.crm-col-nextFollowUp{width:155px}
+.crm-jobs-parity .crm-jobs-table col.crm-col-clientType,.crm-jobs-parity .crm-jobs-table col.crm-col-primaryWorkspace{width:155px}
+.crm-jobs-parity .crm-jobs-table col.crm-col-displayName{width:32%}
+.crm-jobs-parity .crm-jobs-table{min-width:740px}
