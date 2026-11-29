@@ -182,3 +182,11 @@
 .fd-header-dates[hidden]{display:none}
 .fd-header-dates label{display:flex;flex-direction:column;gap:3px;font-size:11px}
 .fd-next-table th:has(.fd-header-filter[open]){z-index:5}
+
+/* Unified reception grid: keep customer details visible with every filter. */
+.fd-unified-work .fd-service-desk{grid-template-columns:minmax(0,1fr) minmax(320px,36%)}
+.fd-unified-work .fd-appointment-list{min-width:0}
+.fd-unified-work .fd-next-table{min-width:1080px;table-layout:auto}
+.fd-unified-work .fd-next-table .fd-next-action-cell{min-width:190px}
+.fd-unified-work .sj-job-header{min-width:180px}
+@media(max-width:900px){.fd-unified-work .fd-service-desk{display:flex;flex-direction:column;overflow:auto}.fd-unified-work .fd-appointment-list{flex:none;max-height:420px}.fd-unified-work .fd-selected-request{flex:none;overflow:visible}}
