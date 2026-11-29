@@ -235,3 +235,34 @@
 .fd-grid-toolbar input[data-fd-received-anchor]{position:absolute;left:0;bottom:0;width:1px;height:1px;min-width:0;min-height:0;padding:0;margin:0;border:0;opacity:0;pointer-events:none}
 .fd-grid-toolbar .mw-day-nav .mw-day-step,.fd-grid-toolbar .mw-day-nav .mw-calendar-trigger{width:34px;min-width:34px;padding:0}
 @media(max-width:760px){.fd-unified-work .fd-appointment-list>header.fd-grid-toolbar{gap:8px;padding-inline:12px}}
+
+/* Context-specific Front Desk panels: shared identity and facts, separate operational sections. */
+.fd-unified-work .fd-context-panel{gap:12px;padding:14px 18px;container-type:inline-size}
+.fd-context-panel .fd-customer-heading{padding-bottom:12px;border-bottom:1px solid var(--fd-border)}
+.fd-context-panel .fd-customer-heading>div{min-width:0;flex:1}
+.fd-context-panel .fd-customer-heading h2{margin-bottom:4px}
+.fd-context-panel .fd-context-section{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--fd-border);min-width:0}
+.fd-context-panel h3{font-size:14px;margin:0;color:var(--fd-ink)}
+.fd-context-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.fd-context-reference{font-size:11px;color:var(--fd-muted);margin:0;overflow-wrap:anywhere}
+.fd-context-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px;row-gap:10px;margin:0}
+.fd-context-facts>div{min-width:0}
+.fd-context-facts dt{font-size:11px;color:var(--fd-muted);margin:0 0 3px}
+.fd-context-facts dd{font-size:12px;font-weight:600;margin:0;overflow-wrap:anywhere}
+.fd-context-facts dd time{white-space:normal}
+.fd-context-panel .studio-next-action{margin:0;border-radius:6px}
+.fd-context-panel .fd-context-quick{display:flex;gap:8px;flex-wrap:wrap}
+.fd-context-panel .fd-context-quick:empty{display:none}
+.fd-context-panel .fd-context-quick>button{min-height:32px}
+.fd-context-panel .fd-money{margin:4px 0}
+.fd-context-panel .fd-context-actions{margin:4px 0;gap:8px}
+.fd-context-panel .fd-context-actions>button{min-height:34px}
+.fd-context-panel button:disabled{opacity:.45;cursor:not-allowed}
+.fd-context-panel .fd-enquiry-message,.fd-context-panel .fd-customer-note{font-size:12px;line-height:1.5;margin:0;padding:10px 12px;border:1px solid var(--fd-border);border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 95%,#dbe3ef);white-space:pre-wrap;overflow-wrap:anywhere}
+.fd-context-panel .fd-customer-note p{margin:0 0 8px}
+.fd-context-panel .fd-customer-note p:last-child{margin-bottom:0}
+.fd-context-panel .fd-context-notes{border-bottom:0}
+.fd-context-panel .fd-production-context summary{cursor:pointer;font-size:12px;font-weight:600}
+.fd-context-panel .fd-production-context:not([open]){display:block}
+.fd-context-panel .fd-production-context .fd-context-facts{padding-top:10px}
+@container(max-width:320px){.fd-context-facts{grid-template-columns:1fr}.fd-context-panel .fd-customer-actions>button{flex:1 1 100%}}
