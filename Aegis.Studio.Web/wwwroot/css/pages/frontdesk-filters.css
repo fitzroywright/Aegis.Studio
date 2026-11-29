@@ -314,3 +314,12 @@
 .fd-enquiry-panel .fd-enquiry-actions>button{flex:0 0 auto;width:100%;min-height:34px;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
 @container(max-width:360px){.fd-enquiry-panel .fd-enquiry-body-layout{grid-template-columns:minmax(0,1fr)}}
 @container(max-width:260px){.fd-enquiry-panel .fd-context-title{flex-wrap:wrap}.fd-enquiry-panel .fd-context-title>.fd-status-pill{max-width:100%}}
+
+/* Studio accent titles and deposit actions aligned with the payment button column. */
+.fd-context-panel .fd-context-title .fd-job-title-link{color:#245e91;font-size:16px;font-weight:700;text-decoration-color:#a9c3dd}
+.fd-context-panel .fd-context-title .fd-job-title-link:hover{color:#93530b;text-decoration-color:currentColor}
+.fd-context-panel .fd-payment-deposit-row{display:grid;grid-template-columns:minmax(0,0.7fr) minmax(0,1fr) minmax(110px,1fr);gap:12px;align-items:start}
+.fd-context-panel .fd-deposit-links{grid-column:1/3;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;min-height:34px}
+.fd-context-panel .fd-deposit-links>.fd-text-action{color:#245e91;text-decoration:underline;text-underline-offset:2px;text-align:left;white-space:normal;font-size:11px}
+.fd-context-panel .fd-payment-deposit-row>[data-fd-deposit]{grid-column:3;box-sizing:border-box;width:100%;height:34px;min-height:34px;padding:5px 8px;font-size:12px;border:1px solid var(--fd-border);border-radius:5px;background:var(--fd-surface);white-space:normal;line-height:1.1}
+@container(max-width:300px){.fd-context-panel .fd-payment-deposit-row{grid-template-columns:minmax(0,0.8fr) minmax(0,1fr) minmax(86px,1fr);gap:6px}.fd-context-panel .fd-payment-deposit-row>[data-fd-deposit]{font-size:11px;padding-inline:3px}}
