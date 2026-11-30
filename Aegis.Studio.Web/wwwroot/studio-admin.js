@@ -40,7 +40,7 @@
         Promise.resolve(window.studioSignedInUserReady||window.json?.('/api/auth/me')).then(authorize).catch(()=>{});
         menu.addEventListener('keydown',event=>{
             const inside=templates.contains(document.activeElement),summary=templates.querySelector('summary');
-            if(event.key==='Escape'){event.preventDefault();if(inside&&templates.open){templates.open=false;summary.focus();}else{close();menu.querySelector('summary').focus();}}
+            if(event.key==='Escape'&&menu.open){event.preventDefault();if(inside&&templates.open){templates.open=false;summary.focus();}else{close();menu.querySelector('summary').focus();}}
             if(event.key==='ArrowRight'&&document.activeElement===summary){event.preventDefault();templates.open=true;templateItems.querySelector('button:not([hidden]),a:not([hidden])')?.focus();}
             if(event.key==='ArrowLeft'&&inside){event.preventDefault();templates.open=false;summary.focus();}
             if(event.key==='ArrowDown'||event.key==='ArrowUp'){

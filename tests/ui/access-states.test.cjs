@@ -37,7 +37,7 @@ test('pending accounts are routed away from deep links and About never reads bus
  w.eval(read('studio-admin.js'));w.eval(read('studio-navigation.js'));w.eval(read('studio-shell-nav.js'));
  await settle();await settle();
  assert.equal(w.document.body.dataset.studioView,'access-pending');assert.match(w.genericView.textContent,/access is pending/);
- assert.ok(w.document.querySelector('.studio-navigation-scroll').classList.contains('hidden'));
+ assert.ok(w.document.getElementById('studioNavigationTools').classList.contains('hidden'));
  assert.ok(w.document.getElementById('notificationButton').classList.contains('hidden'));
  assert.ok(w.document.getElementById('studioSessionsTrigger').classList.contains('hidden'));
  assert.equal(w.document.getElementById('studioFooterWorkspaces').disabled,true);
