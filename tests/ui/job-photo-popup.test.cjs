@@ -148,6 +148,39 @@ test('gallery selection exports exact assets through the existing API and expose
  assert.equal(dialog.querySelector('[data-gallery-download]').disabled,false);
 });
 
+test('more than ten approved photos can be shared as a published gallery link',async t=>{
+ const sent=[];
+ const {w,dialog:photo}=await setup(t,false,w=>{
+  const original=w.json;
+  w.json=async(url,options)=>{
+   if(url==='/api/messages/jobs/job/send-photos'){
+    sent.push(JSON.parse(options.body));
+    return {status:'Queued'};
+   }
+   const result=await original(url,options);
+   if(url.startsWith('/api/jobs/job/media?')){
+    return {...result,assets:result.assets.map(asset=>({...asset,approvedVersionId:asset.versionId}))};
+   }
+   return result;
+  };
+ });
+ photo.close();
+ w.document.querySelector('[data-open-gallery]').click();await settle();
+ const gallery=w.document.querySelector('.jd-photo-viewer');
+ gallery.querySelector('[data-gallery-select]').click();
+ const tiles=[...gallery.querySelectorAll('.jd-gallery-tile')].slice(0,11);
+ for(const tile of tiles)tile.click();
+ gallery.querySelector('[data-gallery-send]').click();
+ const form=w.document.querySelector('dialog .jd-file-form [name="method"]').form;
+ assert.deepEqual(Array.from(form.elements.method.options,option=>option.value),['Gallery','WhatsApp']);
+ assert.equal(form.elements.quality.disabled,true);
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].method,'Gallery');
+ assert.deepEqual(sent[0].versionIds,tiles.map(tile=>tile.dataset.galleryPhoto.replace('image-','version-')));
+ assert.match(form.querySelector('[role="alert"]').textContent,/Email queued/);
+});
+
 test('read-only gallery keeps browsing and individual download without bulk editing actions',async t=>{
  const {w,dialog:photo}=await setup(t,true);photo.close();
  w.document.querySelector('[data-open-gallery]').click();await settle();

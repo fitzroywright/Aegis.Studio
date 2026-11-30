@@ -31,11 +31,17 @@
   const photoPicture=(job,asset,large=false)=>isPreviewable(asset)?`<img ${large?'':'loading="lazy"'} src="${photoPreview(job,asset)}${large?'':'?size=thumbnail'}" alt="${escape(asset.fileName)}"><span class="jd-preview-fallback" hidden>Preview ${escape(asset.previewStatus||'unavailable')}<br>Original file is retained</span>`:'<span class="jd-preview-fallback">▤ Document</span>';
   function sendClientPhotos(job,assets,onDone=()=>{}){
    const versions=assets.map(a=>a.approvedVersionId||a.versionId);
-   if(!assets.length||assets.length>10||assets.some(a=>!a.approvedVersionId)){onDone('Select one to ten approved photographs.');return;}
+   if(!assets.length||assets.some(a=>!a.approvedVersionId)){onDone('Select approved photographs.');return;}
+   const galleryOnly=assets.length>10;
+   const fileMethods=galleryOnly?'':'<option value="Email">Email attachments</option><option value="Link">Email expiring download link</option>';
+   const instructions=galleryOnly
+    ? 'Select exactly the photos in the published gallery. Email attachments and individual download links support up to 10 photos.'
+    : 'Email attachments have a 2.5 MB total limit. Gallery sharing requires an exact match with a published gallery.';
    const requestId=crypto.randomUUID();
-   const dialog=studioDialog('Send to Client',`<form class="jd-file-form"><p>Send ${assets.length} approved JPEG photograph(s) to the client linked to this Job. Maximum total: 2.5 MB.</p><ul>${assets.map(a=>'<li>'+escape(a.approvedFileName||a.fileName)+'</li>').join('')}</ul><label>Delivery method<select name="method"><option value="Email">Email attachments</option><option value="Link">Email expiring download link</option><option value="Gallery">Email private gallery sign-in link</option><option value="WhatsApp">Prepare WhatsApp gallery link</option></select></label><label>Image quality<select name="quality"><option value="Full">Full-resolution JPEG</option><option value="Compressed">Compressed JPEG (2048 px)</option><option value="Proof">Watermarked proof</option></select></label><label>Subject<input name="subject" required maxlength="200" value="Your photographs"></label><label>Message<textarea name="body" required maxlength="10000">Good day, please find your requested photographs attached.</textarea></label><button type="submit" class="jd-save">Queue email to client</button><p role="alert"></p></form>`);
+   const dialog=studioDialog('Send to Client',`<form class="jd-file-form"><p>Share ${assets.length} approved photograph(s) with the client linked to this Job. ${instructions}</p><ul>${assets.map(a=>'<li>'+escape(a.approvedFileName||a.fileName)+'</li>').join('')}</ul><label>Delivery method<select name="method">${fileMethods}<option value="Gallery">Email private gallery sign-in link</option><option value="WhatsApp">Prepare WhatsApp gallery link</option></select></label><label>Image quality<select name="quality"><option value="Full">Full-resolution JPEG</option><option value="Compressed">Compressed JPEG (2048 px)</option><option value="Proof">Watermarked proof</option></select></label><label>Subject<input name="subject" required maxlength="200" value="Your photographs"></label><label>Message<textarea name="body" required maxlength="10000">Good day, your requested photographs are ready.</textarea></label><button type="submit" class="jd-save">Queue email to client</button><p role="alert"></p></form>`);
    const form=dialog.querySelector('form'),button=form.querySelector('[type=submit]'),status=form.querySelector('[role=alert]');
    form.elements.method.onchange=()=>{form.elements.quality.disabled=form.elements.method.value!=='Email';button.textContent=form.elements.method.value==='WhatsApp'?'Prepare share link':'Queue email to client';};
+   form.elements.method.onchange();
    let payload=null;
    form.onsubmit=async event=>{
     event.preventDefault();if(button.disabled)return;
