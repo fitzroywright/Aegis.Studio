@@ -31,6 +31,7 @@ async function openPosBalancePayment(jobId) {
         <header class="pos-page-title"><h1>Take Payment</h1><span>${esc(job.clientName)} · ${esc(job.title)}</span></header>
         <div class="pos-layout">
             <section class="pos-panel">
+                <label>Payment purpose<select id="posPaymentPurpose"><option value="full">Full settlement</option><option value="partial">Partial payment</option></select></label>
                 <label>Payment amount<input id="posBalancePayment" type="number" min="0.01" max="${balance}" step="0.01" value="${balance}"></label>
                 <h2>Cart</h2>
                 <div id="posCart"></div>
@@ -47,7 +48,7 @@ async function openPosBalancePayment(jobId) {
                 <div id="posTenderList"></div>
                 <div class="pos-summary"><span>Tendered</span><span id="posTenderTotal">${money(0)}</span></div>
                 <div class="pos-summary pos-balance"><span>Balance</span><span id="posBalance">${money(0)}</span></div>
-                <button id="completePosButton" class="primary" style="width:100%" onclick="completePosSale()">Complete Sale</button>
+                <button id="completePosButton" class="primary" style="width:100%" onclick="completePosSale()">Record Payment</button>
                 <p class="pos-muted">Check the items, payment amount and reference before completing the sale.</p>
                 <details class="pos-hardware-detail"><summary>Local hardware</summary><div id="posDeviceStatus" class="device-status">Checking optional device agent...</div></details>
             </section>
@@ -56,6 +57,11 @@ async function openPosBalancePayment(jobId) {
             <div id="posHistory">${renderPosHistory(sales)}</div>
         </section></div>`;
     const input=document.getElementById('posBalancePayment');
+    const purpose=document.getElementById('posPaymentPurpose');
+    purpose.onchange=()=>{
+        if(purpose.value==='full'){input.value=balance;input.onchange();}
+        else{input.focus();input.select();}
+    };
     input.onchange=()=>{
         const amount=Number(input.value);
         if(!input.validity.valid||!Number.isFinite(amount)||amount<=0||amount>balance){
@@ -64,6 +70,9 @@ async function openPosBalancePayment(jobId) {
             return;
         }
         posDraftLines[0].unitPrice=amount;
+        purpose.value=Math.abs(amount-balance)<.001?'full':'partial';
+        const tenderAmount=document.getElementById('posTenderAmount');
+        if(tenderAmount)tenderAmount.value='';
         renderPosDraft();
     };
     renderPosDraft();
@@ -155,7 +164,7 @@ async function completePosSale() {
         alert('Sale could not be completed: ' + error.message);
         if (button) {
             button.disabled = false;
-            button.textContent = 'Complete Sale';
+            button.textContent = 'Record Payment';
         }
     }
 }
