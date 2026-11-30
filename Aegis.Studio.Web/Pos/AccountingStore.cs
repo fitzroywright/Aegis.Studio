@@ -35,6 +35,8 @@ public sealed class AccountingStore
 
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlTransaction transaction = connection.BeginTransaction();
+        using (var guard = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended($1,0))",connection,transaction))
+        { guard.Parameters.AddWithValue("Register:" + terminalId.Trim()); guard.ExecuteNonQuery(); }
         using (NpgsqlCommand check = connection.CreateCommand())
         {
             check.Transaction = transaction;
@@ -58,6 +60,26 @@ public sealed class AccountingStore
         }
         transaction.Commit();
         return session;
+    }
+
+    public IReadOnlyList<RegisterSession> ListRegisters(DateOnly date)
+    {
+        using var connection = database.OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            select id,terminal_id,cashier_user_id,opening_float,opened_at_utc,closed_at_utc,counted_cash,expected_cash,variance,status
+            from studio_register_sessions
+            where closed_at_utc is null or
+                (opened_at_utc < $2 and coalesce(closed_at_utc,now()) >= $1)
+            order by opened_at_utc desc,id
+            """;
+        var start = new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue),TimeSpan.FromHours(-5));
+        command.Parameters.AddWithValue(start.ToUniversalTime());
+        command.Parameters.AddWithValue(start.AddDays(1).ToUniversalTime());
+        using var reader = command.ExecuteReader();
+        List<RegisterSession> sessions = [];
+        while (reader.Read()) sessions.Add(ReadSession(reader));
+        return sessions;
     }
 
     public RegisterSession? GetOpenRegister(string terminalId)
@@ -222,7 +244,7 @@ public sealed class AccountingStore
         return value is Guid id ? GetBatch(id) : null;
     }
 
-    private RegisterSession? GetSession(Guid id)
+    public RegisterSession? GetSession(Guid id)
     {
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();

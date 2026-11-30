@@ -23,7 +23,7 @@ public static class FrontDeskPosLaunch
     {
         path = path.TrimEnd('/').ToLowerInvariant();
         if (path == "/api/pos/sales") return launch.Action == "NewSale" && launch.JobId is null;
-        if(path.StartsWith("/api/pos/register/"))return launch.Action=="CloseRegister";
+        if(path.StartsWith("/api/pos/register/"))return launch.Action=="CloseRegister" && (path=="/api/pos/register/open" || path.EndsWith("/close",StringComparison.Ordinal));
         if(path.StartsWith("/api/frontdesk/booking-requests/"))return launch.Action=="RecordDeposit"&&launch.BookingId.HasValue&&path== $"/api/frontdesk/booking-requests/{launch.BookingId:D}/deposits";
         if(path.StartsWith("/api/jobs/"))return launch.Action is "NewSale" or "TakePayment"&&launch.JobId.HasValue&&path==$"/api/jobs/{launch.JobId:D}/pos/sales";
         if(SensitiveRouteAuthorization.TryParsePosSalePath(path,out var saleId,out var operation))
@@ -47,7 +47,7 @@ public static class FrontDeskPosLaunch
             Execute(c, null, "create table if not exists studio_pos_launches(token uuid primary key,action text not null,job_id uuid null,booking_id uuid null,sale_id uuid null,actor text not null,expires_at timestamptz not null)");
         app.MapPost("/api/frontdesk/pos/launch", (PosLaunchRequest request, ClaimsPrincipal user, WorkflowStore workflow, StudioDatabase database) => CommercialEndpoints.Run(() =>
         {
-            if (!workflow.IsFrontDesk(user)) return Results.Forbid();
+            if (!workflow.IsFrontDesk(user) && !(request.Action=="CloseRegister" && workflow.IsFinance(user))) return Results.Forbid();
             if (!Actions.Contains(request.Action)) throw new ArgumentException("Choose a Front Desk financial action.");
             if (request.Action == "TakePayment" && request.JobId is null) throw new ArgumentException("Choose a Job.");
             if (request.Action == "RecordDeposit" && request.BookingId is null) throw new ArgumentException("Choose a booking.");
@@ -87,7 +87,7 @@ public static class FrontDeskPosLaunch
             if (financialWrite)
             {
                 var workflow = context.RequestServices.GetRequiredService<WorkflowStore>();
-                if (context.User.Identity?.IsAuthenticated != true || !workflow.IsFrontDesk(context.User) ||
+                if (context.User.Identity?.IsAuthenticated != true || (!workflow.IsFrontDesk(context.User) && !(path.StartsWith("/api/pos/register/") && workflow.IsFinance(context.User))) ||
                     !Guid.TryParse(context.Request.Headers["X-Studio-Pos-Launch"], out Guid token))
                 { context.Response.StatusCode = 403; return; }
                 using var c = context.RequestServices.GetRequiredService<StudioDatabase>().OpenConnection();

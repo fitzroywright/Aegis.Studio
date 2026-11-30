@@ -10,7 +10,8 @@
         ['jobs', 'Jobs', navigationIcon('<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V4h8v3M3 12a24 24 0 0 0 18 0"/><path class="studio-navigation-accent" d="M10 13h4v3h-4z"/>')],
         ['production', 'Production', navigationIcon('<path d="M4 6h16M4 12h16M4 18h16"/><path class="studio-navigation-accent" d="M8 3v6m8 0v6m-6 0v6"/>')],
         ['schedule', 'Schedule', navigationIcon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/><path class="studio-navigation-accent" d="M7 14h3m4 0h3M7 18h3"/>')],
-        ['media', 'Media', navigationIcon('<rect x="5" y="6" width="16" height="15" rx="2"/><path d="M17 3H5a2 2 0 0 0-2 2v12m2 1 5-5 4 4 3-3 4 4"/><circle class="studio-navigation-accent" cx="16.5" cy="10.5" r="1.5"/>')]
+        ['media', 'Media', navigationIcon('<rect x="5" y="6" width="16" height="15" rx="2"/><path d="M17 3H5a2 2 0 0 0-2 2v12m2 1 5-5 4 4 3-3 4 4"/><circle class="studio-navigation-accent" cx="16.5" cy="10.5" r="1.5"/>')],
+        ['register','Register',navigationIcon('<rect x="3" y="9" width="18" height="12" rx="2"/><path d="M7 9V3h10v6M3 14h18"/><path class="studio-navigation-accent" d="M10 17h4"/>')]
     ];
     let currentView = document.body.dataset.studioView || 'dashboard';
     const shellAttention = new Map();
@@ -51,6 +52,7 @@
         production: 'Track production tasks, progress and work awaiting completion.',
         schedule: 'View scheduled shoots, assignments and staff availability.',
         pipeline: 'Track jobs through their workflow stages and next actions.',
+        register: 'Manage register sessions, opening float and cash reconciliation.',
         finance: 'Review invoices, payments and outstanding balances.',
         about: 'About Aegis.Studio, service health, support and demo data.',
         'job-templates': 'Define reusable job structures, services and workflow graphs.',
@@ -341,7 +343,7 @@
         if (view === 'workspaces' && document.querySelector('#conversationView.has-open-job .job-detail-page')) {
             const count=document.getElementById('studioFooterRate'),page=document.querySelector('.job-detail-page');if(count)count.textContent=page.dataset.mediaCount!==undefined?page.dataset.mediaCount+' files · '+page.dataset.subjectCount+(page.dataset.subjectCount==='1'?' subject':' subjects'):'1 Job';return;
         }
-        if (view === 'dashboard' || view === 'jobs' || view === 'frontdesk') return;
+        if (view === 'dashboard' || view === 'jobs' || view === 'frontdesk' || view === 'register') return;
         const footer = document.getElementById('studioFooterRate');
         const root = document.getElementById('genericView');
         if (!footer || !root || root.classList.contains('hidden')) return;
