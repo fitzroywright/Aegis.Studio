@@ -339,7 +339,7 @@ function frontDeskSelectedMarkup(entry){
    <section class="fd-context-section"><div class="fd-context-title"><h3><button type="button" class="fd-job-title-link" data-fd-open-enquiry title="Open enquiry">${esc(entry.title)}</button></h3>${frontDeskStatusPill(frontDeskGridStatusOf(entry))}</div>
    <div class="fd-appointment-columns fd-enquiry-columns">
     <section class="fd-appointment-column" aria-label="Enquiry information"><dl class="fd-context-facts">${fact('Source',esc(entry.source==='Unknown'?'Not recorded':entry.source||'Not recorded'))}${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
-    <section class="fd-appointment-column" aria-label="Received and follow-up dates"><dl class="fd-context-facts">${fact('Date received',received)}${fact('Date due',dueMarkup)}</dl></section>
+    <section class="fd-appointment-column" aria-label="Received and follow-up dates"><dl class="fd-context-facts">${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
     <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${nextMarkup}</section>
    </div></section>
    <section class="fd-context-section"><h3>Enquiry details</h3><div class="fd-enquiry-body-layout"><p class="fd-enquiry-message">${esc(original)}</p><div class="fd-customer-actions fd-context-actions fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button></div></div></section>
@@ -376,7 +376,7 @@ function frontDeskSelectedMarkup(entry){
  <section class="fd-context-section"><div class="fd-context-title"><h3>${entry.jobId?`<button type="button" class="fd-job-title-link" data-fd-open-selected title="Open job">${esc(entry.title)}</button>`:esc(entry.title)}</h3>${frontDeskStatusPill(frontDeskGridStatusOf({...entry,job}))}</div>
  <div class="fd-appointment-columns">
   <section class="fd-appointment-column" aria-label="Appointment information"><dl class="fd-context-facts">${fact('Type',esc(frontDeskEntryType(entry)))}${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
-  <section class="fd-appointment-column" aria-label="Dates and time"><dl class="fd-context-facts">${fact('Time',esc(start))}${fact('Appointment date',frontDeskPanelDate(entry.startsAtUtc||entry.date))}${fact('Date received',received)}${fact('Date due',dueMarkup)}</dl></section>
+  <section class="fd-appointment-column" aria-label="Dates and time"><dl class="fd-context-facts">${fact('Time',esc(start))}${fact('Appointment date',frontDeskPanelDate(entry.startsAtUtc||entry.date))}${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
   <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${receptionNext}<div class="fd-context-quick">${pending?'<button type="button" class="primary" data-fd-confirm>Confirm booking</button>':''}</div></section>
  </div></section>
  ${showArrival?`<section class="fd-context-section"><h3>Customer arrival</h3>${arrival.key==='unknown'?'<p class="muted">Arrival status unavailable.</p>':photographyFinished&&arrival.key!=='ready'?'<p class="muted">Photography completed. Reception history is not confirmed for this appointment.</p>':`<ol class="fd-arrival-progress" aria-label="Customer arrival progress">${frontDeskArrivalStages.map(([key,label],i)=>`<li class="fd-tone-${key}" ${i===stageIndex?'aria-current="step"':''} data-complete="${i<stageIndex}"><span>${i<stageIndex?'✓':'●'}</span>${label}${i===stageIndex&&arrival.key==='arrived'?'<small>'+esc(frontDeskWaiting(entry))+'</small>':''}</li>`).join('')}</ol>`}</section>`:''}
@@ -394,7 +394,7 @@ function frontDeskSelectedMarkup(entry){
 }
 function bindFrontDeskSelection(entry){
  if(!entry)return;const host=genericView.querySelector('.fd-selected-request');if(!host)return;
- if(window.StudioNextActions&&host.querySelector('[data-fd-selected-next]'))StudioNextActions.mount(host.querySelector('[data-fd-selected-next]'),frontDeskNextRow(entry),{compact:true,showResponsibility:false,showDue:false});
+ if(window.StudioNextActions&&host.querySelector('[data-fd-selected-next]'))StudioNextActions.mount(host.querySelector('[data-fd-selected-next]'),frontDeskNextRow(entry),{compact:true,showResponsibility:false,showDue:false,editHost:host.querySelector('[data-fd-due-edit]')});
  const fail=error=>{if(host.isConnected)host.querySelector('[data-fd-selection-error]').textContent=error.message||String(error);};
  host.querySelector('[data-fd-open-selected]')?.addEventListener('click',()=>openFrontDeskJob(entry.jobId).catch(fail));
  host.querySelector('[data-fd-open-enquiry]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
