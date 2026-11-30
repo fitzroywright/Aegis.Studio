@@ -20,21 +20,39 @@ public sealed class JobPhotoDeliveryTests
         Assert.Equal("https://example.test/#galleries",JobPhotoDelivery.GalleryUrl("https://example.test/"));
     }
 
-    [Fact]
-    public void AcceptsOneOrTenDistinctVersions()
+    [Theory]
+    [InlineData("Email")]
+    [InlineData("Link")]
+    public void FileDeliveryAcceptsUpToTenDistinctVersions(string method)
     {
-        JobPhotoDelivery.ValidateSelection([Guid.NewGuid()]);
-        JobPhotoDelivery.ValidateSelection(Enumerable.Range(0,10).Select(_=>Guid.NewGuid()).ToArray());
+        var versions = Enumerable.Range(0, 11).Select(_ => Guid.NewGuid()).ToArray();
+        JobPhotoDelivery.ValidateSelection(versions[..1], method);
+        JobPhotoDelivery.ValidateSelection(versions[..10], method);
+        Assert.Throws<ArgumentException>(() => JobPhotoDelivery.ValidateSelection(versions, method));
     }
 
-    [Fact]
-    public void RejectsMissingEmptyDuplicateOrOversizedSelection()
+    [Theory]
+    [InlineData("Gallery")]
+    [InlineData("WhatsApp")]
+    public void GallerySharingAcceptsMoreThanTenDistinctVersions(string method)
     {
-        Guid id=Guid.NewGuid();
-        Assert.Throws<ArgumentException>(()=>JobPhotoDelivery.ValidateSelection(null));
-        Assert.Throws<ArgumentException>(()=>JobPhotoDelivery.ValidateSelection([]));
-        Assert.Throws<ArgumentException>(()=>JobPhotoDelivery.ValidateSelection([Guid.Empty]));
-        Assert.Throws<ArgumentException>(()=>JobPhotoDelivery.ValidateSelection([id,id]));
-        Assert.Throws<ArgumentException>(()=>JobPhotoDelivery.ValidateSelection(Enumerable.Range(0,11).Select(_=>Guid.NewGuid()).ToArray()));
+        var versions = Enumerable.Range(0, 10_001).Select(_ => Guid.NewGuid()).ToArray();
+        JobPhotoDelivery.ValidateSelection(versions[..11], method);
+        JobPhotoDelivery.ValidateSelection(versions[..10_000], method);
+        Assert.Throws<ArgumentException>(() => JobPhotoDelivery.ValidateSelection(versions, method));
+    }
+
+    [Theory]
+    [InlineData("Email")]
+    [InlineData("Link")]
+    [InlineData("Gallery")]
+    [InlineData("WhatsApp")]
+    public void RejectsMissingEmptyOrDuplicateSelection(string method)
+    {
+        Guid id = Guid.NewGuid();
+        Assert.Throws<ArgumentException>(() => JobPhotoDelivery.ValidateSelection(null, method));
+        Assert.Throws<ArgumentException>(() => JobPhotoDelivery.ValidateSelection([], method));
+        Assert.Throws<ArgumentException>(() => JobPhotoDelivery.ValidateSelection([Guid.Empty], method));
+        Assert.Throws<ArgumentException>(() => JobPhotoDelivery.ValidateSelection([id, id], method));
     }
 }

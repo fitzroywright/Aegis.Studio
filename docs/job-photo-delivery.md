@@ -1,6 +1,6 @@
 # Job photograph delivery
 
-From Job Media select 1–10 approved photographs and choose Send to Client.
+From Job Media select approved photographs and choose Send to Client. Email attachments and individual download links support up to 10 photographs per send. For gallery email or WhatsApp select the entire published gallery, including galleries with more than 10 photographs.
 Email uses the linked CRM client, existing verified sender and unified messaging outbox.
 Full and compressed JPEG attachments require Finance release; watermarked proofs use the existing pixel-embedded proof renderer. Total email attachment limit is 2.5 MB. Compression uses a maximum 2048 pixel edge and JPEG quality 82.
 No delivery action changes Job status.

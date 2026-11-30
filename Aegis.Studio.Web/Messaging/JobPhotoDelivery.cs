@@ -30,10 +30,12 @@ public static class JobPhotoDelivery
     {
         if(quality is not ("Full" or "Compressed" or "Proof")) throw new ArgumentException("Choose Full, Compressed or Proof.");
     }
-    public static void ValidateSelection(Guid[]? ids)
+    public static void ValidateSelection(Guid[]? ids, string method)
     {
-        if(ids is null || ids.Length is < 1 or > 10 || ids.Any(id=>id==Guid.Empty) || ids.Distinct().Count()!=ids.Length)
-            throw new ArgumentException("Select one to ten distinct photographs.");
+        // Match the publication API's gallery size limit.
+        int maximum = method is "Gallery" or "WhatsApp" ? 10_000 : 10;
+        if(ids is null || ids.Length < 1 || ids.Length > maximum || ids.Any(id=>id==Guid.Empty) || ids.Distinct().Count()!=ids.Length)
+            throw new ArgumentException($"Select between 1 and {maximum} distinct photographs.");
     }
 
     public static async Task<JobPhotoSendResult> SendAsync(Guid jobId, JobPhotoSendRequest request, ClaimsPrincipal user,
@@ -42,9 +44,9 @@ public static class JobPhotoDelivery
     {
         if(!access.HasPermission(user,jobId,"ManageProduction") || !access.HasPermission(user,jobId,"ViewAttachments")
             || !access.HasPermission(user,jobId,"ReplyRequester")) throw new UnauthorizedAccessException();
-        ValidateSelection(request.VersionIds);
-        ValidateQuality(request.Quality);
         if(request.Method is not ("Email" or "Gallery" or "WhatsApp" or "Link"))throw new ArgumentException("Choose a delivery method.");
+        ValidateSelection(request.VersionIds, request.Method);
+        ValidateQuality(request.Quality);
         if(request.RequestId==Guid.Empty || string.IsNullOrWhiteSpace(request.Subject) || request.Subject.Length>200
             || request.Subject.Contains('\r') || request.Subject.Contains('\n') || string.IsNullOrWhiteSpace(request.Body) || request.Body.Length>10000)
             throw new ArgumentException("Supply a subject and message.");
@@ -59,17 +61,18 @@ public static class JobPhotoDelivery
                 clientId=r.GetGuid(0);email=StudioAddressBook.ValidateAddress(r.GetString(1));
             }
             if(request.Method=="Link" || (request.Method=="Email" && request.Quality!="Proof"))FinanceReleaseStore.Require(c,null,jobId);
-            foreach(var id in request.VersionIds)
+            using(var q=new NpgsqlCommand("""
+                select count(distinct v.id) from studio_media_assets a join studio_asset_versions v
+                  on v.id=a.approved_version_id and v.job_id=a.job_id and v.asset_key=a.asset_key
+                where a.job_id=$1 and v.id=any($2) and a.deleted_at_utc is null
+                and a.production_status not in ('Blocked','Needs Retake','Needs QC')
+                and not exists(select 1 from studio_production_items i where i.asset_id=a.id and i.source_version_id=v.id and i.qc_state not in ('Passed','Cancelled'))
+                """,c))
             {
-                using var q=new NpgsqlCommand("""
-                    select exists(select 1 from studio_media_assets a join studio_asset_versions v
-                      on v.id=a.approved_version_id and v.job_id=a.job_id and v.asset_key=a.asset_key
-                      where a.job_id=$1 and v.id=$2 and a.deleted_at_utc is null
-                      and a.production_status not in ('Blocked','Needs Retake','Needs QC')
-                      and not exists(select 1 from studio_production_items i where i.asset_id=a.id and i.source_version_id=v.id and i.qc_state not in ('Passed','Cancelled')))
-                    """,c);
-                q.Parameters.AddWithValue(jobId);q.Parameters.AddWithValue(id);
-                if(q.ExecuteScalar() is not true)throw new ArgumentException("Only approved, active photographs with completed quality checks may be sent.");
+                q.Parameters.AddWithValue(jobId);
+                q.Parameters.AddWithValue(request.VersionIds);
+                if(q.ExecuteScalar() is not long approvedCount || approvedCount!=request.VersionIds.Length)
+                    throw new ArgumentException("Only approved, active photographs with completed quality checks may be sent.");
             }
             if(request.Method is "Gallery" or "WhatsApp")
             {
