@@ -365,6 +365,9 @@ function frontDeskSelectedMarkup(entry){
  const canCheckIn=showArrival&&!pending&&arrival.key==='expected'&&!!entry.jobId&&job.status==='Scheduled';
  const receptionNext=canCheckIn?'<div class="fd-context-quick"><strong>Next required action</strong><button type="button" class="primary" data-fd-check-in>Check in</button><small>Record the customer’s arrival before starting photography.</small></div>':nextMarkup;
  const canPay=(!!entry.jobId||!!pending)&&(totalKnown&&balance>0||!totalKnown)&&!['Cancelled','Archived'].includes(job.status)&&entry.request?.status!=='Cancelled';
+ const depositRequired=Math.max(0,Number(request.requiredDeposit||0));
+ const depositReceived=Math.max(0,Number(paid||0));
+ const depositOutstanding=Math.max(0,Math.round((depositRequired-depositReceived)*100)/100);
  const canRefund=!!entry.jobId&&paid>0;
  const canReceipt=!!entry.jobId&&(paid>0||events.some(e=>/^POS Sale$/i.test(e.kind)));
  const access=detail?.access?.permissions||detail?.access||{};
@@ -382,7 +385,8 @@ function frontDeskSelectedMarkup(entry){
  <div><dt>Paid</dt><dd>${esc(money(paid))}</dd><button type="button" class="action" data-fd-issue-refund ${canRefund?'':'disabled'}>Issue refund</button></div>
  <div class="fd-payment-balance"><dt>Balance</dt><dd>${totalKnown?esc(money(balance)):'Not priced'}</dd><button type="button" class="action" data-fd-view-receipts ${canReceipt?'':'disabled'}>View receipts</button></div>
  </dl>
- ${pending?'<div class="fd-payment-deposit-row"><div class="fd-deposit-links"><button type="button" class="fd-text-action" data-fd-deposit-request title="Send a deposit payment request to the customer">Send deposit request</button><small data-fd-deposit-status role="status">Loading request status…</small></div></div>':''}${totalKnown&&total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}</section>
+  ${totalKnown&&total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}</section>
+ ${pending&&depositRequired>0?`<section class="fd-context-section" aria-label="Deposit"><h3>Deposit</h3><dl class="fd-money fd-payment-aligned"><div><dt>Required deposit</dt><dd>${esc(money(depositRequired))}</dd></div><div><dt>Received</dt><dd>${esc(money(depositReceived))}</dd></div><div class="fd-payment-balance"><dt>Outstanding deposit</dt><dd>${esc(money(depositOutstanding))}</dd></div></dl><div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Send deposit request</button>':'<span>Deposit requirement met</span>'}</div></section>`:''}
  ${entry.jobId?`<details class="fd-production-context fd-context-section"><summary>Booking and session details</summary><dl class="fd-context-facts">${fact('Photographer',esc(crew.join(', ')||'Not assigned'))}${fact('Job owner',esc(snapshot.owner||job.jobOwner||job.jobLead||'Not assigned'))}${fact('Subjects',subjects?esc(subjects.length):'Unavailable')}${fact('Session plan','<button type="button" class="fd-text-action" data-fd-session-plan>View session plan →</button>')}</dl></details>`:''}
  <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${entry.jobId&&(access.editJob||access.manageProduction)?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):detail?.loading?'Loading notes…':'No notes recorded.'}</div></section>
  ${detail?.error?'<p role="alert">'+esc(detail.error)+'</p><button type="button" class="fd-text-action" data-fd-detail-retry>Retry details</button>':''}<p role="alert" data-fd-selection-error></p></section>`;
@@ -404,10 +408,30 @@ function bindFrontDeskSelection(entry){
 
  host.querySelector('[data-fd-check-in]')?.addEventListener('click',async event=>{const button=event.currentTarget;const day=entry.startsAtUtc?frontDeskDateKey(entry.startsAtUtc):String(entry.date||'').slice(0,10);if(day>frontDeskDateKey(new Date())&&!window.confirm('This appointment is scheduled for '+day+'. Record an early customer arrival?'))return;button.disabled=true;try{await json('/api/frontdesk/jobs/'+encodeURIComponent(entry.jobId)+'/check-in',{method:'POST'});frontDeskDetails.delete(String(entry.jobId));await showFrontDesk({workspaceId:frontDeskDashboardWorkspace});}catch(error){fail(error);button.disabled=false;}});
  host.querySelector('[data-fd-confirm]')?.addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{if(!entry.jobId)throw Error('This request has no linked job.');const workflow=await json('/api/jobs/'+entry.jobId+'/workflow-graph');await json('/api/jobs/'+entry.jobId+'/workflow-graph/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'confirm-booking',expectedRevision:workflow.revision,operationId:crypto.randomUUID(),reason:''})});frontDeskDetails.delete(String(entry.jobId));await showFrontDesk({workspaceId:frontDeskDashboardWorkspace});}catch(error){fail(error);button.disabled=false;}});
- host.querySelector('[data-fd-deposit-request]')?.addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{const channels=await json('/api/frontdesk/deposit-delivery-channels');if(!channels.length)throw Error('No deposit delivery channel is configured.');const channel=channels.length===1?channels[0]:prompt('Delivery channel: '+channels.join(' or '),channels[0]);if(!channel)return;if(!channels.includes(channel))throw Error('Choose a configured channel.');await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-requested?channel='+encodeURIComponent(channel),{method:'POST'});await refreshDepositStatus();}catch(error){fail(error);}finally{button.disabled=false;}});
- const depositStatus=host.querySelector('[data-fd-deposit-status]');
- const refreshDepositStatus=async()=>{if(!depositStatus)return;try{const value=await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-delivery');depositStatus.textContent=value.state==='NotRequested'?'No deposit request sent':(value.channel||'Delivery')+': '+String(value.state||'Unknown').replace(/([a-z])([A-Z])/g,'$1 $2')+(value.lastError?' · '+value.lastError:'');}catch(error){depositStatus.textContent='Deposit request status unavailable';}};
- if(depositStatus)refreshDepositStatus();
+ const depositStatus=host.querySelector('[data-fd-deposit-status]'),depositButton=host.querySelector('[data-fd-deposit-request]');
+ let depositState=null,depositSending=false;
+ const refreshDepositStatus=async()=>{
+  if(!depositStatus||!host.isConnected)return;
+  try{
+   const value=await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-delivery');
+   if(!host.isConnected)return;
+   depositState=value;
+   const accepted=value.providerAcceptedAtUtc;
+   depositStatus.textContent=value.state==='NotRequested'?'No deposit request sent':accepted?'Accepted by '+(value.channel||'messaging')+' provider · '+new Date(accepted).toLocaleString():((value.channel||'Delivery')+': '+String(value.state||'Unknown').replace(/([a-z])([A-Z])/g,'$1 $2')+(value.lastError?' · '+value.lastError:''));
+   if(depositButton){depositButton.textContent=value.messageId?'Send reminder':'Send deposit request';depositButton.disabled=depositSending||!!value.messageId&&!(accepted||value.state==='Failed');}
+  }catch(error){if(host.isConnected){depositStatus.textContent='Deposit request status unavailable';if(depositButton)depositButton.disabled=true;}}
+ };
+ depositButton?.addEventListener('click',async()=>{
+  if(depositSending||!depositState)return;
+  const reminder=!!depositState.messageId;
+  if(reminder&&!window.confirm('Send a deposit reminder to this customer?'))return;
+  depositSending=true;depositButton.disabled=true;
+  try{const channels=await json('/api/frontdesk/deposit-delivery-channels');if(!channels.length)throw Error('No deposit delivery channel is configured.');const preferred=channels.includes(depositState.channel)?depositState.channel:channels[0];const channel=channels.length===1?channels[0]:prompt('Delivery channel: '+channels.join(' or '),preferred);if(!channel)return;if(!channels.includes(channel))throw Error('Choose a configured channel.');await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-requested?channel='+encodeURIComponent(channel)+(reminder?'&reminder=true':''),{method:'POST'});await refreshDepositStatus();}catch(error){fail(error);}finally{depositSending=false;await refreshDepositStatus();}
+ });
+ if(depositStatus){
+  refreshDepositStatus();
+  const timer=setInterval(()=>{if(!host.isConnected){clearInterval(timer);return;}if(!depositSending)refreshDepositStatus();},15000);
+ }
  host.querySelector('[data-fd-edit-enquiry-client]')?.addEventListener('click',()=>editFrontDeskCustomer(frontDeskNextRow(entry)?.clientId||frontDeskDetails.get('enquiry:'+entry.id)?.conversation?.clientId).catch(error=>{if(host.isConnected)fail(error);else alert(error.message);}));
 
  host.querySelector('[data-fd-add-note]')?.addEventListener('click',()=>frontDeskAddContextNote(entry).catch(fail));
