@@ -1,5 +1,7 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using Aegis.Studio.Web.Persistence;
+using Common.Messaging;
 using Common.Storage;
 using Npgsql;
 
@@ -20,8 +22,11 @@ public sealed class StudioMessageAttachmentStore
             "Storage/attachments/messages");
         deliveryCacheRoot=Path.Combine(environment.ContentRootPath,"Storage",".message-delivery-cache");
         Directory.CreateDirectory(deliveryCacheRoot);
-        maximumBytes=Math.Clamp(configuration.GetValue<int?>("Storage:MaxAttachmentMegabytes")??100,1,1024)*1024L*1024L;
+        maximumBytes=MaximumFileBytes(configuration);
     }
+
+    internal static long MaximumFileBytes(IConfiguration configuration) =>
+        Math.Clamp(configuration.GetValue("Storage:MaxAttachmentMegabytes",100),1,1024)*1024L*1024L;
 
     public void EnsureSchema()
     {
@@ -96,6 +101,34 @@ public sealed class StudioMessageAttachmentStore
             """;
         q.Parameters.AddWithValue(threadId);using NpgsqlDataReader r=q.ExecuteReader();List<StudioMessageAttachment> values=[];
         while(r.Read())values.Add(Read(r));return values;
+    }
+
+    internal async Task<IReadOnlyList<MessageAttachment>> ReadForDeliveryAsync(Guid messageId, CancellationToken token)
+    {
+        var files = new List<StudioMessageAttachment>();
+        using (var c = database.OpenConnection())
+        using (var q = new NpgsqlCommand("""
+            select id,message_id,file_name,stored_name,content_type,size_bytes,sha256,uploaded_by,created_at_utc
+            from studio_inapp_message_attachments where message_id=$1 and starts_with(source_key,$2) order by created_at_utc,id
+            """, c))
+        {
+            q.Parameters.AddWithValue(messageId);
+            q.Parameters.AddWithValue($"compose:{messageId:D}:");
+            using var reader = await q.ExecuteReaderAsync(token);
+            while (await reader.ReadAsync(token)) files.Add(Read(reader));
+        }
+
+        var result = new List<MessageAttachment>();
+        foreach (var file in files)
+        {
+            var bytes = new byte[checked((int)file.Size)];
+            await using var source = await storage.OpenReadAsync(file.StoredName, token);
+            await source.ReadExactlyAsync(bytes, token);
+            if (await source.ReadAsync(new byte[1], token) != 0 || !Convert.ToHexString(SHA256.HashData(bytes)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Stored message attachment failed integrity verification.");
+            result.Add(new(file.FileName,file.ContentType,bytes));
+        }
+        return result;
     }
 
     public StudioMessageAttachment? Get(Guid id)

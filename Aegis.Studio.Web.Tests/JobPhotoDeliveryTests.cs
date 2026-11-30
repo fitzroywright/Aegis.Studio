@@ -1,10 +1,20 @@
 using Aegis.Studio.Web.Messaging;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace Aegis.Studio.Web.Tests;
 
 public sealed class JobPhotoDeliveryTests
 {
+    [Fact]
+    public void PhotoEmailBudgetDefaultsToFifteenMegabytesAndIsConfigurable()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        Assert.Equal(15_000_000L, JobPhotoDelivery.EmailAttachmentLimit(configuration));
+        configuration["PhotoDelivery:MaxEmailAttachmentMegabytes"] = "20";
+        Assert.Equal(20_000_000L, JobPhotoDelivery.EmailAttachmentLimit(configuration));
+    }
+
     [Theory]
     [InlineData("Full")]
     [InlineData("Compressed")]

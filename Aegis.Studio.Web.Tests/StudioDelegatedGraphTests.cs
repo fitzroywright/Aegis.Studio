@@ -32,6 +32,7 @@ public sealed class StudioDelegatedGraphTests
         Assert.Contains("code_challenge_method=S256", url);
         Assert.DoesNotContain("verifier-value", url);
         Assert.Contains("Mail.Send.Shared", Uri.UnescapeDataString(url));
+        Assert.Contains("Mail.ReadWrite", Uri.UnescapeDataString(url));
         Assert.Contains("offline_access", url);
     }
 
@@ -116,6 +117,19 @@ public sealed class StudioDelegatedGraphTests
         Assert.Equal(1, f.Handler.Sends);
     }
 
+    [Fact]
+    public async Task DraftPermissionRequiresConsentWithoutInvalidatingAnExistingMailSession()
+    {
+        using var f = new Fixture();
+        await f.Session.CompleteAsync("code", "verifier", default);
+        await Assert.ThrowsAsync<StudioMailDraftPermissionException>(() => f.NewSession().AccessTokenAsync(default, draftWrite: true));
+        Assert.Equal("initial-token", await f.NewSession().AccessTokenAsync(default));
+
+        f.Handler.GrantDraftPermission = true;
+        await f.Session.CompleteAsync("code", "verifier", default);
+        Assert.Equal("initial-token", await f.NewSession().AccessTokenAsync(default, draftWrite: true));
+    }
+
     [Theory]
     [InlineData(403)]
     [InlineData(500)]
@@ -177,6 +191,7 @@ public sealed class StudioDelegatedGraphTests
         public string Mailbox { get; set; } = "hub@studio.test";
         public int InitialExpires { get; set; } = 3600;
         public bool Revoked { get; set; }
+        public bool GrantDraftPermission { get; set; }
         public int Refreshes { get; private set; }
         public string? LastRefresh { get; private set; }
         public int Sends { get; private set; }
@@ -199,7 +214,7 @@ public sealed class StudioDelegatedGraphTests
                 }
                 else Assert.Contains("code_verifier=verifier", body);
                 return Json(new { access_token = refresh ? "renewed-token" : "initial-token", refresh_token = refresh ? "refresh-two" : "refresh-one",
-                    expires_in = refresh ? 3600 : InitialExpires, scope = "User.Read Mail.Send.Shared Mail.Read" });
+                    expires_in = refresh ? 3600 : InitialExpires, scope = "User.Read Mail.Send.Shared Mail.Read" + (GrantDraftPermission ? " Mail.ReadWrite" : "") });
             }
             Assert.Equal("graph.microsoft.com", request.RequestUri.Host);
             if (request.RequestUri.AbsolutePath == "/v1.0/me/mailFolders/sentitems/messages")

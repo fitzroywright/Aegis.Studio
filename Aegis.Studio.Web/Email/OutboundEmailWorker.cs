@@ -16,7 +16,7 @@ public sealed class OutboundEmailWorker : BackgroundService
     private readonly IChannelSecretResolver secrets;
     private readonly Aegis.Studio.Web.Messaging.StudioMessageAttachmentStore attachments;
     private readonly Aegis.Studio.Web.Persistence.StudioDatabase? database;
-    private readonly HttpClient http=new(){Timeout=TimeSpan.FromSeconds(60)};
+    private readonly HttpClient http=new(new HttpClientHandler { AllowAutoRedirect=false }){Timeout=TimeSpan.FromSeconds(60)};
     public OutboundEmailWorker(IEnumerable<IExternalMessageChannel> externalChannels,IConfiguration configuration,OutboundEmailStore outbox,StudioOperationsFlowPublisher flows,ILogger<OutboundEmailWorker> logger,IChannelSecretResolver secrets,Aegis.Studio.Web.Messaging.StudioMessageAttachmentStore attachments,Aegis.Studio.Web.Persistence.StudioDatabase? database=null,StudioDelegatedGraphSession? delegatedSession=null)
     {
         this.delegatedSession=delegatedSession;this.database=database;this.configuration=configuration;this.outbox=outbox;this.flows=flows;this.logger=logger;this.secrets=secrets;this.attachments=attachments;
@@ -68,7 +68,9 @@ public sealed class OutboundEmailWorker : BackgroundService
                             metadata["Email.MessageId"]=rfcId;metadata["Email.From"]=message.FromAddress;
                             if(!metadata.ContainsKey("Email.ReplyTo"))metadata["Email.ReplyTo"]=configuration["Messaging:MicrosoftGraph:Email:SenderUpn"]??"";
                         }
-                        var files=message.StudioMessageId.HasValue?attachments.GetForThread(message.ConversationId).Where(a=>a.MessageId==message.StudioMessageId.Value).Select(a=>new MessageAttachment(a.FileName,a.ContentType,File.ReadAllBytes(attachments.GetPhysicalPath(a)))).ToArray():Array.Empty<MessageAttachment>();
+                        var files = message.StudioMessageId is Guid studioMessageId
+                            ? await attachments.ReadForDeliveryAsync(studioMessageId, stoppingToken)
+                            : Array.Empty<MessageAttachment>();
                         if(channel==MessageChannel.MsEmail && string.IsNullOrWhiteSpace(metadata.GetValueOrDefault("Email.ReplyTo")))throw new InvalidOperationException("A monitored Reply-To is required.");
                         string subject=message.Subject,body=message.Body;
                         if(channel==MessageChannel.MsEmail)
@@ -80,7 +82,18 @@ public sealed class OutboundEmailWorker : BackgroundService
                         var request=new MessageRequest{RecipientIds=[message.ToAddress],Title=subject,Body=body,BodyIsHtml=false,Channels=channel,Source="Aegis.Studio",CorrelationId=message.Id.ToString("D"),Attachments=files,Metadata=metadata};
                         DateTimeOffset sendingAt=DateTimeOffset.UtcNow.AddMinutes(-1);
                         logger.LogInformation(new EventId(22111, "OutboundDeliverySubmitting"), "Submitting outbound delivery to provider. DeliveryId={DeliveryId} Channel={Channel} Recipient={Recipient} CorrelationId={CorrelationId} InternetMessageId={InternetMessageId} InReplyTo={InReplyTo} ConversationId={ConversationId} StudioMessageId={StudioMessageId} Attempt={Attempt}", message.Id, message.DeliveryChannel, message.ToAddress, request.CorrelationId, rfcId, metadata.GetValueOrDefault("Email.InReplyTo"), message.ConversationId, message.StudioMessageId, message.Attempts);
-                        await transport.SendAsync(recipient,request,message.Id,stoppingToken);
+                        if ((transport is MicrosoftGraphEmailMessageChannel or StudioDelegatedGraphChannel) &&
+                            StudioGraphDraftSender.RequiresDraft(recipient, request, message.Id, StudioGraphMailbox.Resolve(configuration)))
+                        {
+                            bool delegated = transport is StudioDelegatedGraphChannel;
+                            string mailbox = StudioGraphMailbox.Resolve(configuration);
+                            string bearer = delegated
+                                ? await delegatedSession!.AccessTokenAsync(stoppingToken, draftWrite:true)
+                                : await StudioGraphSentMessageVerifier.GetApplicationTokenAsync(http, configuration, secrets, stoppingToken);
+                            await new StudioGraphDraftSender(http).SendAsync(delegated ? "me" : $"users/{Uri.EscapeDataString(mailbox)}",
+                                mailbox, bearer, recipient, request, message.Id, () => outbox.RenewLease(message.Id, lease), stoppingToken);
+                        }
+                        else await transport.SendAsync(recipient,request,message.Id,stoppingToken);
                         providerAccepted=true;
                         logger.LogInformation(new EventId(22112, "OutboundProviderAccepted"), "Outbound provider accepted delivery request. DeliveryId={DeliveryId} Channel={Channel} Recipient={Recipient} ConversationId={ConversationId} StudioMessageId={StudioMessageId} Attempt={Attempt} CorrelationId={CorrelationId}", message.Id, message.DeliveryChannel, message.ToAddress, message.ConversationId, message.StudioMessageId, message.Attempts, message.Id.ToString("D"));
                         // Persist acceptance BEFORE the independent Sent Items lookup. Never replay
@@ -106,12 +119,17 @@ public sealed class OutboundEmailWorker : BackgroundService
                         outbox.MarkAttention(message.Id,lease,"OutboundMailboxReconnectRequired");
                         logger.LogWarning("Outbound mailbox authorization requires administrator reconnection. DeliveryId={DeliveryId}; no submission occurred ConversationId={ConversationId} StudioMessageId={StudioMessageId} Attempt={Attempt} CorrelationId={CorrelationId}",message.Id, message.ConversationId, message.StudioMessageId, message.Attempts, message.Id.ToString("D"));
                     }
+                    catch (StudioMailDraftPermissionException) when (!providerAccepted)
+                    {
+                        outbox.MarkAttention(message.Id, lease, "OutboundMailboxDraftPermissionRequired: reconnect the hub mailbox with Mail.ReadWrite.");
+                        logger.LogWarning("Outbound mailbox needs Mail.ReadWrite to send large attachments. DeliveryId={DeliveryId}", message.Id);
+                    }
                     catch(ExternalDeliveryOutcomeUnknownException ex) when(!providerAccepted)
                     {
                         outbox.MarkAttention(message.Id,lease,"ProviderOutcomeUncertain: reconcile sent items or message trace before resending.");
                         logger.LogError("Outbound provider outcome is uncertain. DeliveryId={DeliveryId} Channel={Channel} Recipient={Recipient} ErrorType={ErrorType} ConversationId={ConversationId} StudioMessageId={StudioMessageId} Attempt={Attempt} CorrelationId={CorrelationId}", message.Id, message.DeliveryChannel, message.ToAddress, ex.GetType().Name, message.ConversationId, message.StudioMessageId, message.Attempts, message.Id.ToString("D"));
                     }
-                    catch(HttpRequestException ex) when(!providerAccepted && (ex.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.NotFound))
+                    catch(HttpRequestException ex) when(!providerAccepted && (ex.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.RequestEntityTooLarge))
                     {
                         outbox.MarkAttention(message.Id,lease,"ProviderRejected:"+(int)ex.StatusCode.Value);
                         logger.LogError(new EventId(22113, "OutboundProviderRejected"), "Outbound provider rejected delivery. DeliveryId={DeliveryId} Channel={Channel} Recipient={Recipient} HttpStatus={HttpStatus} ConversationId={ConversationId} StudioMessageId={StudioMessageId} Attempt={Attempt} CorrelationId={CorrelationId}", message.Id, message.DeliveryChannel, message.ToAddress, (int)ex.StatusCode.Value, message.ConversationId, message.StudioMessageId, message.Attempts, message.Id.ToString("D"));

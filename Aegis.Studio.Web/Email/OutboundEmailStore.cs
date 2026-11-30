@@ -170,6 +170,18 @@ public sealed class OutboundEmailStore
         if(q.ExecuteNonQuery()!=1)throw new InvalidOperationException("The delivery lease was lost before sending.");
     }
 
+    public void RenewLease(Guid id, Guid leaseId)
+    {
+        using var c = database.OpenConnection();
+        using var q = new NpgsqlCommand("""
+            update studio_outbound_email set lease_until_utc=now()+interval '2 minutes'
+            where id=$1 and lease_id=$2 and status='Sending' and lease_until_utc>now()
+            """, c);
+        q.Parameters.AddWithValue(id);
+        q.Parameters.AddWithValue(leaseId);
+        if (q.ExecuteNonQuery() != 1) throw new InvalidOperationException("The delivery lease was lost before sending.");
+    }
+
     public void RecordVerifiedInternetId(Guid id,Guid? leaseId,VerifiedGraphEmail verified)
     {
         using var c=database.OpenConnection();using var tx=c.BeginTransaction();

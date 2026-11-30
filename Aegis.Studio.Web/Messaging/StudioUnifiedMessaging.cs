@@ -39,13 +39,21 @@ public sealed class StudioUnifiedMessaging
         using var q = new NpgsqlCommand(reader.ReadToEnd(), c, tx); q.ExecuteNonQuery(); tx.Commit();
     }
 
-    public async Task<UnifiedSendResult> SendAsync(UnifiedSendRequest request, IFormFileCollection files, ClaimsPrincipal user, CancellationToken token)
+    public Task<UnifiedSendResult> SendAsync(UnifiedSendRequest request, IFormFileCollection files, ClaimsPrincipal user, CancellationToken token) =>
+        SendAsync(request, files, user, 2_500_000, token);
+
+    internal Task<UnifiedSendResult> SendJobPhotoAttachmentsAsync(UnifiedSendRequest request, IFormFileCollection files, ClaimsPrincipal user, CancellationToken token) =>
+        SendAsync(request, files, user, JobPhotoDelivery.EmailAttachmentLimit(configuration), token);
+
+    private async Task<UnifiedSendResult> SendAsync(UnifiedSendRequest request, IFormFileCollection files, ClaimsPrincipal user, long attachmentLimit, CancellationToken token)
     {
         string sender = CurrentUser(user);
         if (request.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(request.Body) || request.Body.Length > 10000
             || string.IsNullOrWhiteSpace(request.Subject) || request.Subject.Length > 200 || request.Subject.Contains('\n') || request.Subject.Contains('\r')
-            || request.DestinationIds is null || request.DestinationIds.Length > 100 || files.Count > 10 || files.Sum(f => f.Length) > 2_500_000)
-            throw new InvalidOperationException("Supply a request ID, subject, message, at most 100 destinations and attachments totaling at most 2.5 MB.");
+            || request.DestinationIds is null || request.DestinationIds.Length > 100 || files.Count > 10)
+            throw new InvalidOperationException("Supply a request ID, subject, message, at most 100 destinations and at most 10 attachments.");
+        if (files.Sum(f => f.Length) > attachmentLimit)
+            throw new InvalidOperationException($"Email attachments must total at most {attachmentLimit / 1_000_000m:0.#} MB.");
         var destinations = request.DestinationIds.Distinct().Select(id => addresses.Get(id, user)).ToArray();
         Guid threadId = request.ThreadId ?? CreateThread(user, destinations, request.Subject);
         AssertSendAccess(threadId, user);
@@ -61,7 +69,11 @@ public sealed class StudioUnifiedMessaging
                 throw new InvalidOperationException("The destination must match this conversation's job or workspace.");
         }
         List<string> contentHashes=[];
-        foreach(var file in files){using var content=new MemoryStream();await file.CopyToAsync(content,token);contentHashes.Add(Convert.ToHexString(SHA256.HashData(content.ToArray())));}
+        foreach(var file in files)
+        {
+            await using var content = file.OpenReadStream();
+            contentHashes.Add(Convert.ToHexString(await SHA256.HashDataAsync(content,token)));
+        }
         string fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new {
             threadId, request.Subject, request.Body, destinations = destinations.Select(d => d.Id).Order().ToArray(),
             files = files.Select((f,index) => new { f.FileName, f.Length, hash=contentHashes[index] }).ToArray()
@@ -96,11 +108,10 @@ public sealed class StudioUnifiedMessaging
         // Queue external deliveries only after all files are durable. Reposting this request resumes an interrupted upload.
         try
         {
-            foreach (var file in files)
+            for (int index = 0; index < files.Count; index++)
             {
-                using var content = new MemoryStream(); await file.CopyToAsync(content, token);
-                string hash = Convert.ToHexString(SHA256.HashData(content.ToArray()));
-                await attachments.AddAsync(messageId, file, sender, token, $"compose:{messageId:D}:{file.FileName}:{hash}");
+                var file = files[index];
+                await attachments.AddAsync(messageId, file, sender, token, $"compose:{messageId:D}:{file.FileName}:{contentHashes[index]}");
             }
         }
         catch
