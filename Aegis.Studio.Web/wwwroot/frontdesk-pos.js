@@ -13,12 +13,14 @@ async function launchFrontDeskPos(action,context={}){
     catch(error){if(!reusable)target.close();throw error;}
 }
 function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
+    // Pending bookings must use the booking deposit ledger until confirmed.
     if(document.body.dataset.studioView!=='frontdesk')throw Error('Financial actions are available from Front Desk.');
     const bookings=requests.filter(b=>!['Confirmed','Cancelled'].includes(b.status));
     const preselected=bookings.some(b=>b.id===bookingId);
-    const dialog=studioDialog('Record Deposit',`<form class="subject-form fd-deposit-form">
-        <label>Apply Deposit To<select name="bookingId" required ${preselected?'':'autofocus'}><option value="">Choose a booking…</option>
+    const dialog=studioDialog('Take Payment',`<form class="subject-form fd-deposit-form">
+        <label>Apply Payment To<select name="bookingId" required ${preselected?'':'autofocus'}><option value="">Choose a booking…</option>
         ${bookings.map(b=>`<option value="${esc(b.id)}" ${b.id===bookingId?'selected':''}>${esc(b.request.clientName)} · ${esc(b.request.title)}${b.intakeReference?' · '+esc(b.intakeReference):''}</option>`).join('')}</select></label>
+        <label>Payment purpose<select name="purpose"><option value="deposit">Deposit</option><option value="partial">Partial payment</option><option value="full">Full settlement</option></select></label>
         <div class="fd-deposit-fields">
             <label>Amount<input name="amount" type="number" min=".01" max="999999999" step=".01" required ${preselected?'autofocus':''}></label>
             <label>Deposit Date<input name="depositDate" type="date" value="${frontDeskDateKey(new Date())}" required></label>
@@ -29,24 +31,43 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
         </div>
         <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label>
         <p role="alert" hidden></p>
-        <div class="dialog-actions"><button type="button" data-cancel>Cancel</button><button class="primary" type="submit" ${bookings.length?'':'disabled'}>Record Deposit</button></div>
+        <div class="dialog-actions"><button type="button" data-cancel>Cancel</button><button class="primary" type="submit" ${bookings.length?'':'disabled'}>Record Payment</button></div>
     </form>`);
     const form=dialog.querySelector('form');
-    const {amount,bookingId:target,method,reference,depositDate,notes}=form.elements;
+    const {amount,bookingId:target,method,reference,depositDate,notes,purpose}=form.elements;
     const alert=form.querySelector('[role=alert]');
     const submit=form.querySelector('[type=submit]');
     const cancel=form.querySelector('[data-cancel]');
     const close=dialog.querySelector('[data-close]');
     const cashReference=crypto.randomUUID();
     const showError=message=>{alert.textContent=message;alert.hidden=!message;};
+    const outstandingBalance=booking=>{
+        if(!booking)return null;
+        const job=frontDeskJobs.find(j=>String(j.id)===String(booking.jobId));
+        const events=job?.financialEvents||[];
+        const priced=events.some(e=>/^(charge|adjustment|discount|POS Sale|POS Refund)$/i.test(e.kind));
+        const quoted=booking.request?.priceSnapshot?.priceMinor;
+        if(!priced&&typeof quoted!=='number')return null;
+        const financial=job?studioFinancials(job):null;
+        const total=priced?financial.charges:quoted/100;
+        const received=events.length?financial.received:Number(booking.recordedDeposit||0);
+        return Math.max(0,Math.round((total-received)*100)/100);
+    };
     const suggestAmount=()=>{
         const booking=bookings.find(b=>b.id===target.value);
-        const due=booking?Math.round((booking.request.requiredDeposit-booking.recordedDeposit)*100)/100:0;
-        amount.value=due>0?due:'';
+        const due=booking?Math.max(0,Math.round((Number(booking.request.requiredDeposit||0)-Number(booking.recordedDeposit||0))*100)/100):0;
+        const balance=outstandingBalance(booking);
+        purpose.querySelector('[value=full]').disabled=balance===null||balance<=0;
+        if(purpose.value==='full'&&purpose.querySelector('[value=full]').disabled)purpose.value='partial';
+        amount.max=balance===null?'999999999':String(balance);
+        amount.readOnly=purpose.value==='full';
+        const suggested=purpose.value==='full'?balance:purpose.value==='deposit'?Math.min(due,balance??due):0;
+        amount.value=suggested>0?suggested:'';
     };
     if(!bookings.length)showError('No pending bookings.');
     suggestAmount();
-    target.onchange=suggestAmount;
+    target.onchange=()=>{purpose.value='deposit';suggestAmount();};
+    purpose.onchange=suggestAmount;
     method.onchange=()=>{
         const required=method.value!==''&&method.value!=='Cash';
         reference.closest('[data-reference]').hidden=!required;
@@ -67,6 +88,9 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
             reference.reportValidity();
             return;
         }
+        const balance=outstandingBalance(booking);
+        if(purpose.value==='full'&&(balance===null||Math.abs(Number(amount.value)-balance)>.001)){showError('Enter the full outstanding balance.');return;}
+        if(purpose.value==='partial'&&balance!==null&&Number(amount.value)>=balance){showError('Select Full settlement for the outstanding balance.');return;}
         const payment={
             amount:Number(amount.value),currency:booking.request.currency,provider:method.value,
             reference:reference.required?reference.value.trim():cashReference,
@@ -353,6 +377,11 @@ async function openFrontDeskNewSale(jobId=''){
     return dialog;
 }
 
+async function takeFrontDeskPayment(entry){
+    if(entry.request&&!['Confirmed','Cancelled'].includes(entry.request.status))return openFrontDeskDeposit(entry.request.id);
+    if(!entry.jobId)throw Error('This payment requires a linked job.');
+    return launchFrontDeskPos('TakePayment',{jobId:entry.jobId});
+}
 async function pickFrontDeskFinancialAction(action,bookingId){
     if(document.body.dataset.studioView!=='frontdesk')return alert('Use Front Desk for financial actions.');
     if(action==='CloseRegister')return launchFrontDeskPos(action);
@@ -361,7 +390,7 @@ async function pickFrontDeskFinancialAction(action,bookingId){
     if(action==='WalkInSales')return openFrontDeskWalkInSales();
     const jobs=frontDeskJobs.filter(j=>!frontDeskSelectedClientId||j.clientId===frontDeskSelectedClientId);
     const d=studioDialog(action==='TakePayment'?'Take Payment':action==='IssueRefund'?'Issue Refund':'View Receipt',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'transaction'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><p role="alert"></p></form>`);
-    const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(['IssueRefund','ViewReceipt'].includes(action)){await pickFrontDeskSale(action,id);}else{await launchFrontDeskPos(action,{jobId:id});}d.close();}catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
+    const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(['IssueRefund','ViewReceipt'].includes(action)){await pickFrontDeskSale(action,id);}else{const request=frontDeskRequests.find(b=>String(b.jobId)===String(id)&&!['Confirmed','Cancelled'].includes(b.status));await takeFrontDeskPayment({jobId:id,request});}d.close();}catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
 }
 async function pickFrontDeskSale(action,jobId){
     const sales=await json(`/api/jobs/${jobId}/pos/sales`);const d=studioDialog(action==='IssueRefund'?'Issue Refund':'View Receipt',sales.filter(s=>s.status==='Completed').map(s=>`<button class="action" data-sale="${s.id}">${esc(new Date(s.createdAtUtc).toLocaleString())} · ${money(s.total)} · ${esc(s.id.slice(0,8))}</button>`).join('')||'<p>No completed sales.</p>');
