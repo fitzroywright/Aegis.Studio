@@ -18,6 +18,10 @@
 /* Canonical Studio presentation. Responsive scope and cascade priority are preserved.
    Change the owning rule; do not append another correction layer. */
 :root {
+  --studio-compact-button-height: 22px;
+  --studio-compact-button-padding: 2px 4px;
+  --studio-compact-button-font-size: 11px;
+  --studio-compact-button-line-height: 16px;
   --studio-blue: #1677ff;
   --studio-green: #24ba77;
   --studio-purple: #8b5cf6;
@@ -8708,14 +8712,14 @@ body .topbar {
   align-items: center;
   gap: 3px;
   flex: 0 0 auto;
-  min-height: 22px;
-  padding: 2px 4px;
+  min-height: var(--studio-compact-button-height);
+  padding: var(--studio-compact-button-padding);
   border: 1px solid transparent;
   border-radius: 2px;
   background: transparent;
   color: inherit;
-  font-size: 11px;
-  line-height: 16px;
+  font-size: var(--studio-compact-button-font-size);
+  line-height: var(--studio-compact-button-line-height);
   white-space: nowrap;
 }
 .studio-navigation-tools button:is(:hover,:focus-visible) {
