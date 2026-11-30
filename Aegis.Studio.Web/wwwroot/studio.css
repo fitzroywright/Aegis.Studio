@@ -8603,19 +8603,13 @@ body .topbar {
   gap: 6px;
   padding: 0;
 }
-.studio-navigation-scroll {
+.studio-navigation-panel {
   display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
-  height: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  overscroll-behavior-x: contain;
+  gap: 6px;
 }
-.studio-navigation-scroll::-webkit-scrollbar { display: none; }
+.studio-navigation-toggle { display: none; }
 .studio-admin-menu {
   position: relative;
   flex: 0 0 auto;
@@ -8733,6 +8727,106 @@ body .topbar {
 .studio-navigation-tools button[aria-current="page"] {
   background: #986c55;
   color: #fff;
+}
+@media (max-width: 1400px) {
+  body .topbar {
+    height: auto;
+    min-height: var(--studio-banner-height);
+    max-height: none;
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding: 6px 14px;
+  }
+  .studio-navigation-toolstrip {
+    order: 20;
+    flex: 1 0 100%;
+    width: 100%;
+    margin: 4px 0 0;
+  }
+}
+@media (max-width: 1024px) {
+  .studio-navigation-toolstrip {
+    position: relative;
+    height: 36px;
+  }
+  .studio-navigation-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 4px 10px;
+    border: 1px solid #bca485;
+    border-radius: 4px;
+    background: #422a1d;
+    color: #fff;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .studio-navigation-toggle:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+  }
+  .studio-navigation-toggle[aria-expanded="false"] + .studio-navigation-panel {
+    display: none;
+  }
+  .studio-navigation-panel {
+    position: absolute;
+    z-index: 10004;
+    inset-inline-start: 0;
+    top: calc(100% + 4px);
+    display: block;
+    width: min(240px, 100%);
+    max-height: min(520px, calc(100dvh - 125px));
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 4px;
+    border: 1px solid var(--studio-control-border,#bdc9d5);
+    border-radius: 4px;
+    background: var(--theme-surface,#fff);
+    color: var(--theme-text,#422a1d);
+    box-shadow: 0 14px 32px rgba(12,30,50,.25);
+  }
+  .studio-navigation-tools {
+    flex-direction: column;
+    align-items: stretch;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+  }
+  .studio-navigation-panel :is(.studio-navigation-tools button,.studio-admin-menu > summary) {
+    gap: 8px;
+    min-height: 36px;
+    padding: 4px 8px;
+    font-size: 13px;
+  }
+  .studio-navigation-panel .studio-admin-menu {
+    padding: 0;
+    border: 0;
+    border-block-start: 1px solid var(--studio-control-border,#bdc9d5);
+    color: inherit;
+  }
+  .studio-navigation-panel .studio-admin-menu > summary:is(:hover,:focus-visible) {
+    color: #fff;
+  }
+  .studio-navigation-panel .studio-admin-popover {
+    position: static;
+    width: auto;
+    max-height: none;
+    overflow: visible;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    box-shadow: none;
+  }
+  .studio-navigation-status { margin-inline-start: auto; }
+}
+@media (max-width: 600px) {
+  body .topbar { padding-inline: 8px; gap: 6px; }
+  .studio-navigation-toolstrip { gap: 3px; }
+  body[data-studio-view] .studio-navigation-account .studio-user-display-name { display: none; }
 }
 body .topbar .user-menu {
   margin-left: 0;
@@ -9452,46 +9546,6 @@ body .shell > footer#studioShellFooter > select#studioFooterWorkspaces option { 
 .api-key-actions{display:flex;gap:6px;flex-wrap:wrap}
 .api-key-warning{color:#70421e;font-size:11px}
 
-
-
-/* Keep every navigation destination reachable when the banner is narrow. */
-@media (max-width: 1250px) {
-  body .topbar {
-    height: auto;
-    min-height: var(--studio-banner-height);
-    max-height: none;
-    flex-wrap: wrap;
-    row-gap: 0;
-    padding: 6px 14px;
-  }
-  .studio-navigation-toolstrip {
-    order: 20;
-    flex: 1 0 100%;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    margin: 4px 0 0;
-    padding-bottom: 3px;
-  }
-  .studio-navigation-scroll {
-    flex: 1 1 0;
-    min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-  }
-  .studio-navigation-scroll::-webkit-scrollbar { display: block; height: 5px; }
-  .studio-navigation-tools { margin-inline-start: 0; }
-  .studio-navigation-account { flex: 0 0 auto; }
-}
-@media (max-width: 600px) {
-  body .topbar { padding-inline: 8px; gap: 6px; }
-  .studio-today-brand-title small { display: none; }
-  .studio-navigation-toolstrip { gap: 3px; }
-  .studio-navigation-tools button { min-height: 30px; }
-  .studio-admin-menu > summary { min-height: 30px; }
-  .studio-navigation-account .studio-user-display-name { display: none; }
-}
 
 
 /* Reports are compact analytical sheets, not dashboard/Kanban cards. */

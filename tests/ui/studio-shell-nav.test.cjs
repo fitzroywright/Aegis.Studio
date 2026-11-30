@@ -48,17 +48,35 @@ test('shared shell has one navigation toolstrip and no Page actions or context c
  assert.match(w.document.getElementById('studioBreadcrumb').textContent,/Today.*About/);
 });
 
-test('navigation stays available without a reveal control or pointer interaction',t=>{
+test('the compact Menu controls the shared navigation and returns focus on Escape',t=>{
  const {w,dom}=setup();t.after(()=>dom.window.close());
  const host=w.document.getElementById('studioNavigationToolstrip');
  const tools=w.document.getElementById('studioNavigationTools');
  assert.equal(host.parentElement,w.document.querySelector('.topbar'));
- assert.equal(host.querySelector('.studio-navigation-reveal'),null);
- for(const type of ['pointerenter','pointerleave','focusout'])host.dispatchEvent(new w.Event(type));
- w.document.body.dispatchEvent(new w.Event('pointerdown',{bubbles:true}));
- assert.notEqual(tools.inert,true);
- assert.notEqual(tools.getAttribute('aria-hidden'),'true');
+ const toggle=host.querySelector('.studio-navigation-toggle');
+ const panel=w.document.getElementById(toggle.getAttribute('aria-controls'));
+ assert.equal(panel.contains(tools),true);
  assert.equal(tools.querySelectorAll('button').length,7);
+ assert.equal(toggle.getAttribute('aria-expanded'),'false');
+ toggle.click();
+ assert.equal(toggle.getAttribute('aria-expanded'),'true');
+ const reports=panel.querySelector('.studio-reports-menu');
+ const summary=reports.querySelector('summary');
+ reports.open=true;
+ summary.focus();
+ const escape=()=>w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+ escape();
+ assert.equal(reports.open,false);
+ assert.equal(toggle.getAttribute('aria-expanded'),'true');
+ escape();
+ assert.equal(toggle.getAttribute('aria-expanded'),'false');
+ assert.equal(w.document.activeElement,toggle);
+ toggle.click();
+ tools.querySelector('[data-studio-side="media"]').click();
+ assert.equal(toggle.getAttribute('aria-expanded'),'false');
+ toggle.click();
+ w.document.body.click();
+ assert.equal(toggle.getAttribute('aria-expanded'),'false');
 });
 
 test('toolstrip routes once and remains the single navigation after page changes',async t=>{

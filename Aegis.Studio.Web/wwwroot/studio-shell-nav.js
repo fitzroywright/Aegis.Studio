@@ -93,7 +93,7 @@
             body.append(button);
         }
         menu.addEventListener('keydown',event=>{
-            if(event.key==='Escape'){event.preventDefault();menu.open=false;menu.querySelector('summary').focus();}
+            if(event.key==='Escape'&&menu.open){event.preventDefault();menu.open=false;menu.querySelector('summary').focus();}
             if(event.key==='ArrowDown'||event.key==='ArrowUp'){
                 event.preventDefault();menu.open=true;
                 const buttons=[...body.querySelectorAll('button')],index=buttons.indexOf(document.activeElement);
@@ -118,19 +118,51 @@
             tools.className = 'studio-navigation-tools';
             tools.setAttribute('aria-label', 'Studio navigation');
             tools.innerHTML = quickLinks.map(([view,label,icon]) => '<button type="button" data-studio-side="'+view+'"><span aria-hidden="true">'+icon+'</span><span>'+label+'</span></button>').join('');
-            const scroll = document.createElement('div');
-            scroll.className = 'studio-navigation-scroll';
-            scroll.append(tools);
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'studio-navigation-toggle';
+            toggle.setAttribute('aria-controls', 'studioNavigationPanel');
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.innerHTML = navigationIcon('<path d="M4 6h16M4 12h16M4 18h16"/>') + 'Menu';
+            const panel = document.createElement('div');
+            panel.id = 'studioNavigationPanel';
+            panel.className = 'studio-navigation-panel';
+            panel.append(tools);
+            mountReportsMenu(panel);
+            window.StudioAdmin?.mountMenu(panel);
             const account = document.createElement('div');
             account.className = 'studio-navigation-account';
             for (const control of [document.getElementById('notificationButton'), document.getElementById('studioMessageBellPanel'), banner.querySelector('.studio-user-identity')]) {
                 if (control) account.append(control);
             }
-            host.append(scroll);
-            mountReportsMenu(host);
-            window.StudioAdmin?.mountMenu(host);
-            host.append(account);
+            host.append(toggle, panel, account);
             banner.append(host);
+
+            const menuOpen = () => toggle.getAttribute('aria-expanded') === 'true';
+            const closeMenu = () => {
+                if (!menuOpen()) return;
+                toggle.setAttribute('aria-expanded', 'false');
+                panel.querySelectorAll('details[open]').forEach(menu => { menu.open = false; });
+                if (panel.contains(document.activeElement)) toggle.focus();
+            };
+            toggle.addEventListener('click', () => {
+                if (menuOpen()) closeMenu();
+                else toggle.setAttribute('aria-expanded', 'true');
+            });
+            host.addEventListener('keydown', event => {
+                if (event.key !== 'Escape' || event.defaultPrevented || !menuOpen()) return;
+                event.preventDefault();
+                closeMenu();
+            });
+            panel.addEventListener('click', event => {
+                if (event.target.closest('[data-studio-side],[data-studio-report-view],[data-studio-admin-view]')) closeMenu();
+            }, true);
+            document.addEventListener('click', event => {
+                if (!toggle.contains(event.target) && !panel.contains(event.target)) closeMenu();
+            });
+            window.addEventListener('studio-view-changed', closeMenu);
+            window.matchMedia?.('(max-width: 1024px)').addEventListener('change', closeMenu);
+
             tools.addEventListener('click', event => {
                 const button = event.target.closest('[data-studio-side]');
                 if (!button) return;
@@ -340,7 +372,7 @@
     // The Today route is deliberately excluded from these structural changes.
     function syncPageFrame() {
         const pending=!!window.StudioAccess?.pending();
-        for(const node of document.querySelectorAll('.studio-navigation-scroll,.studio-reports-menu,#studioAttentionTrigger,#studioSessionsTrigger,#notificationButton,#studioContentSearch,#profileButton,[data-studio-avatar-notifications]'))node.classList.toggle('hidden',pending);
+        for(const node of document.querySelectorAll('#studioNavigationTools,.studio-reports-menu,#studioAttentionTrigger,#studioSessionsTrigger,#notificationButton,#studioContentSearch,#profileButton,[data-studio-avatar-notifications]'))node.classList.toggle('hidden',pending);
         const view = document.body.dataset.studioView || currentView;
         const isToday = view === 'dashboard';
 
