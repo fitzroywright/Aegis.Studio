@@ -4,6 +4,9 @@ using System.Security.Claims;
 using Aegis.Studio.Web.Messaging;
 using Aegis.Studio.Web.Notifications;
 using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.Production;
+using Aegis.Studio.Web.WorkDay;
+using Aegis.Studio.Web.Workflow;
 using Aegis.Studio.Web.Storage;
 using Npgsql;
 
@@ -30,7 +33,7 @@ public static class StudioOperationsEnhancements
                 create index if not exists ix_studio_message_attachment_links_message on studio_message_attachment_links(message_id);
                 create index if not exists ix_studio_message_attachment_links_job on studio_message_attachment_links(job_id);
                 """;
-            command.CommandText += JobWorkspaceParticipation.Schema;
+            command.CommandText += JobWorkspaceParticipation.Schema + CustomerReceptionStore.Schema;
             command.ExecuteNonQuery();
         }
 
@@ -42,6 +45,17 @@ public static class StudioOperationsEnhancements
         retirement.ExecuteNonQuery();
 
     }
+
+    internal static bool CanRecordReception(ClaimsPrincipal user, GlobalOperationalRoleStore roles) =>
+        user.IsInRole(StudioRoleNames.Administrator) || roles.HasRole(user, StudioRoleNames.FrontDesk) ||
+        roles.HasRole(user, StudioRoleNames.OperationsManager);
+
+    private static IResult RecordReception(Guid jobId, ReceptionCommand request, ClaimsPrincipal user,
+        StudioDatabase database, WorkDayStore workDay) =>
+        CanRecordReception(user, new GlobalOperationalRoleStore(database))
+            ? CommercialEndpoints.Run(() => Results.Ok(new CustomerReceptionStore(database, workDay)
+                .Record(jobId, request, WorkflowStore.Name(user))))
+            : Results.Forbid();
 
     public static void MapStudioOperationsEnhancements(this WebApplication app)
     {
@@ -76,76 +90,29 @@ public static class StudioOperationsEnhancements
             return Results.Ok(studio.GetJob(job.Id));
         }).RequireAuthorization();
 
-        // One day-scoped reception read avoids loading every job's audit and workflow.
         app.MapGet("/api/frontdesk/reception", (DateTimeOffset from, DateTimeOffset to,
-            ClaimsPrincipal user, StudioDatabase database) =>
+            ClaimsPrincipal user, StudioDatabase database, WorkDayStore workDay) =>
         {
-            GlobalOperationalRoleStore roles = new(database);
-            if (!user.IsInRole(StudioRoleNames.Administrator) && !roles.HasPermission(user, StudioPermissions.ViewAllJobs))
-                return Results.Forbid();
+            var roles = new GlobalOperationalRoleStore(database);
+            bool canRecord = CanRecordReception(user, roles);
+            if (!canRecord && !roles.HasPermission(user, StudioPermissions.ViewAllJobs)) return Results.Forbid();
             if (to <= from || to - from > TimeSpan.FromDays(2))
-                return Results.BadRequest(new { error = "Choose a reception day of at most two days." });
-            using NpgsqlConnection connection = database.OpenConnection();
-            using NpgsqlCommand command = connection.CreateCommand();
-            command.CommandText = """
-                select j.id, a.arrived_at, s.started_at, s.finished_at,
-                       coalesce(s.session_count,0), coalesce(s.completed_sessions,0)
-                from studio_jobs j
-                left join lateral (
-                    select min(created_at_utc) as arrived_at
-                    from studio_operational_audit
-                    where job_id=j.id and action='FrontDeskCheckIn'
-                      and created_at_utc >= $1 and created_at_utc < $2
-                ) a on true
-                left join lateral (
-                    select min(checked_in_at_utc) as started_at, max(checked_out_at_utc) as finished_at,
-                           count(*) as session_count, count(checked_out_at_utc) as completed_sessions
-                    from studio_shoot_sessions
-                    where job_id=j.id and status <> 'Cancelled'
-                      and call_time_utc < $2 and coalesce(planned_end_utc,call_time_utc) >= $1
-                ) s on true
-                where a.arrived_at is not null or s.session_count > 0
-                """;
-            command.Parameters.AddWithValue(from.ToUniversalTime());
-            command.Parameters.AddWithValue(to.ToUniversalTime());
-            using NpgsqlDataReader reader = command.ExecuteReader();
-            var rows = new List<object>();
-            while (reader.Read()) rows.Add(new
-            {
-                jobId = reader.GetGuid(0),
-                arrivedAtUtc = reader.IsDBNull(1) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(1),
-                startedAtUtc = reader.IsDBNull(2) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(2),
-                finishedAtUtc = reader.IsDBNull(3) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(3),
-                sessionCount = reader.GetInt64(4), completedSessions = reader.GetInt64(5)
-            });
-            return Results.Ok(rows);
+                return Results.BadRequest(new { error = "Choose a reception range of at most two days." });
+            var store = new CustomerReceptionStore(database, workDay);
+            var first = CustomerReceptionStore.BusinessDate(from);
+            var last = CustomerReceptionStore.BusinessDate(to.AddTicks(-1));
+            return Results.Ok(Enumerable.Range(0, last.DayNumber - first.DayNumber + 1)
+                .SelectMany(offset => store.ReadDay(first.AddDays(offset), canRecord)).ToArray());
         }).RequireAuthorization();
+
+        app.MapPost("/api/frontdesk/jobs/{jobId:guid}/reception", (
+            Guid jobId, ReceptionCommand request, ClaimsPrincipal user, StudioDatabase database, WorkDayStore workDay) =>
+            RecordReception(jobId, request, user, database, workDay)).RequireAuthorization();
 
         app.MapPost("/api/frontdesk/jobs/{jobId:guid}/check-in", (
-            Guid jobId,
-            ClaimsPrincipal user,
-            StudioDatabase database,
-            StudioStore studio) =>
-        {
-            GlobalOperationalRoleStore roles = new(database);
-            if (!user.IsInRole(StudioRoleNames.Administrator) && !roles.HasPermission(user, StudioPermissions.ViewAllJobs))
-                return Results.Forbid();
-            StudioJob? job = studio.GetJob(jobId);
-            if (job is null) return Results.NotFound();
-            if(job.Status is not ("Scheduled" or "Photography In Progress"))return Results.BadRequest(new{error="Only a booked session can be checked in. Open the job for its current next action."});
-            // Client arrival is an audit event; only session start advances photography.
-            StudioJob updated = job;
-            using NpgsqlConnection connection = database.OpenConnection();
-            using NpgsqlCommand audit = connection.CreateCommand();
-            audit.CommandText = "insert into studio_operational_audit(id,job_id,activity_id,action,user_name,detail,created_at_utc) values($1,$2,null,'FrontDeskCheckIn',$3,$4,now())";
-            audit.Parameters.AddWithValue(Guid.NewGuid());
-            audit.Parameters.AddWithValue(jobId);
-            audit.Parameters.AddWithValue(user.FindFirstValue("login_name") ?? user.Identity?.Name ?? "Front Desk");
-            audit.Parameters.AddWithValue("Client checked in at Front Desk.");
-            audit.ExecuteNonQuery();
-            return Results.Ok(updated);
-        }).RequireAuthorization();
-
+            Guid jobId, ClaimsPrincipal user, StudioDatabase database, WorkDayStore workDay) =>
+            RecordReception(jobId, new(Guid.NewGuid(), CustomerReceptionStore.BusinessDate(DateTimeOffset.UtcNow), "Arrive"),
+                user, database, workDay)).RequireAuthorization();
         app.MapPost("/api/frontdesk/jobs/{jobId:guid}/communications", (
             Guid jobId,
             FrontDeskCommunicationRequest request,

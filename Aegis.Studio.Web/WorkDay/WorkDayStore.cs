@@ -390,6 +390,19 @@ public sealed class WorkDayStore(StudioDatabase database)
     }
 
     public WorkDayOperationResult Apply(string userName, WorkDayOperationRequest request,string? recordedBy=null,string? recordingReason=null)
+        => ApplyPhotographerOperation(userName, request, recordedBy, recordingReason, null, null);
+
+    internal WorkDayOperationResult RecordFrontDeskPhotography(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        string photographer, WorkDayOperationRequest request, string recordedBy)
+    {
+        if (request.Kind is not (WorkDayOperationKind.StartSession or WorkDayOperationKind.CompleteSession))
+            throw new ArgumentException("Front Desk may record photography start and completion.");
+        return ApplyPhotographerOperation(photographer, request, recordedBy, "Reported at Front Desk",
+            connection, transaction);
+    }
+
+    private WorkDayOperationResult ApplyPhotographerOperation(string userName, WorkDayOperationRequest request,
+        string? recordedBy, string? recordingReason, NpgsqlConnection? existingConnection, NpgsqlTransaction? existingTransaction)
     {
         if(request.OperationId==Guid.Empty || string.IsNullOrWhiteSpace(request.DeviceId))
             throw new InvalidOperationException("OperationId and DeviceId are required.");
@@ -406,7 +419,11 @@ public sealed class WorkDayStore(StudioDatabase database)
         if((recordingReason?.Length??0)>4000)throw new InvalidOperationException("Manual recording reasons may contain at most 4000 characters.");
         string fingerprint=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(actor+System.Text.Json.JsonSerializer.Serialize(request)+(recordedBy is null?"":"|manual:"+recordedBy.ToLowerInvariant()+":"+recordingReason))));
-        using NpgsqlConnection c=database.OpenConnection();using NpgsqlTransaction tx=c.BeginTransaction();
+        using var ownedConnection = existingConnection is null ? database.OpenConnection() : null;
+        var c = existingConnection ?? ownedConnection!;
+        using var ownedTransaction = existingTransaction is null ? c.BeginTransaction() : null;
+        var tx = existingTransaction ?? ownedTransaction!;
+        bool frontDesk = existingTransaction is not null;
         using(var opLock=new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended($1,0))",c,tx))
         {opLock.Parameters.AddWithValue("workday-operation:"+request.OperationId);opLock.ExecuteNonQuery();}
         using(var existing=new NpgsqlCommand("select user_name,fingerprint,state,result_message,server_version,coalesce(acknowledged_at_utc,received_at_utc),kind,assignment_id,occurred_at_utc,device_id,text_value,category,expected_version from studio_workday_operations where operation_id=$1",c,tx))
@@ -480,7 +497,7 @@ public sealed class WorkDayStore(StudioDatabase database)
                     using var notify=new NpgsqlCommand("select studio_workflow_notify($1,$2,$3,$4,$5)",c,tx);
                     notify.Parameters.AddWithValue(job);notify.Parameters.AddWithValue($"workday-conflict:{request.OperationId}:{audience}");notify.Parameters.AddWithValue(audience);notify.Parameters.AddWithValue("WorkDay roster conflict");notify.Parameters.AddWithValue(actor+": "+conflict);notify.ExecuteNonQuery();
                 }
-                tx.Commit();return new(request.OperationId,WorkDayOperationState.Conflict,DateTimeOffset.UtcNow,conflict,currentVersion);
+                ownedTransaction?.Commit();return new(request.OperationId,WorkDayOperationState.Conflict,DateTimeOffset.UtcNow,conflict,currentVersion);
             }
         }
         long? version=currentVersion;
@@ -511,12 +528,18 @@ public sealed class WorkDayStore(StudioDatabase database)
         if(next is not null)
         {
             bool declaredCompletion=confirmsUploads&&WorkDaySemantics.InitialStatus(currentStatus) is "Assigned" or "Accepted" or "Confirmed" or "Delayed" or "Arrived" or "InProgress" or "Completed";
-            if(!declaredCompletion&&!WorkDaySemantics.CanTransition(currentStatus,next))
+            bool frontDeskStart = frontDesk && request.Kind == WorkDayOperationKind.StartSession &&
+                WorkDaySemantics.InitialStatus(currentStatus) is "Assigned" or "Accepted" or "Confirmed" or "Delayed";
+            if (request.Kind is WorkDayOperationKind.StartSession or WorkDayOperationKind.CompleteSession &&
+                string.Equals(currentStatus, next, StringComparison.Ordinal))
+                return new(request.OperationId, WorkDayOperationState.Acknowledged, DateTimeOffset.UtcNow, "Already recorded", currentVersion);
+            if(!declaredCompletion&&!frontDeskStart&&!WorkDaySemantics.CanTransition(currentStatus,next))
                 throw new InvalidOperationException($"Invalid photographer transition from {WorkDaySemantics.InitialStatus(currentStatus)} to {next}.");
             if(confirmsUploads&&stage is not ("Scheduled" or "Photography In Progress" or "Awaiting Upload"))
                 throw new InvalidOperationException("The Job has advanced beyond photography. Ask the Job Owner to review this confirmation.");
             if(request.Kind is WorkDayOperationKind.Arrive or WorkDayOperationKind.StartSession or WorkDayOperationKind.CompleteSession)
-                if(stage is not ("Scheduled" or "Photography In Progress"))throw new InvalidOperationException("Photography reporting requires a scheduled active Job.");
+                if(stage is not ("Scheduled" or "Photography In Progress") && !(frontDesk && stage == "Awaiting Upload"))
+                    throw new InvalidOperationException("Photography reporting requires a scheduled active Job.");
             version=currentVersion+1;
             using(var up=new NpgsqlCommand("insert into studio_workday_photographer_state values($1,$2,$3,$4,$5,$6) on conflict(assignment_id,user_name) do update set status=excluded.status,version=excluded.version,changed_at_utc=excluded.changed_at_utc,last_operation_id=excluded.last_operation_id",c,tx))
             {up.Parameters.AddWithValue(assignmentId);up.Parameters.AddWithValue(actor);up.Parameters.AddWithValue(next);up.Parameters.AddWithValue(version.Value);up.Parameters.AddWithValue(request.OccurredAtUtc);up.Parameters.AddWithValue(request.OperationId);up.ExecuteNonQuery();}
@@ -542,7 +565,7 @@ public sealed class WorkDayStore(StudioDatabase database)
                       where ps.assignment_id=$1 and ps.user_name=lower(p.user_name) and ps.status='Completed')))
                 """,c,tx);
             shoot.Parameters.AddWithValue(assignmentId);shoot.Parameters.AddWithValue(request.Kind.ToString());shoot.Parameters.AddWithValue(request.OccurredAtUtc);shoot.ExecuteNonQuery();
-            Aegis.Studio.Web.Production.JobShootLifecycle.Advance(c,tx,job,actor);
+            if (!frontDesk) Aegis.Studio.Web.Production.JobShootLifecycle.Advance(c,tx,job,actor);
         }
         if(confirmsUploads)
         {
@@ -567,7 +590,7 @@ public sealed class WorkDayStore(StudioDatabase database)
         {recorder.Parameters.AddWithValue(request.OperationId);recorder.Parameters.AddWithValue(recordedBy??actor);recorder.Parameters.AddWithValue((object?)recordingReason??DBNull.Value);recorder.ExecuteNonQuery();}
         using(var audit=new NpgsqlCommand("insert into studio_operational_audit(id,job_id,action,user_name,detail,created_at_utc) values($1,$2,$3,$4,$5,now())",c,tx))
         {audit.Parameters.AddWithValue(Guid.NewGuid());audit.Parameters.AddWithValue(job);audit.Parameters.AddWithValue(recordedBy is null?"PhotographerReport":"ManualPhotographerReport");audit.Parameters.AddWithValue(recordedBy??actor);audit.Parameters.AddWithValue(body);audit.ExecuteNonQuery();}
-        tx.Commit();return new(request.OperationId,WorkDayOperationState.Acknowledged,DateTimeOffset.UtcNow,"Acknowledged",version);
+        ownedTransaction?.Commit();return new(request.OperationId,WorkDayOperationState.Acknowledged,DateTimeOffset.UtcNow,"Acknowledged",version);
     }
 
     private static Guid? GetActiveSessionId(NpgsqlConnection c,NpgsqlTransaction tx,string user){using NpgsqlCommand q=c.CreateCommand();q.Transaction=tx;q.CommandText="select id from studio_workday_work_sessions where lower(user_name)=lower($1) and ended_at_utc is null limit 1";q.Parameters.AddWithValue(user);return q.ExecuteScalar() is Guid g?g:null;}

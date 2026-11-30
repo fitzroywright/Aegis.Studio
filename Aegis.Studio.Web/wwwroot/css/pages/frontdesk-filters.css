@@ -26,8 +26,8 @@
 .fd-stage-icon{width:22px;height:22px;flex:none;fill:none;stroke:var(--fd-ink);stroke-width:1.7}
 .fd-tone-expected{--fd-stage:#de900e}
 .fd-tone-arrived{--fd-stage:#259745}
-.fd-tone-photographer{--fd-stage:#2876dd}
-.fd-tone-ready{--fd-stage:#7546c5}
+.fd-tone-photographer,.fd-tone-photography{--fd-stage:#2876dd}
+.fd-tone-ready,.fd-tone-departed{--fd-stage:#7546c5}
 .fd-tone-unknown{--fd-stage:#788593}
 .fd-stage-dot{color:var(--fd-stage)}
 .fd-service-desk{display:grid;grid-template-columns:minmax(290px,43%) minmax(0,1fr);flex:1;min-height:0;overflow:hidden}
@@ -52,8 +52,8 @@
 .fd-customer-heading>.fd-text-action{margin-left:auto;white-space:nowrap}
 .fd-text-action{border:0;padding:0;background:transparent;font-size:11px;text-align:left}
 .fd-returning{display:inline-block;vertical-align:middle;font-size:10px;font-weight:500;padding:3px 9px;border-radius:5px;background:#e3f1e1;color:#28753a;letter-spacing:0}
-.fd-arrival-progress{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;padding:0;list-style:none}
-.fd-arrival-progress li{display:flex;flex-direction:column;align-items:center;gap:5px;position:relative;font-size:10px;text-align:center;color:var(--fd-muted)}
+.fd-arrival-progress{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin:0;padding:0;list-style:none}
+.fd-arrival-progress li{display:flex;flex-direction:column;align-items:center;gap:5px;position:relative;font-size:10px;text-align:center;overflow-wrap:anywhere;color:var(--fd-muted)}
 .fd-arrival-progress li:before{content:"";position:absolute;top:10px;left:0;right:0;height:2px;background:var(--fd-border)}
 .fd-arrival-progress li:first-child:before{left:50%}
 .fd-arrival-progress li:last-child:before{right:50%}

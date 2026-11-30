@@ -7,7 +7,13 @@ module.exports=function setup(t){
  fixture.jobs=keys.map((key,i)=>({id:key,clientId:'client-'+key,clientName:['Alicia Campbell','Marcus Brown','Nicole Williams','Devon Reid'][i],title:'Portrait '+key,status:key==='expected'||key==='arrived'?'Scheduled':key==='photographer'?'Photography In Progress':'Awaiting Upload',eventDate:'2026-10-29',workspaceId:'w',financialEvents:[{kind:'Deposit',amount:2000}]}));
  fixture.clients=fixture.jobs.map(j=>({id:j.clientId,displayName:j.clientName,email:j.id+'@example.com',phone:'8765550000'}));
  fixture.requests=fixture.jobs.map((job,i)=>({id:'booking-'+job.id,jobId:job.id,status:'Confirmed',recordedDeposit:2000,intakeReference:'2026-BR-00000'+i,request:{clientId:job.clientId,clientName:job.clientName,clientEmail:job.id+'@example.com',title:job.title,eventDate:'2026-10-29',location:'BK',startsAtUtc:'2026-10-29T'+String(14+i).padStart(2,'0')+':00:00Z',requiredDeposit:2000,priceSnapshot:{priceMinor:1000000},notes:'Bring gown'}}));
- fixture.reception=[{jobId:'arrived',arrivedAtUtc:'2026-10-29T13:04:00Z',sessionCount:1,completedSessions:0},{jobId:'photographer',startedAtUtc:'2026-10-29T13:00:00Z',sessionCount:1,completedSessions:0},{jobId:'ready',startedAtUtc:'2026-10-29T12:00:00Z',finishedAtUtc:'2026-10-29T13:00:00Z',sessionCount:1,completedSessions:1}];
+ const visit={businessDate:'2026-10-29',sessionCount:1,completedSessions:0,photographers:2,canRecord:true};
+ fixture.reception=[
+  {...visit,jobId:'expected',stage:'Expected'},
+  {...visit,jobId:'arrived',stage:'Arrived',arrivedAtUtc:'2026-10-29T13:04:00Z'},
+  {...visit,jobId:'photographer',stage:'Photography In Progress',startedAtUtc:'2026-10-29T13:00:00Z',canComplete:true},
+  {...visit,jobId:'ready',stage:'Ready to Leave',startedAtUtc:'2026-10-29T12:00:00Z',finishedAtUtc:'2026-10-29T13:00:00Z',completedSessions:1}
+ ];
  fixture.enquiries=[{id:'inquiry',contactName:'New Client',subject:'Wedding quote',contactAddress:'new@example.com',createdAtUtc:'2026-10-29T12:00:00Z',channel:'Email'}];
  Object.assign(w,{genericView:w.document.querySelector('main'),conversationView:w.document.querySelector('#conversationView'),esc:v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),money:n=>'J$'+Number(n).toLocaleString('en-US'),studioFinancials:()=>({charges:10000,received:2000,balance:8000}),alert:message=>fixture.actions.push(['alert',message]),studioFirstName:x=>x.displayName||x.userName||x,confirm:()=>true});
  w.json=async(url,options)=>{fixture.calls.push({url,options});if(fixture.custom){const value=await fixture.custom(url,options);if(value!==undefined)return value;}
