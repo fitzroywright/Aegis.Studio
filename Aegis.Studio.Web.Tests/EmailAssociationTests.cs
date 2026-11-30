@@ -31,6 +31,30 @@ public sealed class EmailAssociationTests
         Assert.Empty(StudioEmailRouting.ExplicitReferences("AEGIS-AAAAAAAA1"));
         Assert.Equal(new[]{"<one@studio.test>","<two@studio.test>"},StudioEmailRouting.MessageIds("<one@studio.test> <two@studio.test>"));
     }
+
+    [Fact]
+    public void CustomerFormattingReplacesGeneratedLegacyReferencesWithoutDuplicatingExistingReceipts()
+    {
+        const string legacy = "AEGIS-AAAAAAAABBBBCCCCDDDDEEEEEEEEEEEE";
+        var normalized = StudioEmailRouting.FormatOutbound($"[{legacy}] Received — 2026-BK-000184",
+            $"Your request is awaiting review.\r\n\r\nFor a new email about this request, include {legacy} in the subject.","2026-BK-000184");
+        Assert.Equal("Received — 2026-BK-000184",normalized.Subject);
+        Assert.Equal("Your request is awaiting review.\n\nReference: 2026-BK-000184",normalized.Body);
+        Assert.Equal(normalized,StudioEmailRouting.FormatOutbound(normalized.Subject,normalized.Body,"2026-BK-000184"));
+    }
+
+    [Theory]
+    [InlineData("AEGIS-AAAAAAAA")]
+    [InlineData("R-000123")]
+    public void QueuedEmailReplacesItsOldReferenceInTheSubjectAndFooter(string previous)
+    {
+        const string reference = "2026-IK-000184";
+        var formatted = StudioEmailRouting.FormatOutbound($"[{previous}] Ready for pickup",
+            $"Your photos are ready.\n\nReference: {previous}", reference);
+        Assert.Equal($"[{reference}] Ready for pickup", formatted.Subject);
+        Assert.Equal($"Your photos are ready.\n\nReference: {reference}", formatted.Body);
+        Assert.Equal(reference, Assert.Single(StudioEmailRouting.ExplicitReferences(formatted.Subject)));
+    }
     [Fact]
     public void ProviderReceiptUsesActualIdAndChecksIdentityAndReplyDestination()
     {
@@ -119,8 +143,19 @@ public sealed class EmailAssociationTests
         Assert.Equal(one.ConversationId,(await f.Intake.ReceiveAsync(Email("reply1",reply:"<before@studio.test>"),default)).ConversationId);
         Assert.Equal(two.ConversationId,(await f.Intake.ReceiveAsync(Email("reply2",reply:"<two@studio.test>"),default)).ConversationId);
         Assert.Equal(two.ConversationId,(await f.Intake.ReceiveAsync(Email("fresh",subject:StudioEmailRouting.PublicReference(two.ConversationId.Value)),default)).ConversationId);
-        var unfamiliar=await f.Intake.ReceiveAsync(Email("stranger","unknown@example.test",subject:StudioEmailRouting.PublicReference(two.ConversationId.Value)),default);
+        string shortReference=Assert.Single(StudioEmailRouting.ExplicitReferences(sent2.Subject));
+        Assert.Matches(@"^R-[0-9]{6}$",shortReference);
+        Assert.NotEqual(shortReference,Assert.Single(StudioEmailRouting.ExplicitReferences(before.Subject)));
+        Assert.Equal(two.ConversationId,(await f.Intake.ReceiveAsync(Email("fresh-short",subject:shortReference),default)).ConversationId);
+        var unfamiliar=await f.Intake.ReceiveAsync(Email("stranger","unknown@example.test",subject:shortReference),default);
         Assert.False(unfamiliar.Routed);Assert.NotNull(unfamiliar.ReviewId);
+        Sql(f,"update studio_conversations set intake_reference='2026-BE-000184' where id=$1",two.ConversationId.Value);
+        Assert.Equal("2026-BE-000184",f.Outbox.GetEmailReference(two.ConversationId.Value));
+        Assert.Equal(two.ConversationId,(await f.Intake.ReceiveAsync(Email("fresh-booking",subject:"Re: [2026-BE-000184] Booking"),default)).ConversationId);
+        Sql(f,"update studio_conversations set intake_reference='2026-IK-000185' where id=$1",two.ConversationId.Value);
+        Assert.Equal("2026-IK-000185",f.Outbox.GetEmailReference(two.ConversationId.Value));
+        Assert.Equal(two.ConversationId,(await f.Intake.ReceiveAsync(Email("fresh-inquiry",subject:"Re: [2026-IK-000185] Inquiry"),default)).ConversationId);
+        Assert.Equal(two.ConversationId,(await f.Intake.ReceiveAsync(Email("fresh-old-short",subject:shortReference),default)).ConversationId);
         var noReference=await f.Intake.ReceiveAsync(Email("new-with-same-subject"),default);Assert.NotEqual(one.ConversationId,noReference.ConversationId);Assert.NotEqual(two.ConversationId,noReference.ConversationId);
         var conflict=Email("conflict",reply:"<before@studio.test>") with{InternetHeaders=new Dictionary<string,string>{{"In-Reply-To","<before@studio.test>"},{"References","<two@studio.test>"}}};
         Assert.False((await f.Intake.ReceiveAsync(conflict,default)).Routed);

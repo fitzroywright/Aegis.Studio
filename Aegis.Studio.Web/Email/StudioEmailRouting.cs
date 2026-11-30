@@ -14,14 +14,53 @@ public sealed record EmailRoutingDecision(EmailAssociation? Association, EmailRo
 // All intake entry points call this before workspace or direct-inbox fallback.
 public sealed class StudioEmailRouting(StudioDatabase database, IInboundEmailRouter workspaces)
 {
+    private const string IntakeReferencePattern = @"[0-9]{4}-(?:BK|BE|IK|W|S)-[0-9]{6}";
+    private const string LegacyReferencePattern = @"AEGIS-(?:T[0-9A-F]{32}|[0-9A-F]{32}|[0-9A-F]{8})";
+    private const string ShortReferencePattern = @"R-[0-9]{6,19}";
+
     public static string NormalizeAddress(string? value)
         => MailAddress.TryCreate(value?.Trim(), out var address) ? address.Address.Trim().ToLowerInvariant() : "";
     public static string PublicReference(Guid id, bool thread = false) => "AEGIS-" + (thread ? "T" : "") + id.ToString("N").ToUpperInvariant();
     public static string[] MessageIds(string? value) => Regex.Matches(value ?? "", @"<?[^<>\s,]+@[^<>\s,]+>?")
         .Select(m => "<" + m.Value.Trim('<','>') + ">").Distinct(StringComparer.Ordinal).ToArray();
     public static string Header(InboundEmail email, string name) => email.InternetHeaders.FirstOrDefault(h => h.Key.Equals(name,StringComparison.OrdinalIgnoreCase)).Value ?? "";
-    public static string[] ExplicitReferences(string subject) => Regex.Matches(subject, @"\b(?:AEGIS-(?:T[0-9A-F]{32}|[0-9A-F]{32}|[0-9A-F]{8})|[0-9]{4}-[WS]-[0-9]{6})\b", RegexOptions.IgnoreCase)
+    public static string[] ExplicitReferences(string subject) => Regex.Matches(subject, $@"\b(?:{LegacyReferencePattern}|{ShortReferencePattern}|{IntakeReferencePattern})\b", RegexOptions.IgnoreCase)
         .Select(m=>m.Value.ToUpperInvariant()).Distinct(StringComparer.Ordinal).ToArray();
+
+    internal static string GetEmailReference(NpgsqlConnection connection, Guid id, bool thread = false, NpgsqlTransaction? transaction = null)
+    {
+        if (!thread)
+        {
+            using var intake = new NpgsqlCommand("select intake_reference from studio_conversations where id=$1", connection, transaction);
+            Add(intake,id);
+            if (intake.ExecuteScalar() is string reference && Regex.IsMatch(reference,$"^{IntakeReferencePattern}$")) return reference;
+        }
+
+        string column = thread ? "thread_id" : "conversation_id";
+        using var find = new NpgsqlCommand($"select reference from studio_email_public_references where {column}=$1 and reference like 'R-%'", connection, transaction);
+        Add(find,id);
+        if (find.ExecuteScalar() is string existing) return existing;
+
+        using var allocate = new NpgsqlCommand($"""
+            with number as (select nextval('studio_email_reference_number')::text as value)
+            insert into studio_email_public_references(reference,{column})
+            select 'R-'||lpad(value,greatest(6,length(value)),'0'),$1 from number
+            on conflict ({column}) where reference like 'R-%' and {column} is not null
+            do update set reference=studio_email_public_references.reference returning reference
+            """, connection, transaction);
+        Add(allocate,id);
+        return (string)allocate.ExecuteScalar()!;
+    }
+
+    internal static (string Subject, string Body) FormatOutbound(string subject, string body, string reference)
+    {
+        subject = Regex.Replace(subject, $@"\[(?:AEGIS-[A-Za-z0-9]+|{ShortReferencePattern})\]\s*", "", RegexOptions.IgnoreCase).Trim();
+        body = Regex.Replace(body.TrimEnd(), $@"\r?\n\r?\nFor a new email about this request, include {LegacyReferencePattern} in the subject\.\z", "", RegexOptions.IgnoreCase);
+        body = Regex.Replace(body, $@"^Reference: (?:{LegacyReferencePattern}|{ShortReferencePattern})(?=\r?$)", $"Reference: {reference}", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+        if (!ExplicitReferences(subject).Contains(reference,StringComparer.OrdinalIgnoreCase)) subject = $"[{reference}] {subject}";
+        if (!ExplicitReferences(body).Contains(reference,StringComparer.OrdinalIgnoreCase)) body += $"\n\nReference: {reference}";
+        return (subject,body);
+    }
 
     public EmailRoutingDecision Resolve(InboundEmail email)
     {
@@ -72,8 +111,8 @@ public sealed class StudioEmailRouting(StudioDatabase database, IInboundEmailRou
                 return new(null,workspace,"Reference matched—unrecognized sender",all);
             return new(target,workspace,null,all);
         }
-        // A malformed AEGIS token is visible for review. Never guess from subject or sender.
-        if(email.Subject.Contains("AEGIS-",StringComparison.OrdinalIgnoreCase))
+        // A malformed email reference is visible for review.
+        if(email.Subject.Contains("AEGIS-",StringComparison.OrdinalIgnoreCase) || email.Subject.Contains("[R-",StringComparison.OrdinalIgnoreCase))
             return new(null,workspace,"Invalid email reference—staff review required",[]);
         return new(null,workspace,null,[]);
     }
@@ -101,7 +140,7 @@ public sealed class StudioEmailRouting(StudioDatabase database, IInboundEmailRou
     }
     private static EmailAssociation[] FindReference(NpgsqlConnection c,string reference)
     {
-        if(Regex.IsMatch(reference,@"^[0-9]{4}-[WS]-[0-9]{6}$"))
+        if(Regex.IsMatch(reference,$"^{IntakeReferencePattern}$"))
         {
             using var intake=new NpgsqlCommand("select id from studio_conversations where intake_reference=$1",c);Add(intake,reference);
             return intake.ExecuteScalar() is Guid cv?[new(cv,null)]:[];
@@ -110,7 +149,7 @@ public sealed class StudioEmailRouting(StudioDatabase database, IInboundEmailRou
             select conversation_id,thread_id from studio_email_public_references where reference=$1
             union select id,null::uuid from studio_conversations
             where $2 and upper(left(replace(id::text,'-',''),8))=substring($1 from 7)
-            """,c);Add(q,reference,reference.Length==14);using var r=q.ExecuteReader();List<EmailAssociation> values=[];
+            """,c);Add(q,reference,reference.Length==14 && reference.StartsWith("AEGIS-",StringComparison.Ordinal));using var r=q.ExecuteReader();List<EmailAssociation> values=[];
         while(r.Read())values.Add(new(r.IsDBNull(0)?null:r.GetGuid(0),r.IsDBNull(1)?null:r.GetGuid(1)));
         // New conversations need no separately committed alias row to be routable.
         if(values.Count==0 && (reference.Length==38 || reference.Length==39) && Guid.TryParseExact(reference[(reference.Length==39?7:6)..],"N",out var id))

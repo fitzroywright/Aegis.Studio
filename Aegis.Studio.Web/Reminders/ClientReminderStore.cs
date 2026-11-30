@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Aegis.Studio.Web.Email;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.FrontDesk;
@@ -220,8 +221,17 @@ public sealed class ClientReminderStore(StudioDatabase database,IConfiguration c
         else CheckChannel(c,tx,job,channel);
         if(channel=="Email"&&string.IsNullOrWhiteSpace(contact.From))throw new ArgumentException("Configure the workspace email identity first.");
         if(Recipient(contact,channel)!=recipient)throw new ArgumentException("Client contact changed. Cancel this reminder and create a new one.");
-        string reference="AEGIS-"+contact.Conversation.ToString("N")[..8].ToUpperInvariant();
-        subject="["+reference+"] "+subject;body+="\n\nReference: "+reference;
+        if (channel == "Email")
+        {
+            string reference = StudioEmailRouting.GetEmailReference(c, contact.Conversation, transaction: tx);
+            (subject, body) = StudioEmailRouting.FormatOutbound(subject, body, reference);
+        }
+        else
+        {
+            string reference = "AEGIS-" + contact.Conversation.ToString("N")[..8].ToUpperInvariant();
+            subject = $"[{reference}] {subject}";
+            body += $"\n\nReference: {reference}";
+        }
         var metadata=new Dictionary<string,string>{{"ReminderTimeZone",configuration["ClientReminders:TimeZone"]??"America/Jamaica"}};if(channel=="WhatsApp")
         {metadata["WhatsAppTemplateName"]=configuration["Messaging:WhatsApp:ReminderTemplateName"]!;metadata["WhatsAppTemplateLanguage"]=configuration["Messaging:WhatsApp:ReminderTemplateLanguage"]??"en_US";metadata["WhatsAppTemplateParameters"]=body.Replace('|',' ');}
         Exec(c,tx,"""

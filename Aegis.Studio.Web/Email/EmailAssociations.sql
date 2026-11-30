@@ -4,10 +4,16 @@ create or replace function studio_normalize_email(value text) returns text langu
 $$;
 alter table studio_conversations add column if not exists client_id uuid null references studio_clients(id);
 alter table studio_conversations add column if not exists client_association_locked boolean not null default false;
+alter table studio_conversations add column if not exists intake_reference text;
 create table if not exists studio_email_public_references(
     reference text primary key, conversation_id uuid null references studio_conversations(id),
     thread_id uuid null references studio_message_threads(id),
     check ((conversation_id is null) <> (thread_id is null)));
+create sequence if not exists studio_email_reference_number;
+create unique index if not exists ux_email_short_reference_conversation
+    on studio_email_public_references(conversation_id) where reference like 'R-%' and conversation_id is not null;
+create unique index if not exists ux_email_short_reference_thread
+    on studio_email_public_references(thread_id) where reference like 'R-%' and thread_id is not null;
 -- Full UUID references are collision-free within each namespace. Legacy 8-digit aliases are
 -- resolved by candidate count, never by choosing the first matching row.
 insert into studio_email_public_references(reference,conversation_id)

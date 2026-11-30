@@ -43,13 +43,16 @@ public sealed class OutboundEmailStore
     public OutboundEmail? QueueAcknowledgement(StudioConversation conversation, string workspaceName)
     {
         if (ExistsAcknowledgement(conversation.Id)) return null;
-        using var referenceConnection=database.OpenConnection();
-        using var referenceCommand=new NpgsqlCommand("select intake_reference from studio_conversations where id=$1",referenceConnection);
-        referenceCommand.Parameters.AddWithValue(conversation.Id);
-        string jobReference = referenceCommand.ExecuteScalar() as string ?? StudioEmailRouting.PublicReference(conversation.Id);
+        string jobReference = GetEmailReference(conversation.Id);
         string body = $"Hello {conversation.ContactName},\n\nWe received your message and it is saved for Front Desk review. Our team will contact you with next steps. Receipt does not confirm availability, payment or booking.\n\nReference: {jobReference}\nPlease keep this reference in the subject when starting a separate email about the same request.\n\nBryan's Studio";
         string subject = $"[{jobReference}] We received your message - {conversation.Subject}";
         return QueueMessage(conversation, body, subject, "Acknowledgement");
+    }
+
+    internal string GetEmailReference(Guid id, bool thread = false)
+    {
+        using var connection = database.OpenConnection();
+        return StudioEmailRouting.GetEmailReference(connection,id,thread);
     }
 
     public IReadOnlyList<OutboundEmail> GetPending()
@@ -231,13 +234,16 @@ public sealed class OutboundEmailStore
         StudioSendingIdentity identity = sendingIdentity ??
             new StudioSendingIdentity(StudioSendingIdentityType.Workspace, workspace.EmailAddress, null);
 
+        using NpgsqlConnection connection = database.OpenConnection();
+        string customerReference = StudioEmailRouting.GetEmailReference(connection,conversation.Id);
+        var formatted = StudioEmailRouting.FormatOutbound(subject,body.Trim(),customerReference);
         OutboundEmail message = new(
             idempotencyId ?? Guid.NewGuid(),
             conversation.Id,
             identity.FromAddress,
             conversation.ContactAddress,
-            $"[{StudioEmailRouting.PublicReference(conversation.Id)}] " + System.Text.RegularExpressions.Regex.Replace(subject,@"\[AEGIS-[A-Za-z0-9]+\]\s*", ""),
-            body.Trim()+$"\n\nFor a new email about this request, include {StudioEmailRouting.PublicReference(conversation.Id)} in the subject.",
+            formatted.Subject,
+            formatted.Body,
             conversation.ExternalThreadId,
             "Pending",
             DateTimeOffset.UtcNow,
@@ -250,7 +256,6 @@ public sealed class OutboundEmailStore
             null,
             null);
 
-        using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();
         var metadata=new Dictionary<string,string>();
         using(var reply=new NpgsqlCommand("select external_message_id from studio_messages where conversation_id=$1 and external_message_id is not null order by created_at_utc desc limit 1",connection))

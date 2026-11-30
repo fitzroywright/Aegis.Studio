@@ -66,7 +66,7 @@ public sealed class StudioInquiryAssociations(StudioDatabase database,StudioStor
         using var q=new NpgsqlCommand("select case when j.id is null then v.client_id else j.client_id end,cl.display_name from studio_conversations v left join studio_jobs j on j.id=v.job_id left join studio_clients cl on cl.id=case when j.id is null then v.client_id else j.client_id end where v.id=$1",c,tx);
         Add(q,id);using var r=q.ExecuteReader();r.Read();Guid? client=r.IsDBNull(0)?null:r.GetGuid(0);string? name=r.IsDBNull(1)?null:r.GetString(1);r.Close();
         var candidates=Candidates(c,tx,conversation.ContactAddress);var history=ReadHistory(c,tx,id);
-        tx.Commit();return new(client,name,StudioEmailRouting.PublicReference(id),candidates,CanAccess(id,user,true),history,conversation.JobId is null && workspaces.HasPermission(user,conversation.WorkspaceId,"CreateJob"));
+        tx.Commit();return new(client,name,StudioEmailRouting.GetEmailReference(c,id),candidates,CanAccess(id,user,true),history,conversation.JobId is null && workspaces.HasPermission(user,conversation.WorkspaceId,"CreateJob"));
     }
     public InquiryClient[] Search(Guid id,ClaimsPrincipal user,string? query)
     {

@@ -75,9 +75,8 @@ public sealed class OutboundEmailWorker : BackgroundService
                         string subject=message.Subject,body=message.Body;
                         if(channel==MessageChannel.MsEmail)
                         {
-                            string reference=StudioEmailRouting.PublicReference(message.ConversationId,message.StudioMessageId.HasValue);
-                            subject=$"[{reference}] "+System.Text.RegularExpressions.Regex.Replace(subject,@"\[AEGIS-[A-Za-z0-9]+\]\s*", "");
-                            if(!body.Contains(reference,StringComparison.OrdinalIgnoreCase))body+=$"\n\nFor a new email about this request, include {reference} in the subject.";
+                            string reference=outbox.GetEmailReference(message.ConversationId,message.StudioMessageId.HasValue);
+                            (subject,body)=StudioEmailRouting.FormatOutbound(subject,body,reference);
                         }
                         var request=new MessageRequest{RecipientIds=[message.ToAddress],Title=subject,Body=body,BodyIsHtml=false,Channels=channel,Source="Aegis.Studio",CorrelationId=message.Id.ToString("D"),Attachments=files,Metadata=metadata};
                         DateTimeOffset sendingAt=DateTimeOffset.UtcNow.AddMinutes(-1);

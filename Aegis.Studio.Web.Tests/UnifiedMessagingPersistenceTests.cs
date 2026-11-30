@@ -61,6 +61,22 @@ public sealed class UnifiedMessagingPersistenceTests
     }
 
     [StudioPostgresFact]
+    public async Task ConcurrentEmailReferenceRequestsReuseOneShortThreadReference()
+    {
+        using var f = await Fixture.Create();
+        f.VerifyPaul();
+        var client = f.Book.GetOrCreateExternal("Client","client@outside.test");
+        var sent = await f.Router.SendAsync(new(Guid.NewGuid(),null,"Client booking","Details",[client.Id]),new FormFileCollection(),f.Paul,default);
+        var references = await Task.WhenAll(Enumerable.Range(0,4).Select(_ => Task.Run(() => f.Outbox.GetEmailReference(sent.ThreadId,thread:true))));
+        string reference = Assert.Single(references.Distinct());
+        Assert.Matches(@"^R-[0-9]{6}$",reference);
+        var reply = new InboundEmail("<with-reference@outside.test>",null,"Client","client@outside.test",["router@studio.test"],[],
+            new Dictionary<string,string>(),$"[{reference}] Booking update","Thank you",DateTimeOffset.UtcNow,[]);
+        Assert.True((await f.Intake.ReceiveAsync(reply,default)).Routed);
+        Assert.Equal(2,f.Messages.GetMessages(sent.ThreadId,f.Paul).Count);
+    }
+
+    [StudioPostgresFact]
     public async Task JobPhotoSendQueuesJpegsWithinBudgetAndUsesOnePrivateLinkAboveIt()
     {
         using var f = await Fixture.Create();

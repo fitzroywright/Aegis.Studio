@@ -4,7 +4,7 @@
 
 Workspace email creates an individual inquiry (`studio_conversations`), not the workspace's shared team thread. Equal sender, subject, or provider conversation ID does not join fresh inquiries. The original inquiry ID remains the job conversation ID on promotion; its client selection, messages, received times and attachments remain intact.
 
-`StudioEmailIntake` is the entry point for the Microsoft 365 worker, administrator inbound API, legacy IMAP importer, unresolved-mail reprocessing and staff routing confirmation. `StudioEmailRouting` evaluates recorded provider-verified reply identifiers and explicit AEGIS references before workspace fallback. The old sender/subject/provider-thread fallback and separate short-reference recovery writer are removed.
+`StudioEmailIntake` is the entry point for the Microsoft 365 worker, administrator inbound API, legacy IMAP importer, unresolved-mail reprocessing and staff routing confirmation. `StudioEmailRouting` evaluates recorded provider-verified reply identifiers and explicit email references before workspace fallback. The old sender/subject/provider-thread fallback and separate short-reference recovery writer are removed.
 
 Immediate In-Reply-To is preferred when recorded. Other recorded ancestors and explicit references must agree; conflicting signals are held. Locally proposed but unverified outbound identifiers are visible as a verification hold rather than trusted. Valid references from unfamiliar senders show **Reference matched—unrecognized sender**. No acknowledgement, reply, access grant or contact-email update is triggered by matching or review.
 
@@ -20,9 +20,9 @@ A job's original inquiry cannot be detached into another job while leaving the o
 
 ## Identity, retries and history
 
-New public references use the complete inquiry UUID (`AEGIS-<32 hex digits>`); thread references use a separate `AEGIS-T<32 hex digits>` namespace. They survive promotion. Previously issued eight-digit references remain supported only when unambiguous across all matching inquiries; closed inquiries are not silently excluded. A reference is a routing hint, not an authorization token.
+Outgoing email reuses an existing Studio or website intake reference, for example `2026-BK-000184`. Email threads and older conversations without an intake reference get a stable short code such as `R-000123`. Codes survive promotion and retries. Previously issued full `AEGIS-` references still resolve. The historical eight-hex-digit variants resolve only when unambiguous across all matching inquiries. Sender verification still applies.
 
-Outgoing email subjects and bodies consistently carry the reference and a short instruction for new email about the same work. Replies include In-Reply-To/References where an inbound identifier is available. Workspace and approved personal identities continue through the existing queue, with a monitored Reply-To required.
+Outgoing email subjects and bodies carry the customer-facing reference. Replies include In-Reply-To/References where an inbound identifier is available. Workspace and approved personal identities continue through the existing queue, with a monitored Reply-To required.
 
 Intake serializes by provider/Internet Message-ID across entry points. Durable receipts preserve provider IDs and headers, hash the sender/body/subject/attachments, and distinguish incomplete attachments from completed imports. An interrupted attachment upload resumes using existing storage source keys. Conflicting reuse of a message identifier is held. Staff corrections are authoritative on reprocessing. Session locks are released before pooled connections are returned. Audit rows include actor, time and previous/new values.
 
