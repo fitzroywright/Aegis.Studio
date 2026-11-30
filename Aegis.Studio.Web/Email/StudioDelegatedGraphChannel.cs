@@ -13,10 +13,10 @@ public sealed class StudioDelegatedGraphChannel(HttpClient http, StudioDelegated
     public async Task SendAsync(MessageRecipient recipient, MessageRequest request, Guid notificationId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(recipient.Email)) throw new InvalidOperationException("An email recipient is required.");
-        if (request.Attachments.Sum(a => (long)a.Content.Length) > 2_500_000)
+        if (request.Attachments.Sum(a => (long)a.Content.Length) > StudioGraphDraftSender.InlineAttachmentLimit)
             throw new InvalidOperationException("Email attachments exceed the supported 2.5 MB total.");
         string mime = MicrosoftGraphMimeEnvelope.Build(recipient, request, notificationId, StudioGraphMailbox.Resolve(configuration));
-        if (mime.Length > 4_000_000) throw new InvalidOperationException("Graph MIME payload exceeds 4 MB.");
+        if (mime.Length > StudioGraphDraftSender.InlineMimeLimit) throw new InvalidOperationException("Graph MIME payload exceeds 4 MB.");
         // Token acquisition is before submission: a reconnect failure cannot indicate a sent mail.
         string bearer = await session.AccessTokenAsync(cancellationToken);
         using var message = new HttpRequestMessage(HttpMethod.Post, "https://graph.microsoft.com/v1.0/me/sendMail");

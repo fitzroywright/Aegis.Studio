@@ -13,6 +13,7 @@ public sealed class StudioDelegatedGraphSession(IConfiguration configuration, IC
     public const string Prefix = "Messaging:MicrosoftGraph:Email:Delegated:";
     public const string CallbackPath = "/oauth/outbound-mail/callback";
     private const string Scopes = "offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Send.Shared https://graph.microsoft.com/Mail.Read";
+    private const string DraftScope = " https://graph.microsoft.com/Mail.ReadWrite";
     private readonly SemaphoreSlim gate = new(1, 1);
     private long generation;
     public long Generation => Interlocked.Read(ref generation);
@@ -47,7 +48,7 @@ public sealed class StudioDelegatedGraphSession(IConfiguration configuration, IC
         return $"https://login.microsoftonline.com/{Tenant}/oauth2/v2.0/authorize?" + Query(new()
         {
             ["client_id"] = ClientId, ["response_type"] = "code", ["response_mode"] = "query",
-            ["redirect_uri"] = RedirectUri, ["scope"] = Scopes, ["state"] = state,
+            ["redirect_uri"] = RedirectUri, ["scope"] = Scopes + DraftScope, ["state"] = state,
             ["code_challenge"] = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))),
             ["code_challenge_method"] = "S256", ["login_hint"] = Hub, ["prompt"] = "select_account"
         });
@@ -65,7 +66,7 @@ public sealed class StudioDelegatedGraphSession(IConfiguration configuration, IC
         }
         finally { gate.Release(); }
     }
-    public async Task<string> AccessTokenAsync(CancellationToken token)
+    public async Task<string> AccessTokenAsync(CancellationToken token, bool draftWrite = false)
     {
         if (!Enabled) throw new StudioMailReconnectRequiredException();
         await gate.WaitAsync(token);
@@ -74,11 +75,13 @@ public sealed class StudioDelegatedGraphSession(IConfiguration configuration, IC
             var session = await LoadAsync(token) ?? throw new StudioMailReconnectRequiredException();
             if (session.Tenant != Tenant || session.ClientId != ClientId || !string.Equals(session.Hub, Hub, StringComparison.OrdinalIgnoreCase))
                 throw new StudioMailReconnectRequiredException();
+            if (draftWrite && !session.CanWriteDrafts) throw new StudioMailDraftPermissionException();
             if (session.ExpiresAt > DateTimeOffset.UtcNow.AddMinutes(2)) return session.AccessToken;
             var renewed = await ExchangeAsync(new() { ["grant_type"] = "refresh_token", ["refresh_token"] = session.RefreshToken }, session, token);
             // Ensure refresh still belongs to the account explicitly authorized by the administrator.
             if (await VerifyHubAsync(renewed.AccessToken, token) != session.AccountId) throw new StudioMailReconnectRequiredException();
             await SaveAsync(renewed, token);
+            if (draftWrite && !renewed.CanWriteDrafts) throw new StudioMailDraftPermissionException();
             return renewed.AccessToken;
         }
         catch (StudioMailReconnectRequiredException) { DeleteCache(); throw; }
@@ -115,7 +118,7 @@ public sealed class StudioDelegatedGraphSession(IConfiguration configuration, IC
         fields["client_id"] = ClientId;
         fields["client_secret"] = await secrets.GetSecretAsync(configuration["Messaging:MicrosoftGraph:ClientSecretName"] ?? "messaging/msgraph/client-secret", token)
             ?? throw new InvalidOperationException("Graph client secret is unavailable.");
-        fields["scope"] = Scopes;
+        fields["scope"] = previous is null || previous.CanWriteDrafts ? Scopes + DraftScope : Scopes;
         using var http = clients.CreateClient("StudioOutboundOAuth");
         using var response = await http.PostAsync($"https://login.microsoftonline.com/{Tenant}/oauth2/v2.0/token", new FormUrlEncodedContent(fields), token);
         if (!response.IsSuccessStatusCode)
@@ -127,14 +130,15 @@ public sealed class StudioDelegatedGraphSession(IConfiguration configuration, IC
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
         var root = json.RootElement;
         var granted = root.GetProperty("scope").GetString()?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
-        foreach (string required in new[] { "User.Read", "Mail.Send.Shared", "Mail.Read" })
-            if (!granted.Any(s => s.Equals(required, StringComparison.OrdinalIgnoreCase) || s.EndsWith("/" + required, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException("Required delegated Graph permissions were not granted.");
+        bool Granted(string scope) => granted.Any(s => s.Equals(scope, StringComparison.OrdinalIgnoreCase) || s.EndsWith("/" + scope, StringComparison.OrdinalIgnoreCase));
+        bool canWriteDrafts = Granted("Mail.ReadWrite");
+        if (!Granted("User.Read") || !Granted("Mail.Send.Shared") || (!Granted("Mail.Read") && !canWriteDrafts))
+            throw new InvalidOperationException("Required delegated Graph permissions were not granted.");
         string refresh = root.TryGetProperty("refresh_token", out var rt) ? rt.GetString() ?? "" : previous?.RefreshToken ?? "";
         if (string.IsNullOrWhiteSpace(refresh)) throw new StudioMailReconnectRequiredException();
         return new(root.GetProperty("access_token").GetString()!, refresh,
             DateTimeOffset.UtcNow.AddSeconds(root.GetProperty("expires_in").GetInt32()), Hub, Tenant, ClientId,
-            previous?.AccountId ?? "", previous?.AuthorizedAt ?? DateTimeOffset.UtcNow);
+            previous?.AccountId ?? "", previous?.AuthorizedAt ?? DateTimeOffset.UtcNow, canWriteDrafts);
     }
     private async Task<string> VerifyHubAsync(string bearer, CancellationToken token)
     {
@@ -207,9 +211,11 @@ public sealed class StudioDelegatedGraphSession(IConfiguration configuration, IC
     }
     public static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     private static string Query(Dictionary<string,string> values) => string.Join("&", values.Select(p => Uri.EscapeDataString(p.Key) + "=" + Uri.EscapeDataString(p.Value)));
-    private sealed record Session(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAt, string Hub, string Tenant, string ClientId, string AccountId, DateTimeOffset AuthorizedAt);
+    private sealed record Session(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAt, string Hub, string Tenant, string ClientId, string AccountId, DateTimeOffset AuthorizedAt, bool CanWriteDrafts = false);
 }
 
 public sealed class StudioMailReconnectRequiredException() : Exception("Outbound hub authorization is unavailable or expired. An administrator must reconnect the outbound mailbox.") { }
+
+internal sealed class StudioMailDraftPermissionException() : Exception("Reconnect the outbound mailbox with Mail.ReadWrite to send large attachments.") { }
 
 public sealed record OutboundMailboxConnectionStatus(bool Enabled, bool Connected, string Mailbox, DateTimeOffset? AuthorizedAt);

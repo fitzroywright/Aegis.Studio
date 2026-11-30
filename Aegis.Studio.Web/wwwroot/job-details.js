@@ -36,7 +36,7 @@
    const fileMethods=galleryOnly?'':'<option value="Email">Email attachments</option><option value="Link">Email expiring download link</option>';
    const instructions=galleryOnly
     ? 'Select exactly the photos in the published gallery. Email attachments and individual download links support up to 10 photos.'
-    : 'Email attachments have a 2.5 MB total limit. Gallery sharing requires an exact match with a published gallery.';
+    : 'If email attachments exceed the limit, Studio uses a private download link when configured. Gallery sharing requires an exact match with a published gallery.';
    const requestId=crypto.randomUUID();
    const dialog=studioDialog('Send to Client',`<form class="jd-file-form"><p>Share ${assets.length} approved photograph(s) with the client linked to this Job. ${instructions}</p><ul>${assets.map(a=>'<li>'+escape(a.approvedFileName||a.fileName)+'</li>').join('')}</ul><label>Delivery method<select name="method">${fileMethods}<option value="Gallery">Email private gallery sign-in link</option><option value="WhatsApp">Prepare WhatsApp gallery link</option></select></label><label>Image quality<select name="quality"><option value="Full">Full-resolution JPEG</option><option value="Compressed">Compressed JPEG (2048 px)</option><option value="Proof">Watermarked proof</option></select></label><label>Subject<input name="subject" required maxlength="200" value="Your photographs"></label><label>Message<textarea name="body" required maxlength="10000">Good day, your requested photographs are ready.</textarea></label><button type="submit" class="jd-save">Queue email to client</button><p role="alert"></p></form>`);
    const form=dialog.querySelector('form'),button=form.querySelector('[type=submit]'),status=form.querySelector('[role=alert]');
@@ -54,7 +54,9 @@
       const link=document.createElement('a');link.href=result.shareUrl;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open WhatsApp';form.append(link);
       button.textContent='Recorded';onDone(status.textContent);return;
      }
-     status.textContent=result.status==='Queued'?'Email queued. Check Job Messages for delivery status.':'Recorded in Job Messages; delivery requires attention.';
+     status.textContent=result.status==='Queued'
+      ? result.deliveryMethod==='Link'?'Email with private download link queued. Check Job Messages for delivery status.':'Email queued. Check Job Messages for delivery status.'
+      : 'Recorded in Job Messages; delivery requires attention.';
      button.textContent='Recorded';
      onDone(status.textContent);
     }catch(error){status.textContent=error.message;button.disabled=false;button.textContent='Retry same request';}

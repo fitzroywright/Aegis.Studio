@@ -181,6 +181,25 @@ test('more than ten approved photos can be shared as a published gallery link',a
  assert.match(form.querySelector('[role="alert"]').textContent,/Email queued/);
 });
 
+test('photo email reports when Studio queued a private download link instead of attachments',async t=>{
+ const {w,dialog}=await setup(t,false,w=>{
+  const original=w.json;
+  w.json=async(url,options)=>{
+   if(url==='/api/messages/jobs/job/send-photos'){
+    assert.equal(JSON.parse(options.body).method,'Email');
+    return {status:'Queued',deliveryMethod:'Link'};
+   }
+   const result=await original(url,options);
+   return url.startsWith('/api/jobs/job/media?')
+    ? {...result,assets:result.assets.map(asset=>({...asset,approvedVersionId:asset.versionId}))} : result;
+  };
+ });await settle();
+ dialog.querySelector('[data-gallery-send]').click();
+ const form=w.document.querySelector('dialog .jd-file-form [name="method"]').form;
+ await form.onsubmit({preventDefault(){}});
+ assert.match(form.querySelector('[role="alert"]').textContent,/Email with private download link queued/);
+});
+
 test('read-only gallery keeps browsing and individual download without bulk editing actions',async t=>{
  const {w,dialog:photo}=await setup(t,true);photo.close();
  w.document.querySelector('[data-open-gallery]').click();await settle();

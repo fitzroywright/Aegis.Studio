@@ -13,7 +13,7 @@ namespace Aegis.Studio.Web.Messaging;
 
 public sealed record JobPhotoSendRequest(Guid RequestId, Guid[] VersionIds, string Subject, string Body, string Quality = "Full", string Method = "Email");
 
-public sealed record JobPhotoSendResult(Guid MessageId, Guid ThreadId, string Status, string? ShareUrl=null);
+public sealed record JobPhotoSendResult(Guid MessageId, Guid ThreadId, string Status, string? ShareUrl=null, string? DeliveryMethod=null);
 
 public static class JobPhotoDelivery
 {
@@ -25,7 +25,9 @@ public static class JobPhotoDelivery
         return uri.GetLeftPart(UriPartial.Authority)+"/#galleries";
     }
 
-    public const int MaximumBytes = 2_500_000;
+    internal const long MaximumSourceBytes = 100_000_000;
+    internal static long EmailAttachmentLimit(IConfiguration configuration) =>
+        Math.Clamp(configuration.GetValue("PhotoDelivery:MaxEmailAttachmentMegabytes", 15), 1, 100) * 1_000_000L;
     public static void ValidateQuality(string quality)
     {
         if(quality is not ("Full" or "Compressed" or "Proof")) throw new ArgumentException("Choose Full, Compressed or Proof.");
@@ -97,18 +99,33 @@ public static class JobPhotoDelivery
             throw new ArgumentException("The client email routing does not match the Job's client.");
         var thread=messages.GetOrCreateScoped(user,"Job",jobId);
         router.AssertSendAccess(thread.Id,user);
-        if(request.Method=="Link")
+        var versions = new StudioVersionStore(db,storage);
+        string actor = StudioUnifiedMessaging.CurrentUser(user);
+        long attachmentLimit = EmailAttachmentLimit(configuration);
+        if(request.Method=="Link") return await SendLinkAsync("Full");
+        if(request.Method=="Email" && JobPhotoLinks.Exists(db, jobId, clientId, request.RequestId, actor))
+            return await SendLinkAsync(request.Quality);
+
+        async Task<JobPhotoSendResult> SendLinkAsync(string quality)
         {
-            var store=new StudioVersionStore(db,storage);
+            if (request.Method == "Email")
+            {
+                if (!JobPhotoLinks.Enabled(configuration))
+                    throw new ArgumentException($"The selected photographs exceed the {attachmentLimit / 1_000_000} MB email budget or the per-file storage limit. Select fewer photographs or enable private download links.");
+                // A fallback uses the same release policy as a manually created download link.
+                using var c = db.OpenConnection();
+                FinanceReleaseStore.Require(c, null, jobId);
+            }
             foreach(var id in request.VersionIds)
             {
-                var photo=store.Get(jobId,id)??throw new KeyNotFoundException();
-                if(photo.ContentType!="image/jpeg"||photo.SizeBytes<1||photo.SizeBytes>100_000_000)throw new ArgumentException("Links support approved JPEG photographs up to 100 MB each.");
+                var photo=versions.Get(jobId,id)??throw new KeyNotFoundException();
+                if(!string.Equals(photo.ContentType,"image/jpeg",StringComparison.OrdinalIgnoreCase)||photo.SizeBytes<1||photo.SizeBytes>MaximumSourceBytes)
+                    throw new ArgumentException("Links support approved JPEG photographs up to 100 MB each.");
             }
-            string url=JobPhotoLinks.Create(db,configuration,jobId,clientId,request.RequestId,StudioUnifiedMessaging.CurrentUser(user),request.VersionIds);
+            string url=JobPhotoLinks.Create(db,configuration,jobId,clientId,request.RequestId,actor,request.VersionIds,quality);
             string body=request.Body.Trim()+"\n\nDownload your selected photographs using this private, expiring link. Do not forward it: "+url;
             var sent=await router.SendAsync(new UnifiedSendRequest(request.RequestId,thread.Id,request.Subject,body,[clientId]),new FormFileCollection(),user,token);
-            return new(sent.MessageId,sent.ThreadId,sent.Status);
+            return new(sent.MessageId,sent.ThreadId,sent.Status,DeliveryMethod:"Link");
         }
         if(galleryUrl is not null)
         {
@@ -123,24 +140,25 @@ public static class JobPhotoDelivery
         }
         var files=new FormFileCollection();
         var buffers=new List<MemoryStream>();
+        long storageLimit = StudioMessageAttachmentStore.MaximumFileBytes(configuration);
         try
         {
             long total=0;
-            var versions=new StudioVersionStore(db,storage);
             foreach(var id in request.VersionIds.Order())
             {
                 var version=versions.Get(jobId,id)??throw new KeyNotFoundException();
                 if(!string.Equals(version.ContentType,"image/jpeg",StringComparison.OrdinalIgnoreCase))
                     throw new ArgumentException("Only approved JPEG photographs can be emailed.");
-                long sourceLimit=request.Quality=="Full"?MaximumBytes-total:100_000_000;
-                if(version.SizeBytes<=0 || version.SizeBytes>sourceLimit)
-                    throw new ArgumentException("Selected photographs exceed the 2.5 MB email attachment limit.");
+                if(version.SizeBytes<=0 || version.SizeBytes>MaximumSourceBytes)
+                    throw new ArgumentException("Email delivery supports approved JPEG photographs up to 100 MB each.");
+                long remaining = Math.Min(attachmentLimit-total,storageLimit);
+                if(request.Quality=="Full" && version.SizeBytes>remaining) return await SendLinkAsync(request.Quality);
                 await using var source=await new StoredVersionRecovery(storage,environment).OpenAsync(version,token);
                 var buffer=new MemoryStream();buffers.Add(buffer);
                 byte[] chunk=new byte[65536];int read;
                 while((read=await source.ReadAsync(chunk.AsMemory(),token))!=0)
                 {
-                    if(read>sourceLimit-buffer.Length)throw new ArgumentException("Selected photographs exceed the email attachment limit.");
+                    if(read>version.SizeBytes-buffer.Length)throw new InvalidOperationException("Stored photograph integrity check failed.");
                     await buffer.WriteAsync(chunk.AsMemory(0,read),token);
                 }
                 if(buffer.Length!=version.SizeBytes || !Convert.ToHexString(SHA256.HashData(buffer.ToArray())).Equals(version.Sha256,StringComparison.OrdinalIgnoreCase))
@@ -148,25 +166,27 @@ public static class JobPhotoDelivery
                 buffer.Position=0;
                 if(request.Quality!="Full")
                 {
-                    byte[] encoded;
-                    if(request.Quality=="Proof")encoded=GalleryProofs.Render(buffer);
-                    else
-                    {
-                        using var image=StudioImageProcessor.DecodeOriented(buffer);
-                        using var resized=StudioImageProcessor.ResizeMax(image,2048);
-                        encoded=StudioImageProcessor.EncodeJpeg(resized,82);
-                    }
+                    byte[] encoded=RenderVariant(buffer,request.Quality);
                     buffer.Dispose();
                     buffer=new MemoryStream(encoded,writable:false);buffers.Add(buffer);
                 }
-                if(buffer.Length>MaximumBytes-total)throw new ArgumentException("Selected photographs exceed the 2.5 MB email attachment limit. Select fewer photographs.");
+                if(buffer.Length>remaining) return await SendLinkAsync(request.Quality);
                 total+=buffer.Length;buffer.Position=0;
                 files.Add(new FormFile(buffer,0,buffer.Length,"file",request.Quality.ToLowerInvariant()+"-"+id.ToString("N")+"-"+Path.GetFileName(version.FileName))
                     {Headers=new HeaderDictionary(),ContentType="image/jpeg"});
             }
-            var sent=await router.SendAsync(new UnifiedSendRequest(request.RequestId,thread.Id,request.Subject,request.Body,[clientId]),files,user,token);
+            var sent=await router.SendJobPhotoAttachmentsAsync(new UnifiedSendRequest(request.RequestId,thread.Id,request.Subject,request.Body,[clientId]),files,user,token);
             return new(sent.MessageId,sent.ThreadId,sent.Status);
         }
         finally { foreach(var buffer in buffers)buffer.Dispose(); }
+    }
+
+    internal static byte[] RenderVariant(Stream jpeg, string quality)
+    {
+        if (quality == "Proof") return GalleryProofs.Render(jpeg);
+        if (quality != "Compressed") throw new ArgumentException("Choose Compressed or Proof.");
+        using var image = StudioImageProcessor.DecodeOriented(jpeg);
+        using var resized = StudioImageProcessor.ResizeMax(image,2048);
+        return StudioImageProcessor.EncodeJpeg(resized,82);
     }
 }

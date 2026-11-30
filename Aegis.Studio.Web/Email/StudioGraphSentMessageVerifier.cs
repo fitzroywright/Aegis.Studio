@@ -11,19 +11,8 @@ public sealed class StudioGraphSentMessageVerifier(HttpClient http,IConfiguratio
 {
     public async Task<VerifiedGraphEmail> VerifyAsync(OutboundEmail delivery,string correlation,string replyTo,DateTimeOffset since,CancellationToken token)
     {
-        string bearer;
         bool delegated=delegatedSession?.Enabled == true;
-        if(delegated) bearer=await delegatedSession!.AccessTokenAsync(token);
-        else
-        {
-            string secret=await secrets.GetSecretAsync(configuration["Messaging:MicrosoftGraph:ClientSecretName"]??"messaging/msgraph/client-secret",token)??"";
-            if(string.IsNullOrWhiteSpace(secret))throw new InvalidOperationException("Microsoft Graph verification credentials are unavailable.");
-            using var auth=new HttpRequestMessage(HttpMethod.Post,$"https://login.microsoftonline.com/{Uri.EscapeDataString(configuration["Messaging:MicrosoftGraph:TenantId"]??"")}/oauth2/v2.0/token")
-            {Content=new FormUrlEncodedContent(new Dictionary<string,string>{["client_id"]=configuration["Messaging:MicrosoftGraph:ClientId"]??"",["client_secret"]=secret,["scope"]="https://graph.microsoft.com/.default",["grant_type"]="client_credentials"})};
-            using var authResponse=await http.SendAsync(auth,token);authResponse.EnsureSuccessStatusCode();
-            using var authJson=JsonDocument.Parse(await authResponse.Content.ReadAsStringAsync(token));
-            bearer=authJson.RootElement.GetProperty("access_token").GetString()!;
-        }
+        string bearer = delegated ? await delegatedSession!.AccessTokenAsync(token) : await GetApplicationTokenAsync(http, configuration, secrets, token);
         for(int attempt=0;attempt<3;attempt++)
         {
             string mailbox=Uri.EscapeDataString(StudioGraphMailbox.Resolve(configuration));
@@ -47,6 +36,23 @@ public sealed class StudioGraphSentMessageVerifier(HttpClient http,IConfiguratio
             if(attempt<2)await Task.Delay(TimeSpan.FromSeconds(2),token);
         }
         throw new InvalidOperationException("Provider accepted email but its actual Internet Message-ID has not been verified. Reconcile sent items before resending.");
+    }
+    internal static async Task<string> GetApplicationTokenAsync(HttpClient http, IConfiguration configuration, IChannelSecretResolver secrets, CancellationToken token)
+    {
+        string secret = await secrets.GetSecretAsync(configuration["Messaging:MicrosoftGraph:ClientSecretName"] ?? "messaging/msgraph/client-secret", token) ?? "";
+        if (string.IsNullOrWhiteSpace(secret)) throw new InvalidOperationException("Microsoft Graph application credentials are unavailable.");
+        using var auth = new HttpRequestMessage(HttpMethod.Post, $"https://login.microsoftonline.com/{Uri.EscapeDataString(configuration["Messaging:MicrosoftGraph:TenantId"] ?? "")}/oauth2/v2.0/token")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["client_id"] = configuration["Messaging:MicrosoftGraph:ClientId"] ?? "", ["client_secret"] = secret,
+                ["scope"] = "https://graph.microsoft.com/.default", ["grant_type"] = "client_credentials"
+            })
+        };
+        using var response = await http.SendAsync(auth, token);
+        response.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+        return json.RootElement.GetProperty("access_token").GetString() ?? throw new InvalidOperationException("Graph did not provide an access token.");
     }
     public static VerifiedGraphEmail? TryMatch(JsonElement item,string from,string to,string replyTo,string correlation)
     {

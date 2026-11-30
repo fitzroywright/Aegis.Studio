@@ -2,10 +2,14 @@ using System.Security.Claims;
 using System.Text;
 using Aegis.Studio.Application.EmailRouting;
 using Aegis.Studio.Web.Email;
+using Aegis.Studio.Web.FrontDesk;
+using Aegis.Studio.Web.Media;
 using Aegis.Studio.Web.Messaging;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Profiles;
+using Aegis.Studio.Web.Production;
+using Aegis.Studio.Web.Versioning;
 using Common.Storage;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -54,6 +58,78 @@ public sealed class UnifiedMessagingPersistenceTests
         Assert.Equal(2,f.Messages.GetMessages(sent.ThreadId,f.Paul).Count);Assert.Equal(1,f.Count("studio_inbound_receipts"));
         Assert.Equal(2,f.Attachments.GetForThread(sent.ThreadId).Count);Assert.Single(f.Book.GetAll(), e=>e.EmailAddress=="client@outside.test");
         Assert.Throws<UnauthorizedAccessException>(()=>f.Router.GetDeliveries(sent.ThreadId,f.Tamara));
+    }
+
+    [StudioPostgresFact]
+    public async Task JobPhotoSendQueuesJpegsWithinBudgetAndUsesOnePrivateLinkAboveIt()
+    {
+        using var f = await Fixture.Create();
+        f.VerifyPaul();
+        var staff = new ClaimsPrincipal(new ClaimsIdentity(f.Paul.Claims.Append(new Claim(ClaimTypes.Role,"Administrator")),"test"));
+        var db = new StudioDatabase(f.Source);
+        var workspace = new WorkspaceStore(db).Create(new("Photos","photos@studio.test","photos",true,1));
+        var contact = new StudioClientStore(db).Save(null,new("Client","client@outside.test",null));
+        Guid job = Guid.NewGuid(), conversation = Guid.NewGuid();
+        using (var c = f.Source.OpenConnection())
+        {
+            using var insert = new NpgsqlCommand("""
+                with created as (
+                    insert into studio_conversations(id,workspace_id,subject,contact_name,contact_address,channel,created_at_utc)
+                    values($1,$2,'Photos','Client','client@outside.test','Email',now()) returning id
+                )
+                insert into studio_jobs(id,workspace_id,conversation_id,title,client_name,status,created_at_utc,client_id)
+                select $3,$2,id,'Photos','Client','Active Production',now(),$4 from created;
+                """, c);
+            StudioUnifiedMessaging.Add(insert,conversation,workspace.Id,job,contact.Id);
+            insert.ExecuteNonQuery();
+        }
+        var versions = new StudioVersionStore(db,f.Storage);
+        MediaProductionStore.Migrate(db);
+        using (var c = f.Source.OpenConnection())
+        using (var schema = new NpgsqlCommand(ProductionItems.Schema,c)) schema.ExecuteNonQuery();
+        new StudioAccountsStore(db).EnsureSchema();
+        JobPhotoLinks.EnsureSchema(db);
+        // Configure the private link only in this test environment.
+        f.Configuration["PhotoDelivery:LinksEnabled"] = "true";
+        f.Configuration["PhotoDelivery:DownloadOrigin"] = "https://studio.test/";
+        f.Configuration["PhotoDelivery:LinkSigningKey"] = new string('k',32);
+
+        byte[] jpeg = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory,"Fixtures","portrait.jpg"));
+        StudioAssetVersion Add(string name, int length)
+        {
+            var bytes = new byte[length];
+            jpeg.CopyTo(bytes,0);
+            using var photo = new MemoryStream(bytes,writable:false);
+            var version = versions.Add(job,name,name+".jpg","image/jpeg",photo,"paul");
+            using var c = f.Source.OpenConnection();
+            using var approve = new NpgsqlCommand("update studio_media_assets set approved_version_id=$2 where job_id=$1 and asset_key=$3",c);
+            StudioUnifiedMessaging.Add(approve,job,version.Id,name);
+            Assert.Equal(1,approve.ExecuteNonQuery());
+            return version;
+        }
+
+        var first = Add("first",8_000_000);
+        var second = Add("second",7_000_000);
+        var request = new JobPhotoSendRequest(Guid.NewGuid(),[first.Id,second.Id],"Requested photographs","Good day.");
+        Task<JobPhotoSendResult> Send(JobPhotoSendRequest selected) => JobPhotoDelivery.SendAsync(job,selected,staff,db,
+            new JobAccessService(db),f.Book,f.Router,f.Messages,f.Storage,f.HostingEnvironment,f.Configuration,default);
+
+        var attached = await Send(request);
+        Assert.Equal("Queued",attached.Status);
+        Assert.Equal(15_000_000L,(await f.Attachments.ReadForDeliveryAsync(attached.MessageId,default)).Sum(file => (long)file.Content.Length));
+        await f.Attachments.AddAsync(attached.MessageId,Files("internal.txt","Internal note")[0],"paul",default);
+        Assert.Equal(2,(await f.Attachments.ReadForDeliveryAsync(attached.MessageId,default)).Count);
+
+        var third = Add("third",1_000_000);
+        var oversized = request with { RequestId = Guid.NewGuid(), VersionIds = [first.Id,second.Id,third.Id] };
+        var linked = await Send(oversized);
+        Assert.Equal("Queued",linked.Status);
+        Assert.Equal("Link",linked.DeliveryMethod);
+        Assert.Equal(linked,await Send(oversized));
+        Assert.Empty(await f.Attachments.ReadForDeliveryAsync(linked.MessageId,default));
+        Assert.Contains("https://studio.test/photo-download.html#",f.Messages.GetMessages(linked.ThreadId,staff).Single(m => m.Id==linked.MessageId).Body);
+        Assert.Equal(1,f.Count("studio_job_photo_links"));
+        Assert.Equal(2,f.Count("studio_outbound_email"));
     }
     [StudioPostgresFact]
     public async Task UnknownSendOutcomeIsHeldAndRequiresExplicitReconciliationBeforeRetry()
@@ -185,6 +261,9 @@ public sealed class UnifiedMessagingPersistenceTests
         public StudioAddressBook Book {get;private set;}=null!;public StudioUnifiedMessaging Router {get;private set;}=null!;
         public StudioInAppMessageStore Messages {get;private set;}=null!;public StudioMessageAttachmentStore Attachments {get;private set;}=null!;
         public StudioUnifiedInbound Inbound {get;private set;}=null!;public OutboundEmailStore Outbox {get;private set;}=null!;
+        public IConfiguration Configuration {get;private set;}=null!;
+        public IFileStorage Storage {get;private set;}=null!;
+        public IWebHostEnvironment HostingEnvironment => new Environment(root);
         public UnifiedMessagingTests.Directory Directory {get;}=new();
         public ClaimsPrincipal Paul {get;}=User("paul");public ClaimsPrincipal Tamara {get;}=User("tamara");public ClaimsPrincipal Other {get;}=User("other");
         public ClaimsPrincipal Administrator {get;}=new(new ClaimsIdentity([new Claim("login_name","administrator"),new Claim(ClaimTypes.Role,"Administrator")],"test"));
@@ -210,7 +289,9 @@ public sealed class UnifiedMessagingPersistenceTests
             f.Messages=new(db,profiles,access,jobs,studio);
             var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
                 ["Messaging:MicrosoftGraph:Email:Enabled"]="true",["Messaging:MicrosoftGraph:Email:SenderUpn"]="router@studio.test"}).Build();
-            f.Attachments=new(new Environment(f.root),config,db,new LocalFileStorage(f.root));f.Attachments.EnsureSchema();
+            f.Configuration=config;
+            f.Storage=new LocalFileStorage(f.root);
+            f.Attachments=new(f.HostingEnvironment,config,db,f.Storage);f.Attachments.EnsureSchema();
             f.Book=new(db,profiles,workspaces,access,jobs,employees);
             f.Router=new(db,f.Book,f.Messages,new(f.Directory,config),profiles,f.Attachments,config,access,jobs);f.Router.EnsureSchema();
             f.Outbox=new(db,workspaces);f.services=new ServiceCollection().AddLogging().AddSignalR().Services.BuildServiceProvider();
