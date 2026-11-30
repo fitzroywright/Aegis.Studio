@@ -59,10 +59,10 @@ public static class SensitiveRouteAuthorization
                 }
                 else if (sale?.ReferenceType == StudioPosStore.WalkInReferenceType)
                 {
-                    var workflow = context.RequestServices.GetRequiredService<WorkflowStore>();
+                    var database = context.RequestServices.GetRequiredService<StudioDatabase>();
                     string? permission = RequiredPosPermission(context.Request.Method, operation);
-                    if (context.User.Identity?.IsAuthenticated != true || !workflow.IsFrontDesk(context.User)
-                        || (permission == "RefundVoidPos" && !FrontDeskPosLaunch.CanRefundWalkIn(context.User, workflow))
+                    if (context.User.Identity?.IsAuthenticated != true || !RegisterEndpoints.CanOperate(context.User, database)
+                        || (permission == "RefundVoidPos" && !RegisterEndpoints.CanManage(context.User, database))
                         || (permission is null && !HttpMethods.IsGet(context.Request.Method)))
                     {
                         context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -148,7 +148,8 @@ public static class SensitiveRouteAuthorization
     {
         if (HttpMethods.IsGet(method) && string.IsNullOrWhiteSpace(operation)) return "ViewPosTransactions";
         if (HttpMethods.IsPost(method) && string.Equals(operation, "complete", StringComparison.OrdinalIgnoreCase)) return "UsePos";
-        if (HttpMethods.IsPost(method) && (string.Equals(operation, "void", StringComparison.OrdinalIgnoreCase) || string.Equals(operation, "refunds", StringComparison.OrdinalIgnoreCase) || string.Equals(operation, "refunds/hardened", StringComparison.OrdinalIgnoreCase))) return "RefundVoidPos";
+        if (HttpMethods.IsPost(method) && string.Equals(operation, "refunds", StringComparison.OrdinalIgnoreCase)) return "UsePos";
+        if (HttpMethods.IsPost(method) && string.Equals(operation, "void", StringComparison.OrdinalIgnoreCase)) return "RefundVoidPos";
         return null;
     }
 

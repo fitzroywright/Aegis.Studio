@@ -98,7 +98,8 @@ public class JobGraphPersistenceTests
         store.SetServices(ctx.Job,new([retouch.Id],Guid.NewGuid(),store.Get(ctx.Job)!.Revision),"Admin");var view=store.Get(ctx.Job)!;
         var pos=new StudioPosStore(ctx.Database,new PosAuditStore(ctx.Database));var studio=new StudioStore(ctx.Database,new WorkspaceStore(ctx.Database));
         var sale=pos.Create(ctx.Job,new([new(retouch.Code,retouch.Name,100,1,CatalogItemId:retouch.Id)],Guid.NewGuid()),studio,"Admin");
-        pos.Complete(sale.Id,new([new(TenderKind.Cash,100,null)],"Test"),studio,"Admin");
+        ctx.OpenRegister("Test","Admin");
+        pos.Complete(sale.Id,new([new(TenderKind.Cash,100,null)],"Test"),"Admin");
         var before=pos.Get(sale.Id)!;
         Sql(ctx.Connection,"update studio_job_activities set status='Completed' where job_id=$1 and workflow_node_id in ('review','capture/shoot','capture/ingest')",ctx.Job);
         var task=view.Tasks.Single(t=>t.NodeId=="retouch");CommercialTemplateStore.GuardTask(ctx.Connection,null,task.Id,"InProgress");Sql(ctx.Connection,"update studio_job_activities set status='InProgress',started_at_utc=now() where id=$1",task.Id);

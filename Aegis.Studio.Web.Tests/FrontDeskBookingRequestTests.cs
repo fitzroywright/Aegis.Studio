@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Pos;
 using Aegis.Studio.Web.FrontDesk;
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
@@ -42,6 +43,7 @@ public sealed class FrontDeskBookingRequestTests
         var store=new FrontDeskBookingRequestStore(fixture.Database);
         var request=store.Create(new(fixture.Workspace,"Morgan Campbell","morgan@example.invalid","Campbell Wedding",DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30)),100,"JMD",null),"frontdesk");
         Assert.NotNull(request.JobId);Assert.Equal(1,fixture.Count("studio_jobs"));
+        fixture.Accounting.OpenRegister("StudioWeb","frontdesk",0);
         var partial=store.RecordDeposit(request.Id,new(40,"JMD","Bank","first-receipt"),"frontdesk");
         Assert.Equal(request.JobId,partial.JobId);Assert.Equal(40,partial.RecordedDeposit);
         var depositDate=new DateOnly(2026,10,31);
@@ -89,9 +91,10 @@ public sealed class FrontDeskBookingRequestTests
         private readonly string schema;
         private readonly NpgsqlDataSource source;
         public StudioDatabase Database {get;}
+        public AccountingStore Accounting {get;}
         public Guid Workspace {get;}=Guid.NewGuid();
         private DatabaseFixture(string connectionString,string schema,NpgsqlDataSource source)
-        {this.connectionString=connectionString;this.schema=schema;this.source=source;Database=new(source);}
+        {this.connectionString=connectionString;this.schema=schema;this.source=source;Database=new(source);Accounting=new(Database,new NullAccountingGateway());}
         public static async Task<DatabaseFixture> Create()
         {
             string connectionString=Environment.GetEnvironmentVariable("STUDIO_TEST_POSTGRES")!;
@@ -106,7 +109,7 @@ public sealed class FrontDeskBookingRequestTests
                 "create table studio_jobs(id uuid primary key,workspace_id uuid,conversation_id uuid references studio_conversations(id),title text,client_name text,status text,event_date date,created_at_utc timestamptz,client_id uuid)",
                 "create table studio_clients(id uuid primary key,display_name text,email text,phone text,updated_at_utc timestamptz default now())",
                 "create table studio_messages(id uuid primary key,conversation_id uuid,author_display_name text,visibility text,body text,created_at_utc timestamptz)",
-                "create table studio_financial_events(id uuid primary key,job_id uuid,kind text,amount numeric(18,2),note text,recorded_by text,created_at_utc timestamptz)",
+                "create table studio_financial_events(id uuid primary key,job_id uuid,kind text,amount numeric(18,2),note text,recorded_by text,payment_method text,created_at_utc timestamptz)",
                 "create table studio_operational_audit(id uuid primary key,job_id uuid,activity_id uuid,action text,user_name text,detail text,created_at_utc timestamptz)"
             ];
             foreach(string statement in sql){using var command=new NpgsqlCommand(statement,c);command.ExecuteNonQuery();}

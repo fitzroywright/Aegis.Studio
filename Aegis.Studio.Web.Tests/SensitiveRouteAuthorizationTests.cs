@@ -9,7 +9,7 @@ public sealed class SensitiveRouteAuthorizationTests
     [InlineData("GET", null, "ViewPosTransactions")]
     [InlineData("POST", "complete", "UsePos")]
     [InlineData("POST", "void", "RefundVoidPos")]
-    [InlineData("POST", "refunds", "RefundVoidPos")]
+    [InlineData("POST", "refunds", "UsePos")]
     public void PosOperationsMapToExplicitPermissions(string method, string? operation, string expected)
     {
         Assert.Equal(expected, SensitiveRouteAuthorization.RequiredPosPermission(method, operation));

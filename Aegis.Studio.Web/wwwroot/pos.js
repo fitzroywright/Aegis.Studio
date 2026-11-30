@@ -153,7 +153,7 @@ async function completePosSale() {
         posCreatedSale = await json(`/api/pos/sales/${posCreatedSale.id}/complete`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tenders: posDraftTenders, terminalId: 'StudioWeb' })
+            body: JSON.stringify({ tenders: posDraftTenders })
         });
 
         sendSaleToDeviceAgent(posCreatedSale);
@@ -215,7 +215,7 @@ async function showPosReceipt(saleId, justCompleted = false, currentDialog = nul
 const posRefundAttempts=new Map();
 async function refundPosSale(saleId) {
     if(posRefundAttempts.has(saleId)){await json(`/api/pos/sales/${saleId}/refunds`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(posRefundAttempts.get(saleId))});posRefundAttempts.delete(saleId);if(window.posCompleted)posCompleted();
-        genericView.innerHTML='<h2>Refund recorded</h2>';return;}
+        genericView.innerHTML='<h2>Refund request submitted</h2>';return;}
     const sale = await json('/api/pos/sales/' + saleId);
     const reason = prompt('Refund reason:');
     if (!reason || !reason.trim()) return;
@@ -237,12 +237,20 @@ async function refundPosSale(saleId) {
         return;
     }
 
-    const method = sale.tenders?.[0]?.kind || 'Other';
-    if (!confirm(`Refund ${money(amount)} using ${method}?`)) return;
-    const request={operationId:crypto.randomUUID(),lines,tenders:[{kind:method,amount,reference:'Refund'}],reason:reason.trim()};posRefundAttempts.set(saleId,request);
+    const remaining = new Map();
+    for (const tender of sale.tenders) remaining.set(tender.kind, (remaining.get(tender.kind) || 0) + Math.round(tender.amount * 100));
+    for (const refund of sale.refunds || []) {
+        for (const tender of refund.tenders) remaining.set(tender.kind, remaining.get(tender.kind) - Math.round(tender.amount * 100));
+    }
+    const tenders = [...remaining].filter(([,minor]) => minor > 0).map(([kind,minor]) => ({
+        kind, amount:minor / 100, reference:'Refund of ' + sale.id
+    }));
+    if (!confirm(`Request a refund of ${money(amount)}?`)) return;
+    const request = {operationId:crypto.randomUUID(),lines,tenders,reason:reason.trim()};
+    posRefundAttempts.set(saleId,request);
     await json(`/api/pos/sales/${saleId}/refunds`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});posRefundAttempts.delete(saleId);
     if(window.posCompleted)posCompleted();
-    genericView.innerHTML='<h2>Refund recorded</h2>';
+    genericView.innerHTML='<h2>Refund request submitted</h2>';
 }
 
 async function voidPosSale(saleId) {

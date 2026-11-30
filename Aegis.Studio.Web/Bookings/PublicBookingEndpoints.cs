@@ -12,11 +12,12 @@ public static class PublicBookingEndpoints
         if(!security.IsAuthorized(context))return Results.Unauthorized();
         try
         {
-            var confirmed=new FrontDeskBookingRequestStore(database).RecordDeposit(id,request,"Website payment confirmation");
+            var confirmed=new FrontDeskBookingRequestStore(database).RecordDeposit(id,request,"Website payment confirmation",external:true);
             return Results.Ok(new{confirmed.Id,confirmed.Status,confirmed.JobId,confirmed.RecordedDeposit});
         }
         catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
         catch(KeyNotFoundException){return Results.NotFound();}
+        catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
     }
     public static IResult Create(CreateBookingIntakeRequest request,HttpContext context,BookingApiAuthenticator security,StudioDatabase database,WorkspaceStore workspaces,IConfiguration configuration)
     {

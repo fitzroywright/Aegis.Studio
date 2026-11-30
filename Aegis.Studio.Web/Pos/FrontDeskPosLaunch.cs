@@ -13,8 +13,6 @@ public sealed record PosLaunch(Guid Token, string Action, Guid? JobId, Guid? Boo
 public static class FrontDeskPosLaunch
 {
     public static readonly string[] Actions = ["NewSale", "TakePayment", "RecordDeposit", "IssueRefund", "ViewReceipt", "CloseRegister"];
-    public static bool CanRefundWalkIn(ClaimsPrincipal user, WorkflowStore workflow) =>
-        user.IsInRole("Administrator") || workflow.IsOperations(user);
 
     public static bool Matches(PosLaunch launch, string path, StudioPosStore? pos = null)
         => MatchesSale(launch, path, id => pos?.Get(id));
@@ -23,12 +21,12 @@ public static class FrontDeskPosLaunch
     {
         path = path.TrimEnd('/').ToLowerInvariant();
         if (path == "/api/pos/sales") return launch.Action == "NewSale" && launch.JobId is null;
-        if(path.StartsWith("/api/pos/register/"))return launch.Action=="CloseRegister" && (path=="/api/pos/register/open" || path.EndsWith("/close",StringComparison.Ordinal));
+        if(path.StartsWith("/api/pos/register/"))return launch.Action=="CloseRegister";
         if(path.StartsWith("/api/frontdesk/booking-requests/"))return launch.Action=="RecordDeposit"&&launch.BookingId.HasValue&&path== $"/api/frontdesk/booking-requests/{launch.BookingId:D}/deposits";
         if(path.StartsWith("/api/jobs/"))return launch.Action is "NewSale" or "TakePayment"&&launch.JobId.HasValue&&path==$"/api/jobs/{launch.JobId:D}/pos/sales";
         if(SensitiveRouteAuthorization.TryParsePosSalePath(path,out var saleId,out var operation))
         {
-            if(launch.Action=="IssueRefund")return saleId==launch.SaleId&&operation is "refunds" or "refunds/hardened";
+            if(launch.Action=="IssueRefund")return saleId==launch.SaleId&&operation == "refunds";
             if(launch.Action is "NewSale" or "TakePayment" && operation is "complete" or "void")
             {
                 var sale = findSale(saleId);
@@ -47,7 +45,7 @@ public static class FrontDeskPosLaunch
             Execute(c, null, "create table if not exists studio_pos_launches(token uuid primary key,action text not null,job_id uuid null,booking_id uuid null,sale_id uuid null,actor text not null,expires_at timestamptz not null)");
         app.MapPost("/api/frontdesk/pos/launch", (PosLaunchRequest request, ClaimsPrincipal user, WorkflowStore workflow, StudioDatabase database) => CommercialEndpoints.Run(() =>
         {
-            if (!workflow.IsFrontDesk(user) && !(request.Action=="CloseRegister" && workflow.IsFinance(user))) return Results.Forbid();
+            if (!workflow.IsFrontDesk(user) && !(request.Action is "CloseRegister" or "IssueRefund" or "RecordDeposit" && RegisterEndpoints.CanOperate(user,database))) return Results.Forbid();
             if (!Actions.Contains(request.Action)) throw new ArgumentException("Choose a Front Desk financial action.");
             if (request.Action == "TakePayment" && request.JobId is null) throw new ArgumentException("Choose a Job.");
             if (request.Action == "RecordDeposit" && request.BookingId is null) throw new ArgumentException("Choose a booking.");
@@ -60,7 +58,7 @@ public static class FrontDeskPosLaunch
             {
                 var sale = app.Services.GetRequiredService<StudioPosStore>().Get(saleId) ?? throw new KeyNotFoundException();
                 job = StudioPosStore.GetJobId(sale);
-                if (request.Action == "IssueRefund" && job is null && !CanRefundWalkIn(user, workflow))
+                if (request.Action == "IssueRefund" && !RegisterEndpoints.CanOperate(user, database))
                     return Results.Forbid();
             }
             var launch = new PosLaunch(Guid.NewGuid(), request.Action, job, request.BookingId, request.SaleId, WorkflowStore.Name(user));
@@ -71,7 +69,7 @@ public static class FrontDeskPosLaunch
         })).RequireAuthorization();
         app.MapGet("/api/frontdesk/pos/launch/{token:guid}", (Guid token, ClaimsPrincipal user, WorkflowStore workflow, StudioDatabase database) =>
         {
-            if (!workflow.IsFrontDesk(user)) return Results.Forbid();
+            if (!workflow.IsFrontDesk(user) && !RegisterEndpoints.CanOperate(user,database)) return Results.Forbid();
             using var c = database.OpenConnection(); using var q = Command(c, null, "select action,job_id,booking_id,sale_id,actor from studio_pos_launches where token=$1 and actor=$2 and expires_at>now()", token, WorkflowStore.Name(user));
             using var r = q.ExecuteReader();
             return r.Read() ? Results.Ok(new PosLaunch(token, r.GetString(0), r.IsDBNull(1) ? null : r.GetGuid(1), r.IsDBNull(2) ? null : r.GetGuid(2), r.IsDBNull(3) ? null : r.GetGuid(3), r.GetString(4))) : Results.Forbid();
@@ -87,7 +85,7 @@ public static class FrontDeskPosLaunch
             if (financialWrite)
             {
                 var workflow = context.RequestServices.GetRequiredService<WorkflowStore>();
-                if (context.User.Identity?.IsAuthenticated != true || (!workflow.IsFrontDesk(context.User) && !(path.StartsWith("/api/pos/register/") && workflow.IsFinance(context.User))) ||
+                if (context.User.Identity?.IsAuthenticated != true || (!workflow.IsFrontDesk(context.User) && !RegisterEndpoints.CanOperate(context.User,context.RequestServices.GetRequiredService<StudioDatabase>())) ||
                     !Guid.TryParse(context.Request.Headers["X-Studio-Pos-Launch"], out Guid token))
                 { context.Response.StatusCode = 403; return; }
                 using var c = context.RequestServices.GetRequiredService<StudioDatabase>().OpenConnection();

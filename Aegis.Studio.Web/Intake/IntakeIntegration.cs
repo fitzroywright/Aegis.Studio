@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Pos;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -69,6 +70,8 @@ public sealed class WebsiteIntakeStore(StudioDatabase database,WorkspaceStore wo
         if(w is null||!w.IsEnabled)w=workspaces.Get(WorkflowRules.UnassignedWorkspaceId)??throw new InvalidOperationException("Unassigned workspace unavailable.");
         var rows=p.GetProperty("roster");IntakeRosterStore.Validate(rows);
         using var c=database.OpenConnection();using var tx=c.BeginTransaction();
+        if (p.TryGetProperty("paymentEvents", out var paymentEvents) && paymentEvents.GetArrayLength() > 0)
+            AccountingStore.LockRegister(c,tx);
         WorkflowStore.Sql(c,tx,"select pg_advisory_xact_lock(hashtextextended($1,0))","website-intake:"+source+":"+external);
         Guid? conversation=null;long previous=0;
         using(var q=WorkflowStore.Command(c,tx,"select conversation_id,revision from studio_website_imports where source=$1 and external_id=$2",source,external))using(var r=q.ExecuteReader())if(r.Read()){conversation=r.GetGuid(0);previous=r.GetInt64(1);}
@@ -148,8 +151,12 @@ public sealed class WebsiteIntakeStore(StudioDatabase database,WorkspaceStore wo
         var old=WorkflowStore.Scalar(c,tx,"select fingerprint from studio_external_payment_events where source=$1 and event_id=$2",source,id) as string;
         if(old is not null){if(old!=hash)throw new ArgumentException("Payment event identity conflict.");return;}
         WorkflowStore.Sql(c,tx,"insert into studio_external_payment_events values($1,$2,$3,$4,$5::jsonb,now())",source,id,hash,jobId,e.GetRawText());
-        // Existing financial ledger owns balances. Refund/dispute events remain distinct signed entries.
-        WorkflowStore.Sql(c,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc) values($1,$2,$3,$4,$5,'Verified website payment',now())",Guid.NewGuid(),jobId,kind=="Dispute"?"Reversal":kind,kind=="Deposit"?amount/100m:-amount/100m,Text(e,"provider")+" / "+Text(e,"transactionReference"));
+        if (AccountingStore.Same(provider, "Cash")) throw new ArgumentException("Record cash at a studio register.");
+        var eventId = Guid.NewGuid();
+        AccountingStore.PostEntry(c,tx,eventId,null,eventId,jobId,
+            kind == "Deposit" ? "Deposit" : "DepositReversal", AccountingStore.ExternalTender(provider),
+            kind == "Deposit" ? amount/100m : -amount/100m, "Verified website payment", kind, transaction);
+        WorkflowStore.Sql(c,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc) values($1,$2,$3,$4,$5,'Verified website payment',now())",eventId,jobId,kind=="Dispute"?"Reversal":kind,kind=="Deposit"?amount/100m:-amount/100m,Text(e,"provider")+" / "+Text(e,"transactionReference"));
         if(kind=="Deposit")WorkflowStore.Sql(c,tx,"insert into studio_frontdesk_deposits(id,request_id,amount,currency,provider,reference,recorded_by) select $1,r.id,$2,'JMD',$3,$4,'Verified website payment' from studio_frontdesk_requests r where r.job_id=$5 on conflict(provider,reference) do nothing",Guid.NewGuid(),amount/100m,source+":"+Text(e,"provider"),id,jobId);
     }
     public Guid ImportGalleryAccessRequest(string source,JsonElement p)

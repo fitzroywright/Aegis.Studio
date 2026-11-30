@@ -1,50 +1,325 @@
-(() => {
- const root=window;
- const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica'}).format(new Date());
- const stamp=v=>v?new Date(v).toLocaleString('en-JM',{timeZone:'America/Jamaica',dateStyle:'medium',timeStyle:'short'}):'—';
- const value=v=>v==null?'—':esc(money(v));
- let day=today(),selected='',revision=0;
- const live=()=>document.body.dataset.studioView==='register';
- const write=async(url,body)=>{
-  const launch=await authorizeFrontDeskPos('CloseRegister',{});
-  return json(url,{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Pos-Launch':launch.token},body:JSON.stringify(body)});
- };
- function openDialog(){
-  const d=studioDialog('Open register','<form class="subject-form"><label>Register<input value="StudioWeb" readonly></label><label>Opening float (JMD)<input name="float" type="number" min="0" max="999999999" step=".01" required autofocus></label><p role="alert"></p><button class="primary" type="submit">Open register</button></form>');
-  const f=d.querySelector('form');
-  f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;try{const s=await write('/api/pos/register/open',{terminalId:'StudioWeb',openingFloat:Number(f.elements.float.value)});selected=s.id;day=today();d.close();if(live())await render();}catch(error){f.querySelector('[role=alert]').textContent=error.message;b.disabled=false;}};
- }
- function countDialog(s,manager){
-  const d=studioDialog('Count cash','<form class="subject-form"><p>Enter your physical cash count before reviewing the POS reconciliation.</p><label>Counted cash (JMD)<input name="cash" type="number" min="0" step=".01" required autofocus></label><p role="alert"></p><button class="primary" type="submit">Review count</button></form>');
-  const f=d.querySelector('form');
-  f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;try{
-   const snapshot=await json('/api/pos/register/'+s.id+'/reconciliation');
-   const count=Number(f.elements.cash.value),variance=Math.round((count-Number(snapshot.expectedCash))*100)/100;
-   d.close();
-   const review=studioDialog('Register reconciliation','<form class="subject-form"><p>POS tenders only. Booking deposits and other cash movements may be excluded. This is a preliminary comparison, not a complete cash reconciliation.</p><dl class="fd-money"><div><dt>Expected (POS only)</dt><dd>'+value(snapshot.expectedCash)+'</dd></div><div><dt>Counted</dt><dd>'+value(count)+'</dd></div><div><dt>Variance (POS only)</dt><dd>'+value(variance)+'</dd></div></dl><p>Final closing from this screen is unavailable until all cash flows are attributed to register sessions.</p><button class="action" type="button" data-done>Done</button></form>');
-   review.querySelector('[data-done]').onclick=()=>review.close();
-  }catch(error){f.querySelector('[role=alert]').textContent=error.message;b.disabled=false;}};
- }
- async function render(){
-  const run=++revision;
-  conversationView.classList.add('hidden');genericView.classList.remove('hidden');
-  genericView.innerHTML='<p role="status">Loading register sessions…</p>';
-  const data=await json('/api/pos/register/sessions?date='+encodeURIComponent(day));
-  if(run!==revision||!live())return;
-  const sessions=data.sessions||[];
-  if(!sessions.some(s=>s.id===selected))selected=(sessions.find(s=>!s.closedAtUtc)||sessions[0])?.id||'';
-  const paint=()=>{
-   const s=sessions.find(x=>x.id===selected);
-   genericView.innerHTML='<section class="fd-reception fd-unified-work" aria-label="Register"><div class="fd-service-desk"><section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions"><button type="button" class="primary" data-open '+(data.terminalOpen?'disabled':'')+'>Open register</button><button type="button" class="action" data-refresh>Refresh</button><button type="button" class="action" data-transactions>Transactions</button></div><label>Business date <input type="date" data-day value="'+esc(day)+'"></label></header><div class="fd-appointment-scroll"><table class="fd-next-table"><thead><tr><th>Register</th><th>Cashier</th><th>Opened</th><th>Opening float</th><th>Closed</th><th>Variance</th><th>Status</th></tr></thead><tbody>'+sessions.map(x=>'<tr tabindex="0" aria-selected="'+(x.id===selected)+'" data-session="'+esc(x.id)+'"><td><strong>'+esc(x.terminalId)+'</strong></td><td>'+esc(x.cashierUserId)+'</td><td>'+esc(stamp(x.openedAtUtc))+'</td><td>'+value(x.openingFloat)+'</td><td>'+esc(stamp(x.closedAtUtc))+'</td><td>'+value(x.variance)+'</td><td>'+esc(x.status)+'</td></tr>').join('')+(sessions.length?'':'<tr><td colspan="7">No register sessions for this date.</td></tr>')+'</tbody></table></div></section><section class="fd-selected-request fd-context-panel" aria-label="Register details">'+(s?'<header class="fd-customer-heading"><div><h2>'+esc(s.terminalId)+'</h2><p>'+esc(s.status)+' · '+esc(s.cashierUserId)+'</p></div></header><section class="fd-context-section"><h3>Register session</h3><dl class="fd-context-facts"><div><dt>Opened</dt><dd>'+esc(stamp(s.openedAtUtc))+'</dd></div><div><dt>Opening float</dt><dd>'+value(s.openingFloat)+'</dd></div><div><dt>Closed</dt><dd>'+esc(stamp(s.closedAtUtc))+'</dd></div></dl></section><section class="fd-context-section"><h3>POS reconciliation</h3><p data-summary role="status">Loading tender summary…</p>'+(s.closedAtUtc?'':'<button class="primary" data-count>Count and reconcile</button>')+'<p class="muted">POS tender totals only. Booking deposits, cash movements and daily finalization are not yet supported by this reconciliation.</p></section>':'<section class="fd-context-section"><h3>Register status</h3><p>'+(data.terminalOpen?'Register is open under another cashier.':'No register is open.')+'</p></section>')+'</section></div></section>';
-   const q=sel=>genericView.querySelector(sel);
-   q('[data-open]').onclick=openDialog;q('[data-refresh]').onclick=()=>render().catch(e=>alert(e.message));
-   q('[data-transactions]').onclick=()=>{studioReportActive.finance='completed';root.studioNavigate('finance');};
-   q('[data-day]').onchange=e=>{day=e.target.value||today();selected='';render().catch(error=>alert(error.message));};
-   genericView.querySelectorAll('[data-session]').forEach(row=>{const choose=()=>{selected=row.dataset.session;paint();};row.onclick=choose;row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose();}};});
-   if(s){const summary=q('[data-summary]');q('[data-count]')?.addEventListener('click',()=>countDialog(s,data.canManage));
-    json('/api/pos/register/'+s.id+'/reconciliation').then(r=>{if(!summary.isConnected)return;summary.outerHTML='<dl class="fd-money"><div><dt>POS tenders</dt><dd>'+value(r.grossSales)+'</dd></div><div><dt>POS refunds</dt><dd>'+value(r.refundTotal)+'</dd></div>'+(s.closedAtUtc?'<div><dt>Expected cash (POS only)</dt><dd>'+value(s.expectedCash)+'</dd></div><div><dt>Counted</dt><dd>'+value(s.countedCash)+'</dd></div><div><dt>Variance</dt><dd>'+value(s.variance)+'</dd></div>':'')+'</dl>';}).catch(error=>{if(summary.isConnected)summary.textContent=error.message;});
-   }
-  };paint();
- }
- root.StudioRegister={render};
+﻿(() => {
+    const api = '/api/pos/register';
+    const today = () => new Intl.DateTimeFormat('en-CA', {timeZone:'America/Jamaica'}).format(new Date());
+    const stamp = value => value ? new Date(value).toLocaleString('en-JM', {
+        timeZone:'America/Jamaica', dateStyle:'medium', timeStyle:'short'
+    }) : '—';
+    const amount = value => value == null ? '—' : esc(money(value));
+    const same = (a,b) => a?.toLowerCase() === b?.toLowerCase();
+    const labels = {
+        OpeningFloat:'Opening float', CashIn:'Cash in', CashOut:'Cash out', Sale:'Sale',
+        Deposit:'Deposit', Settlement:'Balance payment', SaleRefund:'Sale refund', SettlementRefund:'Payment refund',
+        DepositReversal:'Deposit reversal', VarianceReview:'Awaiting variance approval', Counted:'Ready to close',
+        HandoverRequested:'Handover requested', HandoverAccepted:'Handover accepted', HandoverCancelled:'Handover cancelled',
+        HandoverVarianceApproved:'Handover variance approved', CashCount:'Cash count',
+        VarianceApproved:'Variance approved', RegisterClosed:'Register closed'
+    };
+    const label = value => labels[value] || value;
+    const action = (key, title, primary = false) =>
+        '<button type="button" class="' + (primary ? 'primary' : 'action') + '" data-action="' + key + '">' + title + '</button>';
+    const cashField = title => '<label>' + title + '<input required name="cash" type="number" min="0" step=".01"></label>';
+    const noteField = (title, required) => '<label>' + title + '<textarea name="note" maxlength="500" ' + (required ? 'required' : '') + '></textarea></label>';
+    let day = today(), selected = '', revision = 0;
+
+    async function write(path, body = {}) {
+        const launch = await authorizeFrontDeskPos('CloseRegister', {});
+        return json(api + path, {
+            method:'POST', headers:{'Content-Type':'application/json','X-Studio-Pos-Launch':launch.token},
+            body:JSON.stringify(body)
+        });
+    }
+
+    function formDialog(title, fields, submit, save, refresh = render) {
+        const dialog = studioDialog(title, '<form class="subject-form">' + fields +
+            '<p role="alert"></p><button class="primary" type="submit">' + submit + '</button></form>');
+        const form = dialog.querySelector('form');
+        form.onsubmit = async event => {
+            event.preventDefault();
+            const button = form.querySelector('[type=submit]');
+            button.disabled = true;
+            try {
+                await save(Object.fromEntries(new FormData(form)));
+                dialog.close();
+                if (document.body.dataset.studioView === 'register') await refresh();
+            } catch (error) {
+                if (dialog.open) form.querySelector('[role=alert]').textContent = error.message;
+                else alert(error.message);
+                button.disabled = false;
+            }
+        };
+        return dialog;
+    }
+
+    function grid(headings, rows, empty) {
+        return '<div class="fd-appointment-scroll"><table class="fd-next-table"><thead><tr>' +
+            headings.map(heading => '<th scope="col">' + esc(heading) + '</th>').join('') +
+            '</tr></thead><tbody>' + (rows.join('') || '<tr><td colspan="' + headings.length + '">' +
+            esc(empty) + '</td></tr>') + '</tbody></table></div>';
+    }
+
+    function cells(values) {
+        return '<tr>' + values.map(value => '<td>' + value + '</td>').join('') + '</tr>';
+    }
+
+    async function history(title, url, jobId) {
+        const entries = await json(url);
+        const dialog = studioDialog(title, grid(
+            ['Date','Type','Method','Amount','Recorded by','Reason / reference', ...(jobId ? ['Register session','Actions'] : [])],
+            entries.map(row => cells([
+                esc(stamp(row.postedAtUtc)), esc(label(row.kind)), esc(row.tender || '—'), amount(row.amount),
+                esc(row.actor || '—'), esc([row.reason,row.reference].filter(Boolean).join(' / ') || '—'),
+                ...(jobId ? [
+                    row.sessionId ? esc(row.sessionId) : '—',
+                    row.posSaleId
+                        ? '<button type="button" class="action" data-receipt="' + esc(row.posSaleId) + '">View receipt</button>'
+                        : row.canRequestPaymentRefund
+                            ? '<button type="button" class="action" data-request-payment-refund="' + esc(row.id) + '">Request refund</button>' : '—'
+                ] : [])
+            ])), 'No transactions recorded.') + '<p role="alert"></p>');
+        dialog.querySelectorAll('[data-receipt]').forEach(button => {
+            button.onclick = async () => {
+                try {
+                    await showPosReceipt(button.dataset.receipt);
+                } catch (error) {
+                    dialog.querySelector('[role=alert]').textContent = error.message;
+                }
+            };
+        });
+        dialog.querySelectorAll('[data-request-payment-refund]').forEach(button => {
+            button.onclick = () => {
+                const operationId = crypto.randomUUID();
+                const id = button.dataset.requestPaymentRefund;
+                formDialog('Request payment refund', cashField('Refund amount (JMD)') + noteField('Refund reason',true),
+                    'Submit refund request', async fields => {
+                        await write('/payments/' + jobId + '/' + id + '/refunds',
+                            {operationId, amount:Number(fields.cash),reason:fields.note});
+                        dialog.querySelector('[role=alert]').textContent = 'Refund request submitted for managerial approval.';
+                    });
+            };
+        });
+    }
+
+    async function refundQueue(data) {
+        const refunds = await json(api + '/refunds');
+        const dialog = studioDialog('Refund requests', grid(
+            ['Requested','Transaction','Requester','Amount','Reason','Status','Decision','Actions'],
+            refunds.map(row => {
+                const independent = data.canManage && !same(row.requestedBy,data.actor);
+                const result = [];
+                if (independent && row.status === 'Pending') result.push(action('approve','Approve'));
+                if (independent && ['Pending','Approved'].includes(row.status)) result.push(action('reject','Reject'));
+                if (row.status === 'Approved') result.push(action('execute','Execute'));
+                return '<tr data-refund="' + esc(row.id) + '">' + [
+                    esc(stamp(row.requestedAtUtc)), esc(row.sourceKind + ' ' + row.sourceId), esc(row.requestedBy),
+                    amount(row.request.tenders.reduce((sum,tender) => sum + tender.amount,0)),
+                    esc(row.request.reason), esc(row.status),
+                    esc([row.decidedBy,row.decisionNote,row.executedBy].filter(Boolean).join(' / ')), result.join(' ')
+                ].map(value => '<td>' + value + '</td>').join('') + '</tr>';
+            }), 'No refund requests.'));
+        dialog.querySelectorAll('[data-action]').forEach(button => {
+            button.onclick = () => {
+                const id = button.closest('[data-refund]').dataset.refund;
+                const operation = button.dataset.action;
+                const title = button.textContent + ' refund';
+                const nonCash = refunds.find(refund => refund.id === id).request.tenders.some(tender => tender.kind !== 'Cash');
+                const execution = nonCash
+                    ? '<label>Refund confirmation reference<input name="reference" required maxlength="200"></label>'
+                    : '<p>Confirm the cash was returned to the customer.</p>';
+                formDialog(title, operation === 'execute' ? execution : noteField('Decision note',true),
+                    title, async fields => {
+                        await write('/refunds/' + id + '/' + operation, fields);
+                        dialog.close();
+                        await refundQueue(data);
+                    });
+            };
+        });
+    }
+
+    function facts(values) {
+        return '<dl class="fd-context-facts">' + values.map(([title,value]) =>
+            '<div><dt>' + title + '</dt><dd>' + value + '</dd></div>').join('') + '</dl>';
+    }
+
+    async function showReport(date = day) {
+        const report = await json(api + '/reports/' + date);
+        const signed = report.dailyClose;
+        const dialog = studioDialog('Register reports',
+            '<header class="fd-grid-toolbar"><label>Business date <input type="date" data-report-date value="' +
+            esc(date) + '"></label></header><p role="alert"></p><section class="fd-context-section"><h3>Daily sales</h3>' + facts([
+                ['Gross sales',amount(report.grossSales)],['Sales refunds',amount(report.salesRefunds)],['Net sales',amount(report.netSales)],
+                ['Deposits',amount(report.deposits)],['Balance payments',amount(report.settlements)],
+                ['Payment refunds',amount(report.settlementRefunds)]
+            ]) + '</section><section class="fd-context-section"><h3>Payment methods</h3>' +
+            grid(['Method','Received','Refunded','Net'], report.paymentMethods.map(row =>
+                cells([esc(row.kind),amount(row.salesAmount),amount(row.refundAmount),amount(row.netAmount)])), 'No payments for this date.') +
+            '</section><section class="fd-context-section"><h3>Cash variance</h3>' +
+            grid(['Register','Cashier','Expected','Counted','Variance'], report.cashVariances.map(row =>
+                cells([esc(row.terminalId),esc(row.cashierUserId),amount(row.expectedCash),amount(row.countedCash),amount(row.variance)])),
+                'No registers closed for this date.') + '</section><section class="fd-context-section"><h3>Daily Close</h3>' +
+            (signed ? facts([['Signed by',esc(signed.signedBy)],['Signed at',esc(stamp(signed.signedAtUtc))],['Note',esc(signed.note)]])
+                : date <= today() ? action('sign','Sign off Daily Close',true) : '<p>This business date has not started.</p>') + '</section>');
+        dialog.querySelector('[data-report-date]').onchange = async event => {
+            try {
+                await showReport(event.target.value || today());
+                dialog.close();
+            } catch (error) {
+                dialog.querySelector('[role=alert]').textContent = error.message;
+            }
+        };
+        dialog.querySelector('[data-action=sign]')?.addEventListener('click', () => {
+            formDialog('Daily Close for ' + date, noteField('Sign-off note',true), 'Sign off', async fields => {
+                await write('/reports/' + date + '/sign-off', fields);
+                dialog.close();
+                await showReport(date);
+            });
+        });
+    }
+
+    async function showDetails(session, data, panel) {
+        if (!session) {
+            panel.innerHTML = '<section class="fd-context-section"><h3>Register status</h3><p>Select or open a register.</p></section>';
+            return;
+        }
+        const path = '/' + session.id;
+        const details = await json(api + path);
+        if (!panel.isConnected) return;
+        const {handover,reconciliation} = details;
+        session = details.session;
+        const own = same(session.cashierUserId,data.actor);
+        const handoverVariance = handover && handover.countedCash !== handover.expectedCash && !handover.approvedBy;
+        const canPost = own && session.status === 'Open' && !handover;
+        const actions = [];
+        if (canPost) actions.push(action('in','Cash in'),action('out','Cash out'),action('handover','Hand over register'),action('count','Count cash',true));
+        if (handover && same(handover.incomingCashier,data.actor) && !handoverVariance) actions.push(action('accept','Accept handover',true));
+        if (handoverVariance && data.canManage && !own && !same(handover.incomingCashier,data.actor))
+            actions.push(action('approve-handover','Approve handover variance',true));
+        if (handover && (own || data.canManage)) actions.push(action('cancel','Cancel handover'));
+        if (session.status === 'VarianceReview' && data.canManage && !own) actions.push(action('approve','Approve variance',true));
+        if (session.status === 'Counted' && (own || data.canManage)) actions.push(action('close','Close register',true));
+        panel.innerHTML = '<header class="fd-customer-heading"><div><h2>' + esc(session.terminalId) + '</h2><p>' +
+            esc(label(session.status)) + ' · ' + esc(session.cashierUserId) + '</p></div></header>' +
+            '<section class="fd-context-section"><h3>Register session</h3>' + facts([
+                ['Opened',esc(stamp(session.openedAtUtc))],['Opening float',amount(session.openingFloat)],['Closed',esc(stamp(session.closedAtUtc))]
+            ]) + '</section>' + (handover ? '<section class="fd-context-section"><h3>Pending handover</h3>' + facts([
+                ['Outgoing cashier',esc(handover.outgoingCashier)],['Incoming cashier',esc(handover.incomingCashier)],
+                ['Counted cash',amount(handover.countedCash)],['Expected cash',amount(handover.expectedCash)],
+                ['Variance',amount(handover.countedCash - handover.expectedCash)],
+                ...(handover.approvedBy ? [['Approved by',esc(handover.approvedBy)]] : handoverVariance ? [['Status','Awaiting variance approval']] : [])
+            ]) + '</section>' : '') + (reconciliation ? '<section class="fd-context-section"><h3>Cash reconciliation</h3>' + facts([
+                ['Expected cash',amount(reconciliation.expectedCash)],['Counted cash',amount(reconciliation.countedCash)],
+                ['Variance',amount(reconciliation.cashVariance)]
+            ]) + (reconciliation.isLegacy ? '<p class="muted">Historical count. Register attribution uses matching records available at migration.</p>' : '') +
+            '</section>' : '') + '<section class="fd-context-section"><div class="fd-new-actions">' +
+            [...actions,action('transactions','Transaction history')].join(' ') + '</div><p role="alert"></p></section>';
+
+        const bind = (key, run) => panel.querySelector('[data-action=' + key + ']')?.addEventListener('click', () =>
+            Promise.resolve().then(run).catch(error => panel.querySelector('[role=alert]').textContent = error.message));
+        const movement = (kind,title) => {
+            const operationId = crypto.randomUUID();
+            formDialog(title, cashField('Amount (JMD)') +
+                '<label>Reason<input name="reason" maxlength="500" required></label><label>Reference<input name="reference" maxlength="200" required></label>',
+                title, fields => write(path + '/cash-movements', {kind, operationId, amount:Number(fields.cash), reason:fields.reason, reference:fields.reference}));
+        };
+        bind('in',() => movement('CashIn','Cash in'));
+        bind('out',() => movement('CashOut','Cash out'));
+        bind('transactions',() => history('Register transaction history', api + path + '/transactions'));
+        bind('handover',() => formDialog('Cashier handover',
+            '<label>Incoming cashier username<input name="incoming" required maxlength="200"></label>' +
+            cashField('Outgoing cash count (JMD)') + noteField('Handover note',false), 'Request handover',
+            fields => write(path + '/handover', {incomingCashier:fields.incoming,countedCash:Number(fields.cash),note:fields.note})));
+        bind('accept',() => formDialog('Accept handover','<p>Confirm custody of the register and the outgoing cash count.</p>',
+            'Accept handover',() => write(path + '/accept-handover')));
+        bind('cancel',() => formDialog('Cancel handover',noteField('Cancellation reason',true),'Cancel handover',
+            fields => write(path + '/cancel-handover',fields)));
+        bind('approve-handover',() => formDialog('Approve handover variance',noteField('Approval note',true),'Approve variance',
+            fields => write(path + '/approve-handover',fields)));
+        bind('count',() => formDialog('Blind cash count',cashField('Physical cash count (JMD)') + noteField('Count note',false),
+            'Submit count',fields => write(path + '/count',{countedCash:Number(fields.cash),note:fields.note})));
+        bind('approve',() => formDialog('Approve cash variance',noteField('Approval note',true),'Approve variance',
+            fields => write(path + '/approve-variance', fields)));
+        bind('close',() => formDialog('Close register','<p>Confirm the saved cash count and close this session.</p>',
+            'Close register',() => write(path + '/close')));
+    }
+
+    async function render() {
+        const run = ++revision;
+        conversationView.classList.add('hidden');
+        genericView.classList.remove('hidden');
+        genericView.innerHTML = '<p role="status">Loading register sessions…</p>';
+        const data = await json(api + '/sessions?date=' + encodeURIComponent(day));
+        if (run !== revision || document.body.dataset.studioView !== 'register') return;
+        const sessions = data.sessions;
+        const available = data.terminals.filter(terminal => terminal.enabled && !data.activeTerminals.includes(terminal.terminalId));
+        if (!sessions.some(session => session.id === selected)) selected = (sessions.find(s => !s.closedAtUtc) || sessions[0])?.id;
+        const rows = sessions.map(session => '<tr tabindex="0" aria-selected="' + (session.id === selected) +
+            '" data-session="' + esc(session.id) + '"><td><strong>' + esc(session.terminalId) + '</strong></td><td>' +
+            esc(session.cashierUserId) + '</td><td>' + esc(stamp(session.openedAtUtc)) + '</td><td>' +
+            amount(session.openingFloat) + '</td><td>' + esc(stamp(session.closedAtUtc)) + '</td><td>' +
+            amount(session.variance) + '</td><td>' + esc(label(session.status)) + '</td></tr>');
+        genericView.innerHTML = '<section class="fd-reception fd-unified-work" aria-label="Register"><div class="fd-service-desk">' +
+            '<section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions">' +
+            (available.length && !sessions.some(s => !s.closedAtUtc && same(s.cashierUserId,data.actor)) ? action('open','Open register',true) : '') +
+            action('refresh','Refresh') + action('refunds','Refund requests') + (data.canManage ? action('reports','Reports and Daily Close') : '') +
+            '</div><label>Business date <input type="date" data-day value="' + esc(day) + '"></label></header>' +
+            grid(['Register','Cashier','Opened','Opening float','Closed','Variance','Status'], rows, 'No register sessions for this date.') +
+            '</section><section class="fd-selected-request fd-context-panel" aria-label="Register details"></section></div></section>';
+        const panel = genericView.querySelector('[aria-label="Register details"]');
+        const select = id => {
+            selected = id;
+            genericView.querySelectorAll('[data-session]').forEach(row => row.setAttribute('aria-selected', String(row.dataset.session === id)));
+            const placeholder = document.createElement('div');
+            placeholder.textContent = 'Loading register details…';
+            panel.replaceChildren(placeholder);
+            showDetails(sessions.find(session => session.id === id),data,placeholder).catch(error => placeholder.textContent = error.message);
+        };
+        const bind = (key, runAction) => genericView.querySelector('[data-action=' + key + ']')?.addEventListener('click', () =>
+            Promise.resolve().then(runAction).catch(error => alert(error.message)));
+        bind('open', () => formDialog('Open register',
+            '<label>Register<select name="terminal" required>' + available.map(terminal =>
+                '<option>' + esc(terminal.terminalId) + '</option>').join('') + '</select></label>' + cashField('Opening float (JMD)'),
+            'Open register', async fields => {
+                const session = await write('/open',{terminalId:fields.terminal,openingFloat:Number(fields.cash)});
+                day = today();
+                selected = session.id;
+            }));
+        bind('refresh',render);
+        bind('refunds',() => refundQueue(data));
+        bind('reports',showReport);
+        genericView.querySelector('[data-day]').onchange = event => { day = event.target.value || today(); void render().catch(error => alert(error.message)); };
+        genericView.querySelectorAll('[data-session]').forEach(row => {
+            const choose = () => select(row.dataset.session);
+            row.onclick = choose;
+            row.onkeydown = event => {
+                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); }
+            };
+        });
+        select(selected);
+    }
+
+    async function settings() {
+        const terminals = await json('/api/admin/register/terminals');
+        const dialog = studioDialog('Register settings',
+            grid(['Register','Status','Actions'], terminals.map(terminal =>
+                '<tr data-terminal="' + esc(terminal.terminalId) + '">' + [esc(terminal.terminalId), terminal.enabled ? 'Enabled' : 'Disabled',
+                    action('toggle',terminal.enabled ? 'Disable' : 'Enable')].map(value => '<td>' + value + '</td>').join('') + '</tr>'),
+                'No registers configured.') + action('add','Add register',true) +
+            '<section class="fd-context-section"><h3>Register permissions</h3>' + facts([
+                ['Front Desk','Operate assigned registers, request refunds and execute approved refunds.'],
+                ['Operations Manager and Finance Manager','Review refunds and discrepancies, run reports and sign off Daily Close.'],
+                ['Administrator','Manage register configuration and role assignments.']
+            ]) + action('roles','Staff and Roles') + '<p role="alert"></p></section>');
+        const save = async (terminalId,enabled) => {
+            await json('/api/admin/register/terminals',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({terminalId,enabled})});
+            dialog.close();
+            await settings();
+        };
+        dialog.querySelectorAll('[data-terminal]').forEach((row,index) => row.querySelector('button').onclick = () =>
+            save(terminals[index].terminalId,!terminals[index].enabled).catch(error => dialog.querySelector('[role=alert]').textContent = error.message));
+        dialog.querySelector('[data-action=add]').onclick = () => formDialog('Add register',
+            '<label>Register name<input name="terminal" maxlength="60" required></label>','Add register',
+            fields => save(fields.terminal,true), () => {});
+        dialog.querySelector('[data-action=roles]').onclick = () => { dialog.close(); window.studioNavigate('staff-roles'); };
+    }
+
+    window.StudioRegister = {render, settings, showReport, paymentHistory: jobId => history('Payment history','/api/jobs/' + jobId + '/payment-history',jobId)};
 })();

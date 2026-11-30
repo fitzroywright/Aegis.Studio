@@ -80,10 +80,11 @@ public class CommercialProductionTests
         var draft = pos.Create(null, request, studio, "Cashier", walkInLaunch: launch);
         Assert.Equal(draft.Id, pos.Create(null, request, studio, "Cashier", walkInLaunch: launch).Id);
         Assert.Null(StudioPosStore.GetJobId(draft));
+        context.OpenRegister("StudioWeb","Cashier");
         var payment = new CompleteStudioSaleRequest([new(TenderKind.Cash, 1650, null)], "StudioWeb");
-        var completed = pos.Complete(draft.Id, payment, studio, "Cashier");
+        var completed = pos.Complete(draft.Id, payment, "Cashier");
         Assert.Equal(SaleStatus.Completed, completed.Status);
-        Assert.Equal(completed.Id, pos.Complete(draft.Id, payment, studio, "Cashier").Id);
+        Assert.Equal(completed.Id, pos.Complete(draft.Id, payment, "Cashier").Id);
         Assert.Contains(pos.GetCompletedWalkInSales(0), sale => sale.Id == draft.Id);
         Assert.Empty(pos.GetForJob(context.Job));
         var receipts = new PosReceiptStore(db);
@@ -94,8 +95,8 @@ public class CommercialProductionTests
         Assert.DoesNotContain("Job:", receipts.RenderText(receipt));
         var refund = new RefundStudioSaleRequest(
             [new(completed.Lines.Single().Id, 825, 1)], [new(TenderKind.Cash, 825, null)], "Return", Guid.NewGuid());
-        pos.Refund(completed.Id, refund, studio, "Manager");
-        Assert.Single(pos.Refund(completed.Id, refund, studio, "Manager").Refunds);
+        IntegratedWorkflowTests.ExecuteApprovedRefund(pos,completed.Id,refund,"Cashier");
+        Assert.Single(pos.Get(completed.Id)!.Refunds);
         Assert.All(audit.GetRecent().Where(entry => entry.SaleId == completed.Id), entry => Assert.Null(entry.JobId));
         Assert.Equal(0, Scalar(context.Connection, "select count(*)::int from studio_financial_events"));
     }
@@ -123,8 +124,9 @@ public class CommercialProductionTests
         Guid operation=Guid.NewGuid();var request=new CreateStudioSaleRequest([new(product.Code,product.Name,1000,3,CatalogItemId:product.Id,Specifications:"8×10 / wood",AgreementId:agreement)],operation);
         var sale=pos.Create(job,request,studio,"Admin");Assert.Equal(sale.Id,pos.Create(job,request,studio,"Admin").Id);
         templates.Save(original.Id,"WorkOrder",Framed() with{Name="Future frame",Steps=Framed().Steps.Select(s=>s with{Title="Future "+s.Title}).ToArray()},1,true,"Admin");
-        pos.Complete(sale.Id,new([new(TenderKind.Cash,3000,null)],"Test"),studio,"Admin");
-        pos.Complete(sale.Id,new([new(TenderKind.Cash,3000,null)],"Test"),studio,"Admin");
+        context.OpenRegister("Test","Admin");
+        pos.Complete(sale.Id,new([new(TenderKind.Cash,3000,null)],"Test"),"Admin");
+        pos.Complete(sale.Id,new([new(TenderKind.Cash,3000,null)],"Test"),"Admin");
         Assert.Equal(sale.Lines.Single().Id,Scalar(c,"select sale_line_id from studio_job_catalog_agreements where id=$1",agreement));
         Assert.Throws<ArgumentException>(()=>pos.Create(job,request with{ClientRequestId=Guid.NewGuid()},studio,"Admin",allowPriceOverride:true));
         Assert.Equal(1,Scalar(c,"select count(*)::int from studio_catalog_work_orders where job_id=$1",job));
@@ -156,7 +158,7 @@ public class CommercialProductionTests
         Assert.Equal(4,Scalar(c,"select count(*)::int from studio_job_activities where work_order_id=$1 and status='Completed'",order));
         Assert.Equal(3000m,pos.Get(sale.Id)!.Total);
         Guid refund=Guid.NewGuid();var refundRequest=new RefundStudioSaleRequest([new(sale.Lines.Single().Id,1000,1)],[new(TenderKind.Cash,1000,null)],"Cancel one frame",refund);
-        pos.Refund(sale.Id,refundRequest,studio,"Admin");pos.Refund(sale.Id,refundRequest,studio,"Admin");
+        IntegratedWorkflowTests.ExecuteApprovedRefund(pos,sale.Id,refundRequest,"Admin");
         Assert.Single(pos.Get(sale.Id)!.Refunds);Assert.Equal(2,Scalar(c,"select quantity from studio_catalog_work_orders where id=$1",order));
         Assert.NotNull(Scalar(c,"select exception_reason from studio_catalog_work_orders where id=$1",order));
         Assert.Equal(4,Scalar(c,"select count(*)::int from studio_job_activities where work_order_id=$1",order));
@@ -177,7 +179,8 @@ public class CommercialProductionTests
         var bundle=catalog.Save(new("FRAME-PACK","Print package","Packages",100,TaxRate:10,Bundle:[new(print.Id,1),new(frame.Id,2)]));
         var pos=new StudioPosStore(db,new PosAuditStore(db));var studio=new StudioStore(db,new WorkspaceStore(db));
         var sale=pos.Create(context.Job,new([new(bundle.Code,bundle.Name,110,3,CatalogItemId:bundle.Id,Specifications:"Frame: wood")],Guid.NewGuid()),studio,"Cashier");
-        pos.Complete(sale.Id,new([new(TenderKind.Cash,330,null)],"Test"),studio,"Cashier");
+        context.OpenRegister("Test","Cashier");
+        pos.Complete(sale.Id,new([new(TenderKind.Cash,330,null)],"Test"),"Cashier");
         Assert.Equal(2,Scalar(c,"select count(*)::int from studio_catalog_work_orders where job_id=$1",context.Job));
         Assert.Equal(3,Scalar(c,"select quantity from studio_catalog_work_orders where catalog_item_id=$1",print.Id));
         Assert.Equal(6,Scalar(c,"select quantity from studio_catalog_work_orders where catalog_item_id=$1",frame.Id));
@@ -185,7 +188,7 @@ public class CommercialProductionTests
         Guid variation=(Guid)Scalar(c,"select id from studio_job_activities where template_step_key='metal' limit 1")!;
         Sql(c,"update studio_job_activities set blocked_reason=null where id=$1",variation);
         Assert.Throws<ArgumentException>(()=>CommercialTemplateStore.GuardTask(c,null,variation,"InProgress"));
-        pos.Refund(sale.Id,new([new(sale.Lines.Single().Id,110,3)],[new(TenderKind.Cash,330,null)],"Cancel unstarted bundle",Guid.NewGuid()),studio,"Cashier");
+        IntegratedWorkflowTests.ExecuteApprovedRefund(pos,sale.Id,new([new(sale.Lines.Single().Id,110,3)],[new(TenderKind.Cash,330,null)],"Cancel unstarted bundle",Guid.NewGuid()),"Cashier");
         Assert.Equal(0,Scalar(c,"select sum(quantity)::int from studio_catalog_work_orders where job_id=$1",context.Job));
         Assert.Equal(6,Scalar(c,"select count(*)::int from studio_job_activities where work_order_id is not null and status='Cancelled'"));
     }

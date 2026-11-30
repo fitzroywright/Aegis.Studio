@@ -129,7 +129,7 @@ public sealed class WorkspaceAuthorizationMiddleware
             Guid? jobId = ResolveSaleJob(database, saleId);
             if (jobId.HasValue)
             {
-                string permission = segments.Length >= 5 && (segments[4].Equals("refunds", StringComparison.OrdinalIgnoreCase) || segments[4].Equals("void", StringComparison.OrdinalIgnoreCase)) ? "RefundVoidPos" : method == "GET" ? "ViewPosTransactions" : "UsePos";
+                string permission = segments.Length >= 5 && segments[4].Equals("void", StringComparison.OrdinalIgnoreCase) ? "RefundVoidPos" : method == "GET" ? "ViewPosTransactions" : "UsePos";
                 return new(ResolveJobWorkspace(database, jobId.Value), jobId, "EditJob", permission);
             }
         }

@@ -39,8 +39,6 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Npgsql" Version="10.0.3" />
-    <!-- Pin patched PKCS for the web app and its transitive dependency graph. Keep NuGet auditing enabled. -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
     <PackageReference Include="MailKit" Version="4.17.0" />
     <PackageReference Include="SkiaSharp" Version="4.152.0" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.152.0" />
@@ -50,10 +48,12 @@
   </ItemGroup>
   <Target Name="StageAuthenticationPluginAfterBuild" AfterTargets="Build">
     <MSBuild Projects="$(CommonRoot)\Common.Security\Common.Security.Plugin.ActiveDirectory\Common.Security.Plugin.ActiveDirectory.csproj"
-             Targets="Build"
-             Properties="Configuration=$(Configuration)" />
+             Targets="Build;GetTargetPath"
+             Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="AuthenticationPluginBuildTargets" />
+    </MSBuild>
     <PropertyGroup>
-      <AuthenticationPluginOutput>$(CommonRoot)\Common.Security\Common.Security.Plugin.ActiveDirectory\bin\$(Configuration)\net10.0</AuthenticationPluginOutput>
+      <AuthenticationPluginOutput>@(AuthenticationPluginBuildTargets->'%(RootDir)%(Directory)'->Distinct())</AuthenticationPluginOutput>
     </PropertyGroup>
     <MakeDir Directories="$(OutDir)plugins" />
     <ItemGroup>
@@ -71,8 +71,13 @@
              Targets="Build"
              Properties="Configuration=$(Configuration)"
              Condition="'$(NoBuild)' != 'true'" />
+    <MSBuild Projects="$(CommonRoot)\Common.Security\Common.Security.Plugin.ActiveDirectory\Common.Security.Plugin.ActiveDirectory.csproj"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="AuthenticationPluginPublishTargets" />
+    </MSBuild>
     <PropertyGroup>
-      <AuthenticationPluginOutput>$(CommonRoot)\Common.Security\Common.Security.Plugin.ActiveDirectory\bin\$(Configuration)\net10.0</AuthenticationPluginOutput>
+      <AuthenticationPluginOutput>@(AuthenticationPluginPublishTargets->'%(RootDir)%(Directory)'->Distinct())</AuthenticationPluginOutput>
     </PropertyGroup>
     <MakeDir Directories="$(PublishDir)plugins" />
     <ItemGroup>

@@ -136,11 +136,12 @@ public sealed class IntegratedWorkflowTests
         Guid asset;using(var image=new NpgsqlCommand("select id from studio_media_assets where job_id=$1 and asset_key='approved-portrait'",c)){image.Parameters.AddWithValue(job);asset=(Guid)image.ExecuteScalar()!;}
         var studio=new StudioStore(db,new WorkspaceStore(db));var pos=new StudioPosStore(db,new PosAuditStore(db));
         var sale=pos.Create(job,new([new("PRINT-5X7","Print",1500,3,asset),new("PRINT-5X7","Second print line",1500,2,asset)],Guid.NewGuid()),studio,"Cashier",allowPriceOverride:true);
-        pos.Complete(sale.Id,new([new(TenderKind.Cash,7500,"Test")],"Test terminal"),studio,"Cashier");
+        context.OpenRegister("Test terminal","Cashier");
+        pos.Complete(sale.Id,new([new(TenderKind.Cash,7500,"Test")],"Test terminal"),"Cashier");
         var purchasedLines=sale.Lines.ToArray();Assert.Equal(2,purchasedLines.Length);
         using(var order=new NpgsqlCommand("select source_version_id from studio_production_items where source_sale_line_id=$1",c)){order.Parameters.AddWithValue(purchasedLines[0].Id);Assert.Equal(v3.Id,order.ExecuteScalar());}
         Guid refundOperation=Guid.NewGuid();var refund=new RefundStudioSaleRequest([new(purchasedLines[0].Id,1500,1)],[new(TenderKind.Cash,1500,"Test refund")],"Cancel one print",refundOperation);
-        pos.Refund(sale.Id,refund,studio,"Cashier");pos.Refund(sale.Id,refund,studio,"Cashier");
+        ExecuteApprovedRefund(pos,sale.Id,refund,"Cashier");
         Assert.Single(pos.Get(sale.Id)!.Refunds);
         using(var order=new NpgsqlCommand("select quantity from studio_production_items where source_sale_line_id=$1",c)){order.Parameters.AddWithValue(purchasedLines[0].Id);Assert.Equal(2,order.ExecuteScalar());}
         using(var secondLine=new NpgsqlCommand("select quantity,source_version_id from studio_production_items where source_sale_line_id=$1",c))
@@ -216,14 +217,15 @@ public sealed class IntegratedWorkflowTests
         var pos=new StudioPosStore(context.Database,new PosAuditStore(context.Database));
         studio.AddFinancialEvent(context.Job,new("Charge",10000m,"Package"));
         var sale=pos.Create(context.Job,new([new("BALANCE","Partial payment",2500m,1)],Guid.NewGuid(),true),studio,"Cashier");
+        context.OpenRegister("Counter","Cashier");
         var completion=new CompleteStudioSaleRequest([new(TenderKind.Cash,2500m,"Partial")],"Counter");
-        pos.Complete(sale.Id,completion,studio,"Cashier");pos.Complete(sale.Id,completion,studio,"Cashier");
+        pos.Complete(sale.Id,completion,"Cashier");pos.Complete(sale.Id,completion,"Cashier");
         var job=studio.GetJob(context.Job)!;
         Assert.Single(job.FinancialEvents!,e=>e.Id==sale.Id);
         Assert.Equal(7500m,job.FinancialEvents!.Where(e=>e.Kind=="Charge").Sum(e=>e.Amount)-job.FinancialEvents!.Where(e=>e.Kind is "Payment" or "Refund").Sum(e=>e.Amount));
         var operation=Guid.NewGuid();
         var refund=new RefundStudioSaleRequest([new(sale.Lines.Single().Id,2500m,1)],[new(TenderKind.Cash,2500m,"Refund")],"Client cancelled",operation);
-        pos.Refund(sale.Id,refund,studio,"Cashier");pos.Refund(sale.Id,refund,studio,"Cashier");
+        ExecuteApprovedRefund(pos,sale.Id,refund,"Cashier");
         job=studio.GetJob(context.Job)!;
         Assert.Single(job.FinancialEvents!,e=>e.Id==operation);
         Assert.Equal(0m,job.FinancialEvents!.Where(e=>e.Kind is "Payment" or "Refund").Sum(e=>e.Amount));
@@ -231,6 +233,14 @@ public sealed class IntegratedWorkflowTests
 
     // Every scenario gets its own disposable schema and storage root; failures cannot
     // prevent unrelated workflow scenarios from running or use operational data.
+    internal static void ExecuteApprovedRefund(StudioPosStore pos, Guid saleId, RefundStudioSaleRequest refund, string actor)
+    {
+        var requested = pos.RequestRefund(saleId, refund, actor);
+        pos.DecideRefund(requested.Id, "Independent reviewer", true, "Approved for testing.");
+        pos.ExecuteRefund(requested.Id, actor, false);
+        pos.ExecuteRefund(requested.Id, actor, false);
+    }
+
     internal sealed class WorkflowContext : IDisposable
     {
         private readonly string schema="studio_workflow_"+Guid.NewGuid().ToString("N");
@@ -240,6 +250,7 @@ public sealed class IntegratedWorkflowTests
         public StudioDatabase Database {get;}
         public NpgsqlConnection Connection {get;}
         public StudioVersionStore Versions {get;}
+        public AccountingStore Accounting {get;}
         public Guid Job {get;}=Guid.NewGuid();
         public Guid Workspace {get;}=Guid.NewGuid();
         public WorkflowContext()
@@ -262,6 +273,7 @@ public sealed class IntegratedWorkflowTests
             try
             {
                 Database.InitializeAsync().GetAwaiter().GetResult();new StudioFeatureDatabase(source).InitializeAsync().GetAwaiter().GetResult();
+                Accounting=new AccountingStore(Database,new NullAccountingGateway());
                 new WorkspaceJobStore(Database).EnsureSchema();new StudioClientStore(Database).Migrate();new ScheduleStore(Database,new ConfigurationBuilder().Build()).EnsureOperationalSchema();
                 ExternalBookingResourceHolds.EnsureSchema(Database);
                 // This isolated store fixture does not enable connected-workflow triggers.
@@ -275,6 +287,11 @@ public sealed class IntegratedWorkflowTests
                 Sql(Connection,"insert into studio_jobs(id,workspace_id,conversation_id,title,client_name,status,created_at_utc) values($1,$2,$3,'Workflow','Client','In Production',now())",Job,Workspace,conversation);
             }
             catch {Dispose();throw;}
+        }
+        public RegisterSession OpenRegister(string terminal, string cashier, decimal openingFloat = 0)
+        {
+            Accounting.SaveTerminal(new RegisterConfiguration(terminal,true));
+            return Accounting.OpenRegister(terminal,cashier,openingFloat);
         }
         public void Dispose()
         {

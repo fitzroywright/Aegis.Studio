@@ -1,3 +1,5 @@
+using Aegis.Pos.Core;
+using Aegis.Studio.Web.Pos;
 using Aegis.Studio.Domain.Bookings;
 using System.Security.Claims;
 using System.Text.Json;
@@ -12,7 +14,7 @@ namespace Aegis.Studio.Web.FrontDesk;
 
 public sealed record BookingPriceSnapshot(string SessionTypeId,string SessionType,long CatalogRevision,long PriceMinor,long DepositMinor,string Currency,IReadOnlyDictionary<string,int> ResourceRequirements,int SetupBufferMinutes=0,int CleanupBufferMinutes=0);
 public sealed record PendingBookingRequest(Guid WorkspaceId,string ClientName,string ClientEmail,string Title,DateOnly EventDate,decimal RequiredDeposit,string Currency,string? Notes,Guid? ConversationId=null,Guid? ClientId=null,string? ExternalBookingId=null,DateTimeOffset? StartsAtUtc=null,DateTimeOffset? EndsAtUtc=null,string? Location=null,string? ClientPhone=null,string? Destination=null,string BookingSource="FrontDesk",Guid? JobTemplateId=null,Guid[]? SelectedServiceIds=null,BookingPriceSnapshot? PriceSnapshot=null,string? Source=null);
-public sealed record VerifiedDepositRequest(decimal Amount,string Currency,string Provider,string Reference,DateOnly? DepositDate=null,string? Notes=null);
+public sealed record VerifiedDepositRequest(decimal Amount,string Currency,string Provider,string Reference,DateOnly? DepositDate=null,string? Notes=null,string? Purpose=null);
 public sealed record FrontDeskRequest(Guid Id,PendingBookingRequest Request,string Status,Guid? JobId,decimal RecordedDeposit,DateTimeOffset CreatedAtUtc,string? IntakeReference=null);
 
 public sealed record GalleryRequestResolution(Guid ClientId,Guid? PublicationId=null,string? Note=null);
@@ -159,15 +161,16 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         q.Parameters.AddWithValue(id);using var r=q.ExecuteReader();if(!r.Read())throw new KeyNotFoundException();
         return new{messageId=r.IsDBNull(0)?(Guid?)null:r.GetGuid(0),state=r.IsDBNull(1)?"NotRequested":r.GetString(1),attempts=r.IsDBNull(2)?0:r.GetInt32(2),lastError=r.IsDBNull(3)?null:r.GetString(3),providerAcceptedAtUtc=r.IsDBNull(4)?(DateTimeOffset?)null:r.GetFieldValue<DateTimeOffset>(4),providerMessageId=r.IsDBNull(5)?null:r.GetString(5),channel=r.IsDBNull(6)?null:r.GetString(6),deliveryReceiptAvailable=false};
     }
-    public FrontDeskRequest RecordDeposit(Guid id,VerifiedDepositRequest payment,string user)
+    public FrontDeskRequest RecordDeposit(Guid id,VerifiedDepositRequest payment,string user,bool external=false)
     {
         FrontDeskRequestRules.ValidateMoney(payment.Amount,payment.Currency);
         if(string.IsNullOrWhiteSpace(payment.Provider)||payment.Provider.Length>100||string.IsNullOrWhiteSpace(payment.Reference)||payment.Reference.Length>200)throw new ArgumentException("Provider and receipt/reference are required.");
         if((payment.Notes?.Length??0)>4000)throw new ArgumentException("Deposit notes must be at most 4000 characters.");
         string provider=payment.Provider.Trim().ToLowerInvariant(),reference=payment.Reference.Trim().ToLowerInvariant(),currency=payment.Currency.Trim().ToUpperInvariant();
+        if (currency != "JMD") throw new ArgumentException("The studio register accepts JMD payments.");
         string? notes=string.IsNullOrWhiteSpace(payment.Notes)?null:payment.Notes.Trim();
         using var connection=database.OpenConnection();using var tx=connection.BeginTransaction();
-        // Serialize duplicate receipt checks across requests before locking the request.
+        AccountingStore.LockRegister(connection,tx);
         Execute(connection,tx,"select pg_advisory_xact_lock(hashtextextended($1,0))",provider+":"+reference);
         FrontDeskRequest current;
         using(var get=new NpgsqlCommand("select r.id,r.payload::text,r.status,r.job_id,greatest(0,coalesce((select sum(d.amount) from studio_frontdesk_deposits d where d.request_id=r.id),0)+coalesce((select sum(e.amount) from studio_financial_events e where e.job_id=r.job_id and e.kind in ('Refund','Reversal')),0)),r.created_at_utc from studio_frontdesk_requests r where r.id=$1 for update",connection,tx))
@@ -185,14 +188,39 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
             }
         }
         if(current.Status is "Confirmed" or "Cancelled")throw new ArgumentException("Use Job Billing for payments after confirmation, or resolve the cancelled booking first.");
+        var tender = provider switch
+        {
+            "cash" => TenderKind.Cash,
+            "card" => TenderKind.Card,
+            "banktransfer" or "bank" => TenderKind.BankTransfer,
+            _ => TenderKind.Other
+        };
+        if (external && tender == TenderKind.Cash) throw new ArgumentException("Record cash at a studio register.");
+        var session = external ? null : AccountingStore.RequirePostingRegister(connection,tx,null,user);
+        var kind = payment.Purpose switch
+        {
+            null or "deposit" => "Deposit",
+            "partial" or "full" when !external => "Settlement",
+            _ => throw new ArgumentException("Choose a valid payment purpose.")
+        };
+        if (current.Request.PriceSnapshot is { } quote)
+        {
+            var outstanding = quote.PriceMinor / 100m - current.RecordedDeposit;
+            if (payment.Amount > outstanding || (payment.Purpose == "full" && payment.Amount != outstanding) ||
+                (payment.Purpose == "partial" && payment.Amount >= outstanding))
+                throw new ArgumentException("The payment does not match the outstanding booking balance.");
+        }
+        else if (payment.Purpose == "full") throw new ArgumentException("Confirm the quoted total before taking full payment.");
         Guid depositId=Guid.NewGuid();
+        AccountingStore.PostEntry(connection,tx,depositId,session?.Id,depositId,current.JobId,kind,tender,
+            payment.Amount,user,notes ?? provider,reference);
         Execute(connection,tx,"insert into studio_frontdesk_deposits(id,request_id,amount,currency,provider,reference,recorded_by,deposit_date,notes) values($1,$2,$3,$4,$5,$6,$7,$8,$9)",depositId,id,payment.Amount,currency,provider,reference,user,(object?)payment.DepositDate??DBNull.Value,(object?)notes??DBNull.Value);
         if(current.JobId is Guid job)
         {
             string ledgerNote=currency+" / "+provider+" / "+reference;
             if(payment.DepositDate is DateOnly depositDate)ledgerNote+=" / "+depositDate.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
             if(notes is not null)ledgerNote+=" / "+notes;
-            Execute(connection,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc) values($1,$2,'Deposit',$3,$4,$5,now()) on conflict(id) do nothing",depositId,job,payment.Amount,ledgerNote,user);
+            Execute(connection,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc,payment_method) values($1,$2,$6,$3,$4,$5,now(),$7) on conflict(id) do nothing",depositId,job,payment.Amount,ledgerNote,user,kind == "Settlement" ? "Payment" : "Deposit",tender.ToString());
         }
         Execute(connection,tx,"update studio_frontdesk_requests set status='AwaitingConfirmation' where id=$1",id);
         tx.Commit();return GetAll().Single(x=>x.Id==id);
@@ -471,7 +499,7 @@ public static class FrontDeskBookingRequestEndpoints
             return Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db).MarkRequested(id,Name(user),chosen,configuration,reminder==true)));
         });
         group.MapGet("/booking-requests/{id:guid}/deposit-delivery",(Guid id,ClaimsPrincipal user,StudioDatabase db)=>Allowed(user,db)?Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db).DepositDelivery(id))):Results.Forbid());
-        group.MapPost("/booking-requests/{id:guid}/deposits",(Guid id,VerifiedDepositRequest request,ClaimsPrincipal user,StudioDatabase db)=>Allowed(user,db)?Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db).RecordDeposit(id,request,Name(user)))):Results.Forbid());
+        group.MapPost("/booking-requests/{id:guid}/deposits",(Guid id,VerifiedDepositRequest request,ClaimsPrincipal user,StudioDatabase db)=>RegisterEndpoints.CanOperate(user,db)&&Allowed(user,db)?RegisterEndpoints.Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db).RecordDeposit(id,request,WorkflowStore.Name(user)))):Results.Forbid());
     }
     private static bool Allowed(ClaimsPrincipal user,StudioDatabase db)=>user.IsInRole("Administrator") || (new GlobalOperationalRoleStore(db).HasPermission(user,"ViewAllJobs") && new GlobalOperationalRoleStore(db).HasPermission(user,"Billing"));
     private static string Name(ClaimsPrincipal user)=>user.FindFirstValue("login_name")??user.Identity?.Name??throw new UnauthorizedAccessException();

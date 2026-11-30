@@ -704,12 +704,17 @@ app.MapPut("/api/bookings/{id:guid}/status", (Guid id, UpdateBookingStatusReques
 {
     if (store.Get(id) is null) return Results.NotFound(); Booking booking = store.UpdateStatus(id, request.Status); notifications.PublishToAll("BookingChanged", $"Booking status: {booking.SessionType}", $"Booking for {booking.ClientName} is now {booking.Status}.", "Booking", id.ToString("D")); return Results.Ok(booking);
 });
-app.MapPost("/api/bookings/{id:guid}/payment-confirmations", (Guid id, RecordPaymentConfirmationRequest request, HttpContext context, BookingStore store, StudioStore studio, BookingApiAuthenticator security, NotificationService notifications) =>
+app.MapPost("/api/bookings/{id:guid}/payment-confirmations", (Guid id, RecordPaymentConfirmationRequest request, HttpContext context, BookingStore store, BookingApiAuthenticator security, NotificationService notifications) =>
 {
     if (!security.IsAuthorized(context)) return Results.Unauthorized();
     Booking? booking = store.Get(id); if (booking is null) return Results.NotFound();
     if (request.Amount <= 0 || string.IsNullOrWhiteSpace(request.Currency) || string.IsNullOrWhiteSpace(request.Reference) || string.IsNullOrWhiteSpace(request.Provider)) return Results.BadRequest(new { error = "Positive amount, currency, payment reference and provider are required." });
-    ExternalPaymentConfirmation payment = store.RecordPayment(id, request, studio); notifications.PublishToAll("PaymentChanged", $"Payment received: {booking.ClientName}", $"{payment.Currency} {payment.Amount:N2} via {payment.Provider}.", "Booking", id.ToString("D")); return Results.Ok(payment);
+    return RegisterEndpoints.Run(() =>
+    {
+        var payment = store.RecordPayment(id, request);
+        notifications.PublishToAll("PaymentChanged", $"Payment received: {booking.ClientName}", $"{payment.Currency} {payment.Amount:N2} via {payment.Provider}.", "Booking", id.ToString("D"));
+        return Results.Ok(payment);
+    });
 }).AllowAnonymous();
 
 app.MapGet("/api/jobs/{jobId:guid}/pos/sales", (Guid jobId, ClaimsPrincipal user, StudioStore studio, StudioPosStore pos, JobAccessService access) =>
@@ -747,7 +752,11 @@ static IResult CreatePosSale(Guid? jobId, CreateStudioSaleRequest request, HttpC
     catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
 }
 app.MapGet("/api/pos/sales/{saleId:guid}", (Guid saleId, StudioPosStore pos) => pos.Get(saleId) is Sale sale ? Results.Ok(sale) : Results.NotFound());
-app.MapPost("/api/pos/sales/{saleId:guid}/complete", (Guid saleId, CompleteStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos) => { if (pos.Get(saleId) is null) return Results.NotFound(); string userId = context.User.Identity?.Name ?? "Studio"; try { return Results.Ok(pos.Complete(saleId, request, studio, userId)); } catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); } });
+app.MapPost("/api/pos/sales/{saleId:guid}/complete",
+    (Guid saleId, CompleteStudioSaleRequest request, ClaimsPrincipal user, StudioPosStore pos, StudioDatabase database) =>
+        RegisterEndpoints.CanOperate(user, database)
+            ? RegisterEndpoints.Run(() => Results.Ok(pos.Complete(saleId, request, WorkflowStore.Name(user))))
+            : Results.Forbid()).RequireAuthorization();
 app.MapPost("/api/pos/sales/{saleId:guid}/void", (Guid saleId, VoidStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos, ClaimsPrincipal user, JobAccessService access) =>
 {
     Sale? sale = pos.Get(saleId); if (sale is null) return Results.NotFound();
@@ -755,12 +764,10 @@ app.MapPost("/api/pos/sales/{saleId:guid}/void", (Guid saleId, VoidStudioSaleReq
     if (string.IsNullOrWhiteSpace(request.Reason)) return Results.BadRequest(new { error = "Void reason is required." });
     try { return Results.Ok(pos.Void(saleId, context.User.Identity?.Name ?? "Studio", request.Reason)); } catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
-app.MapPost("/api/pos/sales/{saleId:guid}/refunds", (Guid saleId, RefundStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos, ClaimsPrincipal user, JobAccessService access) =>
-{
-    Sale? sale = pos.Get(saleId); if (sale is null) return Results.NotFound();
-    if (StudioPosStore.GetJobId(sale) is Guid jobId && !access.HasPermission(user, jobId, "RefundVoidPos")) return Results.Forbid();
-    try { return Results.Ok(pos.Refund(saleId, request, studio, context.User.Identity?.Name ?? "Studio")); } catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
-});
+app.MapPost("/api/pos/sales/{saleId:guid}/refunds", (Guid saleId, RefundStudioSaleRequest request, ClaimsPrincipal user, StudioPosStore pos, StudioDatabase database) =>
+    RegisterEndpoints.CanOperate(user, database)
+        ? RegisterEndpoints.Run(() => Results.Ok(pos.RequestRefund(saleId, request, WorkflowStore.Name(user))))
+        : Results.Forbid()).RequireAuthorization();
 app.MapGet("/api/pos/device-agent", (IConfiguration configuration) => Results.Ok(new { baseUrl = configuration["PosDeviceAgent:BaseUrl"] ?? "https://localhost:7399" }));
 
 app.MapGet("/api/conversations/{id:guid}/attachments", (Guid id, ClaimsPrincipal user, StudioStore store, AttachmentStore attachments, WorkspaceAccessService workspaceAccess, JobAccessService jobAccess) =>

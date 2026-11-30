@@ -7,7 +7,7 @@ using Aegis.Studio.Web.Production;
 
 namespace Aegis.Studio.Web.Pos;
 
-public sealed class StudioPosStore
+public sealed partial class StudioPosStore
 {
     public const string JobReferenceType = "StudioJob";
     public const string WalkInReferenceType = "WalkIn";
@@ -109,7 +109,7 @@ public sealed class StudioPosStore
         return sale;
     }
 
-    public Sale Complete(Guid saleId, CompleteStudioSaleRequest request, StudioStore studio, string cashierUserId)
+    public Sale Complete(Guid saleId, CompleteStudioSaleRequest request, string cashierUserId)
     {
         using var operationLock=new PosOperationLock(database,"POS:"+saleId.ToString("D"));
         PersistedSale snapshot = GetSnapshot(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
@@ -119,21 +119,44 @@ public sealed class StudioPosStore
         using(var agreementConnection=database.OpenConnection())
         using(var agreementGuard=CommercialTemplateStore.Command(agreementConnection,null,"select exists(select 1 from studio_catalog_line_snapshots snap join studio_pos_sale_lines l on l.id=snap.sale_line_id join studio_job_catalog_agreements a on a.id=snap.agreement_id where l.sale_id=$1 and a.sale_line_id is not null and a.sale_line_id<>l.id)",sale.Id))
             if((bool)agreementGuard.ExecuteScalar()!)throw new InvalidOperationException("This confirmed agreement was already sold. Refresh the order before taking payment.");
-        if (sale.Status == SaleStatus.Completed)
-        {
-            EnsureFinancialEventPosted(sale, snapshot, studio);
-            if (jobId.HasValue) ProductionOrderLinker.SyncCompletedSale(database, sale.Id, cashierUserId);
-            return sale;
-        }
         if (sale.Status == SaleStatus.Voided) throw new InvalidOperationException("A voided sale cannot be completed.");
         if (request.Tenders is null || request.Tenders.Count == 0) throw new InvalidOperationException("At least one tender is required.");
-        Tender[] tenders = request.Tenders.Select(x => Tender.Create(x.Kind, x.Amount, x.Reference)).ToArray();
+        Tender[] tenders = request.Tenders.Select(x =>
+        {
+            if (!Enum.IsDefined(x.Kind)) throw new ArgumentException("Choose a valid payment method.");
+            AccountingStore.ValidateAmount(x.Amount);
+            return Tender.Create(x.Kind, x.Amount, x.Reference);
+        }).ToArray();
+        if (sale.Status == SaleStatus.Completed)
+        {
+            var recorded = sale.Tenders.Select(t => (t.Kind,t.Amount,t.Reference)).Order();
+            var supplied = tenders.Select(t => (t.Kind,t.Amount,t.Reference)).Order();
+            if (!AccountingStore.Same(sale.CashierUserId, cashierUserId) || !recorded.SequenceEqual(supplied))
+                throw new InvalidOperationException("This sale has already been completed with different payment details.");
+            return sale;
+        }
         if (sale.Status == SaleStatus.Draft) sale.Submit(DateTimeOffset.UtcNow);
-        sale.Complete(tenders, DateTimeOffset.UtcNow, cashierUserId, request.TerminalId ?? "StudioWeb");
-        snapshot = Save(sale, snapshot.FinancialEventPosted, snapshot.ClientRequestId);
-        EnsureFinancialEventPosted(sale, snapshot, studio);
-        if (jobId.HasValue) ProductionOrderLinker.SyncCompletedSale(database,sale.Id,cashierUserId);
-        audit.Record("SaleCompleted", sale.Id, jobId, cashierUserId, sale.Total, string.Join(", ", sale.Tenders.Select(t => $"{t.Kind}:{t.Amount:N2}")));
+        using var c = database.OpenConnection();
+        using var tx = c.BeginTransaction();
+        AccountingStore.LockRegister(c, tx);
+        var session = AccountingStore.RequirePostingRegister(c, tx, request.TerminalId, cashierUserId);
+        if (snapshot.AppliesToBalance && jobId is Guid balanceJob)
+            RequireOutstandingBalance(c, tx, balanceJob, sale.Total);
+        sale.Complete(tenders, DateTimeOffset.UtcNow, cashierUserId, session.TerminalId);
+        Save(sale, true, snapshot.ClientRequestId, existingConnection: c, existingTransaction: tx);
+        var kind = snapshot.AppliesToBalance ? "Settlement" : "Sale";
+        foreach (var tender in sale.Tenders)
+            AccountingStore.PostEntry(c, tx, tender.Id, session.Id, sale.Id, jobId, kind, tender.Kind,
+                tender.Amount, cashierUserId, null, tender.Reference);
+        if (jobId is Guid job)
+        {
+            WriteJobFinancialEvent(c, tx, sale.Id, job, snapshot.AppliesToBalance ? "Payment" : "POS Sale",
+                sale.Total, $"Sale {sale.Id}", sale.Tenders, cashierUserId);
+            ProductionOrderLinker.Sync(c, tx, sale.Id, cashierUserId);
+        }
+        PosAuditStore.Record(c, tx, "SaleCompleted", sale.Id, jobId, cashierUserId, sale.Total,
+            string.Join(", ", sale.Tenders.Select(t => $"{t.Kind}:{t.Amount:N2}")));
+        tx.Commit();
         return sale;
     }
 
@@ -148,56 +171,30 @@ public sealed class StudioPosStore
         return sale;
     }
 
-    public Sale Refund(Guid saleId, RefundStudioSaleRequest request, StudioStore studio, string userId)
-    {
-        using var operationLock=new PosOperationLock(database,"POS:"+saleId.ToString("D"));
-        PersistedSale snapshot = GetSnapshot(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
-        Sale sale = Rehydrate(snapshot);
-        Guid? jobId = GetJobId(sale);
-        if (request.OperationId.HasValue && sale.Refunds.Any(r => r.Id == request.OperationId.Value))
-        {
-            EnsureRefundFinancialEvents(sale, snapshot, studio, userId);
-            if (jobId.HasValue) ProductionOrderLinker.SyncCompletedSale(database, saleId, userId);
-            return sale;
-        }
-        if (request.Lines is null || request.Lines.Count == 0) throw new InvalidOperationException("At least one refund line is required.");
-        if (request.Tenders is null || request.Tenders.Count == 0) throw new InvalidOperationException("At least one refund tender is required.");
-        if (string.IsNullOrWhiteSpace(request.Reason)) throw new InvalidOperationException("Refund reason is required.");
-        RefundLine[] lines = request.Lines.Select(x => new RefundLine(x.SaleLineId, x.UnitPrice, x.Quantity)).ToArray();
-        Tender[] tenders = request.Tenders.Select(x => Tender.Create(x.Kind, x.Amount, x.Reference)).ToArray();
-        Refund refund = new(request.OperationId??Guid.NewGuid(), sale.Id, lines, tenders, request.Reason.Trim(), DateTimeOffset.UtcNow);
-        sale.RecordRefund(refund);
-        Save(sale, snapshot.FinancialEventPosted, snapshot.ClientRequestId);
-        EnsureRefundFinancialEvents(sale, snapshot, studio, userId);
-        if (jobId.HasValue) ProductionOrderLinker.SyncCompletedSale(database, sale.Id, userId);
-        audit.Record("RefundCompleted", sale.Id, jobId, userId, -refund.Total, refund.Reason);
-        return sale;
-    }
-
     public PosDiagnosticsSnapshot GetDiagnostics()
     {
         IReadOnlyList<Sale> sales = GetAll();
         return new PosDiagnosticsSnapshot(sales.Count, sales.Count(x => x.Status == SaleStatus.Draft), sales.Count(x => x.Status == SaleStatus.Completed), sales.Count(x => x.Status == SaleStatus.Voided), sales.Where(x => x.Status == SaleStatus.Completed).Sum(x => x.Total), sales.SelectMany(x => x.Refunds).Sum(x => x.Total), sales.OrderByDescending(x => x.CreatedAtUtc).FirstOrDefault()?.CreatedAtUtc);
     }
 
-    private static void EnsureRefundFinancialEvents(Sale sale,PersistedSale snapshot,StudioStore studio,string actor)
+    private static void RequireOutstandingBalance(NpgsqlConnection c, NpgsqlTransaction tx, Guid job, decimal amount)
     {
-        if (GetJobId(sale) is not Guid jobId) return;
-        foreach(var refund in sale.Refunds)studio.AddFinancialEvent(jobId,new AddFinancialEventRequest(snapshot.AppliesToBalance?"Refund":"POS Refund",-refund.Total,$"Refund {refund.Id}: {refund.Reason}",string.Join(" + ",refund.Tenders.Select(t=>t.Kind.ToString()).Distinct())),actor,refund.Id);
-    }
-    private void EnsureFinancialEventPosted(Sale sale, PersistedSale snapshot, StudioStore studio)
-    {
-        EnsureRefundFinancialEvents(sale,snapshot,studio,sale.CashierUserId??"Studio");
-        if (snapshot.FinancialEventPosted || GetJobId(sale) is not Guid jobId) return;
-        string tenderSummary = string.Join(", ", sale.Tenders.Select(x => $"{x.Kind} {x.Amount:N2}"));
-        studio.AddFinancialEvent(jobId, new AddFinancialEventRequest(snapshot.AppliesToBalance?"Payment":"POS Sale", sale.Total, $"Sale {sale.Id}: {tenderSummary}",string.Join(" + ",sale.Tenders.Select(t=>t.Kind.ToString()).Distinct())),sale.CashierUserId,sale.Id);
-        Save(sale, true, snapshot.ClientRequestId);
+        using var q = CommercialTemplateStore.Command(c, tx, """
+            select coalesce(sum(case when lower(kind) in ('charge','adjustment','discount') then amount
+                when lower(kind) in ('payment','paymentconfirmation','deposit','refund','reversal') then -amount
+                else 0 end),0)
+            from studio_financial_events where job_id=$1
+            """, job);
+        if (amount > (decimal)q.ExecuteScalar()!)
+            throw new InvalidOperationException("The payment exceeds the remaining job balance. Refresh the job before posting.");
     }
 
-    private PersistedSale Save(Sale sale, bool financialEventPosted, Guid? clientRequestId,bool? applyToBalance=null,IReadOnlyList<CreateStudioSaleLineRequest>? sourceLines=null,IReadOnlyList<(PosCatalogItem Item,decimal Net,CatalogProductionSnapshot[] Frozen)?>? catalogSnapshots=null)
+    private void Save(Sale sale, bool financialEventPosted, Guid? clientRequestId,bool? applyToBalance=null,IReadOnlyList<CreateStudioSaleLineRequest>? sourceLines=null,IReadOnlyList<(PosCatalogItem Item,decimal Net,CatalogProductionSnapshot[] Frozen)?>? catalogSnapshots=null, NpgsqlConnection? existingConnection=null, NpgsqlTransaction? existingTransaction=null)
     {
-        using NpgsqlConnection connection = database.OpenConnection();
-        using NpgsqlTransaction transaction = connection.BeginTransaction();
+        using var ownedConnection = existingConnection is null ? database.OpenConnection() : null;
+        var connection = existingConnection ?? ownedConnection!;
+        using var ownedTransaction = existingTransaction is null ? connection.BeginTransaction() : null;
+        var transaction = existingTransaction ?? ownedTransaction!;
         using (NpgsqlCommand command = connection.CreateCommand())
         {
             command.Transaction = transaction;
@@ -210,7 +207,6 @@ public sealed class StudioPosStore
             foreach (object? value in values) command.Parameters.AddWithValue(value ?? DBNull.Value);
             command.ExecuteNonQuery();
         }
-        DeleteChildren(connection, transaction, sale.Id);
         foreach (SaleLine line in sale.Lines)
         {
             using NpgsqlCommand command = connection.CreateCommand(); command.Transaction = transaction;
@@ -247,23 +243,16 @@ public sealed class StudioPosStore
         foreach (Tender tender in sale.Tenders)
         {
             using NpgsqlCommand command = connection.CreateCommand(); command.Transaction = transaction;
-            command.CommandText = "insert into studio_pos_tenders(id,sale_id,kind,amount,reference) values ($1,$2,$3,$4,$5)";
+            command.CommandText = "insert into studio_pos_tenders(id,sale_id,kind,amount,reference) values ($1,$2,$3,$4,$5) on conflict(id) do nothing";
             command.Parameters.AddWithValue(tender.Id); command.Parameters.AddWithValue(sale.Id); command.Parameters.AddWithValue((int)tender.Kind); command.Parameters.AddWithValue(tender.Amount); command.Parameters.AddWithValue((object?)tender.Reference??DBNull.Value); command.ExecuteNonQuery();
         }
         foreach (Refund refund in sale.Refunds)
         {
-            using (NpgsqlCommand command = connection.CreateCommand()) { command.Transaction=transaction; command.CommandText="insert into studio_pos_refunds(id,sale_id,reason,created_at_utc) values ($1,$2,$3,$4)"; command.Parameters.AddWithValue(refund.Id); command.Parameters.AddWithValue(sale.Id); command.Parameters.AddWithValue(refund.Reason); command.Parameters.AddWithValue(refund.CreatedAtUtc); command.ExecuteNonQuery(); }
+            using (NpgsqlCommand command = connection.CreateCommand()) { command.Transaction=transaction; command.CommandText="insert into studio_pos_refunds(id,sale_id,reason,created_at_utc) values ($1,$2,$3,$4) on conflict(id) do nothing"; command.Parameters.AddWithValue(refund.Id); command.Parameters.AddWithValue(sale.Id); command.Parameters.AddWithValue(refund.Reason); command.Parameters.AddWithValue(refund.CreatedAtUtc); if (command.ExecuteNonQuery() == 0) continue; }
             foreach (RefundLine line in refund.Lines) { using NpgsqlCommand command=connection.CreateCommand(); command.Transaction=transaction; command.CommandText="insert into studio_pos_refund_lines(id,refund_id,sale_line_id,unit_price,quantity) values ($1,$2,$3,$4,$5)"; command.Parameters.AddWithValue(Guid.NewGuid()); command.Parameters.AddWithValue(refund.Id); command.Parameters.AddWithValue(line.SaleLineId); command.Parameters.AddWithValue(line.UnitPrice); command.Parameters.AddWithValue(line.Quantity); command.ExecuteNonQuery(); }
             foreach (Tender tender in refund.Tenders) { using NpgsqlCommand command=connection.CreateCommand(); command.Transaction=transaction; command.CommandText="insert into studio_pos_refund_tenders(id,refund_id,kind,amount,reference) values ($1,$2,$3,$4,$5)"; command.Parameters.AddWithValue(tender.Id); command.Parameters.AddWithValue(refund.Id); command.Parameters.AddWithValue((int)tender.Kind); command.Parameters.AddWithValue(tender.Amount); command.Parameters.AddWithValue((object?)tender.Reference??DBNull.Value); command.ExecuteNonQuery(); }
         }
-        transaction.Commit();
-        return GetSnapshot(sale.Id)!;
-    }
-
-    private static void DeleteChildren(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid saleId)
-    {
-        string[] deletes=["delete from studio_pos_refund_tenders where refund_id in (select id from studio_pos_refunds where sale_id=$1)","delete from studio_pos_refund_lines where refund_id in (select id from studio_pos_refunds where sale_id=$1)","delete from studio_pos_refunds where sale_id=$1","delete from studio_pos_tenders where sale_id=$1"];
-        foreach(string sql in deletes){using var command=new NpgsqlCommand(sql,connection,transaction);command.Parameters.AddWithValue(saleId);command.ExecuteNonQuery();}
+        ownedTransaction?.Commit();
     }
 
     private IReadOnlyList<PersistedSale> GetSnapshots(string whereClause, string? referenceId, int? offset = null)

@@ -368,8 +368,8 @@ function frontDeskSelectedMarkup(entry){
  const depositRequired=Math.max(0,Number(request.requiredDeposit||0));
  const depositReceived=Math.max(0,Number(paid||0));
  const depositOutstanding=Math.max(0,Math.round((depositRequired-depositReceived)*100)/100);
- const canRefund=!!entry.jobId&&paid>0;
- const canReceipt=!!entry.jobId&&(paid>0||events.some(e=>/^POS Sale$/i.test(e.kind)));
+ const canRefund=!!entry.jobId&&(paid>0||events.some(e=>/^POS Sale$/i.test(e.kind)));
+ const canViewPayments=!!entry.jobId;
  const access=detail?.access?.permissions||detail?.access||{};
  return `<section class="fd-selected-request fd-context-panel fd-appointment-panel" aria-label="Selected customer">
  <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(client?.displayName||entry.name)} ${jobCount>1?'<small class="fd-returning">Returning client</small>':''}</h2><p>${esc(client?.phone||request.clientPhone||'')}${(client?.phone||request.clientPhone)&&(client?.email||request.clientEmail)?' · ':''}${esc(client?.email||request.clientEmail||entry.contact||'')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-client>✎ Edit customer</button>':''}</header>
@@ -382,8 +382,8 @@ function frontDeskSelectedMarkup(entry){
  ${showArrival?`<section class="fd-context-section"><h3>Customer arrival</h3>${arrival.key==='unknown'?'<p class="muted">Arrival status unavailable.</p>':photographyFinished&&arrival.key!=='ready'?'<p class="muted">Photography completed. Reception history is not confirmed for this appointment.</p>':`<ol class="fd-arrival-progress" aria-label="Customer arrival progress">${frontDeskArrivalStages.map(([key,label],i)=>`<li class="fd-tone-${key}" ${i===stageIndex?'aria-current="step"':''} data-complete="${i<stageIndex}"><span>${i<stageIndex?'✓':'●'}</span>${label}${i===stageIndex&&arrival.key==='arrived'?'<small>'+esc(frontDeskWaiting(entry))+'</small>':''}</li>`).join('')}</ol>`}</section>`:''}
  <section class="fd-context-section"><h3>Payment summary</h3><dl class="fd-money fd-payment-aligned">
  <div><dt>Total</dt><dd>${totalKnown?esc(money(total)):'Not priced'}</dd><button type="button" class="action" data-fd-payment ${canPay?'':'disabled'}>Take payment</button></div>
- <div><dt>Paid</dt><dd>${esc(money(paid))}</dd><button type="button" class="action" data-fd-issue-refund ${canRefund?'':'disabled'}>Issue refund</button></div>
- <div class="fd-payment-balance"><dt>Balance</dt><dd>${totalKnown?esc(money(balance)):'Not priced'}</dd><button type="button" class="action" data-fd-view-receipts ${canReceipt?'':'disabled'}>View receipts</button></div>
+ <div><dt>Paid</dt><dd>${esc(money(paid))}</dd><button type="button" class="action" data-fd-issue-refund ${canRefund?'':'disabled'}>Request refund</button></div>
+ <div class="fd-payment-balance"><dt>Balance</dt><dd>${totalKnown?esc(money(balance)):'Not priced'}</dd><button type="button" class="action" data-fd-payment-history ${canViewPayments?'':'disabled'}>Payment history</button></div>
  </dl>
   ${totalKnown&&total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}</section>
  ${pending&&depositRequired>0?`<section class="fd-context-section" aria-label="Deposit"><h3>Deposit</h3><dl class="fd-money fd-payment-aligned"><div><dt>Required deposit</dt><dd>${esc(money(depositRequired))}</dd></div><div><dt>Received</dt><dd>${esc(money(depositReceived))}</dd></div><div class="fd-payment-balance"><dt>Outstanding deposit</dt><dd>${esc(money(depositOutstanding))}</dd></div></dl><div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Send deposit request</button>':'<span>Deposit requirement met</span>'}</div></section>`:''}
@@ -401,7 +401,7 @@ function bindFrontDeskSelection(entry){
  host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:true}).catch(fail));
  host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openPendingBookingForm(frontDeskEnquiries.find(e=>e.id===entry.id)).catch(fail));
  host.querySelector('[data-fd-payment]')?.addEventListener('click',()=>takeFrontDeskPayment(entry).catch(fail));
- host.querySelector('[data-fd-view-receipts]')?.addEventListener('click',()=>pickFrontDeskSale('ViewReceipt',entry.jobId).catch(fail));
+ host.querySelector('[data-fd-payment-history]')?.addEventListener('click',()=>window.StudioRegister.paymentHistory(entry.jobId).catch(fail));
  host.querySelector('[data-fd-issue-refund]')?.addEventListener('click',()=>pickFrontDeskSale('IssueRefund',entry.jobId).catch(fail));
  host.querySelector('[data-fd-session-plan]')?.addEventListener('click',()=>studioNavigate('session-plan',{jobId:entry.jobId}).catch(fail));
  host.querySelector('[data-fd-edit-client]')?.addEventListener('click',()=>editFrontDeskCustomer(frontDeskDetails.get(String(entry.jobId))?.job?.clientId||entry.job?.clientId||entry.request?.request?.clientId).catch(error=>{if(host.isConnected)fail(error);else alert(error.message);}));

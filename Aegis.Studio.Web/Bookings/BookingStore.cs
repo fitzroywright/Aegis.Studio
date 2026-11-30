@@ -1,3 +1,6 @@
+using Aegis.Pos.Core;
+using Aegis.Studio.Web.Pos;
+using static Aegis.Studio.Web.Production.CommercialTemplateStore;
 using Aegis.Studio.Domain.Bookings;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
@@ -99,20 +102,56 @@ public sealed class BookingStore
         return Get(id)!;
     }
 
-    public ExternalPaymentConfirmation RecordPayment(Guid bookingId, RecordPaymentConfirmationRequest request, StudioStore studio)
+    public ExternalPaymentConfirmation RecordPayment(Guid bookingId, RecordPaymentConfirmationRequest request)
     {
-        ExternalPaymentConfirmation? duplicate = FindPaymentByReference(request.Reference);
-        if (duplicate is not null) return duplicate;
-        Booking booking = Get(bookingId) ?? throw new KeyNotFoundException("Booking was not found.");
-        ExternalPaymentConfirmation payment = new(Guid.NewGuid()) { BookingId = bookingId, Amount = request.Amount, Currency = request.Currency.Trim().ToUpperInvariant(), Reference = request.Reference.Trim(), Provider = request.Provider.Trim(), Source = request.Source?.Trim() ?? "ExternalSite", ConfirmedAt = request.ConfirmedAt.ToUniversalTime(), ReceivedAt = DateTimeOffset.UtcNow };
-        using NpgsqlConnection connection = database.OpenConnection();
-        using NpgsqlCommand command = connection.CreateCommand();
-        command.CommandText = "insert into studio_booking_payments(id, booking_id, amount, currency, reference, provider, source, confirmed_at_utc, received_at_utc) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)";
-        command.Parameters.AddWithValue(payment.Id); command.Parameters.AddWithValue(payment.BookingId); command.Parameters.AddWithValue(payment.Amount); command.Parameters.AddWithValue(payment.Currency); command.Parameters.AddWithValue(payment.Reference); command.Parameters.AddWithValue(payment.Provider); command.Parameters.AddWithValue(payment.Source); command.Parameters.AddWithValue(payment.ConfirmedAt); command.Parameters.AddWithValue(payment.ReceivedAt); command.ExecuteNonQuery();
-        studio.AddFinancialEvent(booking.JobId, new AddFinancialEventRequest("PaymentConfirmation", payment.Amount, $"{payment.Source} / {payment.Provider} / {payment.Reference}"));
+        AccountingStore.ValidateAmount(request.Amount);
+        var provider = AccountingStore.RequiredText(request.Provider, "Provider", 100);
+        var reference = AccountingStore.RequiredText(request.Reference, "Reference", 200);
+        if (request.Amount == 0 || !string.Equals(request.Currency?.Trim(), "JMD", StringComparison.OrdinalIgnoreCase) ||
+            AccountingStore.Same(provider, "Cash"))
+            throw new ArgumentException("Use a positive JMD amount and an electronic payment provider.");
+        var booking = Get(bookingId) ?? throw new KeyNotFoundException("Booking was not found.");
+        using var c = database.OpenConnection();
+        using var tx = c.BeginTransaction();
+        AccountingStore.LockRegister(c, tx);
+        using (var check = Command(c, tx, """
+            select id,booking_id,amount,currency,reference,provider,source,confirmed_at_utc,received_at_utc
+            from studio_booking_payments where lower(reference)=lower($1) limit 1
+            """, reference))
+        using (var r = check.ExecuteReader())
+        {
+            if (r.Read())
+            {
+                var prior = ReadPayment(r);
+                if (prior.BookingId != bookingId || prior.Amount != request.Amount || prior.Currency != "JMD" ||
+                    !AccountingStore.Same(prior.Provider, provider))
+                    throw new InvalidOperationException("This payment reference was already used with different details.");
+                return prior;
+            }
+        }
+
+        var payment = new ExternalPaymentConfirmation(Guid.NewGuid())
+        {
+            BookingId = bookingId, Amount = request.Amount, Currency = "JMD", Reference = reference, Provider = provider,
+            Source = request.Source?.Trim() ?? "ExternalSite", ConfirmedAt = request.ConfirmedAt.ToUniversalTime(),
+            ReceivedAt = DateTimeOffset.UtcNow
+        };
+        Execute(c, tx, """
+            insert into studio_booking_payments(id,booking_id,amount,currency,reference,provider,source,confirmed_at_utc,received_at_utc)
+            values($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            """, payment.Id, bookingId, payment.Amount, payment.Currency, reference, provider, payment.Source,
+            payment.ConfirmedAt, payment.ReceivedAt);
+        const string actor = "Website payment confirmation";
+        var note = $"{payment.Source} / {provider} / {reference}";
+        Execute(c, tx, """
+            insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc)
+            values($1,$2,'PaymentConfirmation',$3,$4,$5,clock_timestamp())
+            """, payment.Id, booking.JobId, payment.Amount, note, actor);
+        AccountingStore.PostEntry(c, tx, payment.Id, null, payment.Id, booking.JobId, "Settlement",
+            AccountingStore.ExternalTender(provider), payment.Amount, actor, note, reference);
+        tx.Commit();
         return payment;
     }
-
     public IReadOnlyList<ExternalPaymentConfirmation> GetPayments(Guid bookingId)
     {
         using NpgsqlConnection connection = database.OpenConnection(); using NpgsqlCommand command = connection.CreateCommand(); command.CommandText = "select id, booking_id, amount, currency, reference, provider, source, confirmed_at_utc, received_at_utc from studio_booking_payments where booking_id=$1 order by confirmed_at_utc"; command.Parameters.AddWithValue(bookingId); using NpgsqlDataReader reader = command.ExecuteReader(); List<ExternalPaymentConfirmation> values = []; while (reader.Read()) values.Add(ReadPayment(reader)); return values;
@@ -121,11 +160,6 @@ public sealed class BookingStore
     private Booking? FindByExternalId(string externalId)
     {
         using NpgsqlConnection connection = database.OpenConnection(); using NpgsqlCommand command = connection.CreateCommand(); command.CommandText = "select id, job_id, workspace_id, client_name, client_email, client_phone, session_type, starts_at_utc, ends_at_utc, location, notes, source, status, external_booking_id, created_at_utc from studio_bookings where external_booking_id=$1 limit 1"; command.Parameters.AddWithValue(externalId); using NpgsqlDataReader reader = command.ExecuteReader(); return reader.Read() ? ReadBooking(reader) : null;
-    }
-
-    private ExternalPaymentConfirmation? FindPaymentByReference(string reference)
-    {
-        using NpgsqlConnection connection = database.OpenConnection(); using NpgsqlCommand command = connection.CreateCommand(); command.CommandText = "select id, booking_id, amount, currency, reference, provider, source, confirmed_at_utc, received_at_utc from studio_booking_payments where lower(reference)=lower($1) limit 1"; command.Parameters.AddWithValue(reference.Trim()); using NpgsqlDataReader reader = command.ExecuteReader(); return reader.Read() ? ReadPayment(reader) : null;
     }
 
     private static Booking ReadBooking(NpgsqlDataReader reader) => new(reader.GetGuid(0)) { JobId = reader.GetGuid(1), WorkspaceId = reader.GetGuid(2), ClientName = reader.GetString(3), ClientEmail = reader.GetString(4), ClientPhone = reader.IsDBNull(5) ? null : reader.GetString(5), SessionType = reader.GetString(6), StartsAt = reader.GetFieldValue<DateTimeOffset>(7), EndsAt = reader.GetFieldValue<DateTimeOffset>(8), Location = reader.IsDBNull(9) ? null : reader.GetString(9), Notes = reader.IsDBNull(10) ? null : reader.GetString(10), Source = Enum.IsDefined(typeof(BookingSource),reader.GetInt32(11)) ? (BookingSource)reader.GetInt32(11) : BookingSource.Unknown, Status = (BookingStatus)reader.GetInt32(12), ExternalBookingId = reader.IsDBNull(13) ? null : reader.GetString(13), CreatedAt = reader.GetFieldValue<DateTimeOffset>(14) };

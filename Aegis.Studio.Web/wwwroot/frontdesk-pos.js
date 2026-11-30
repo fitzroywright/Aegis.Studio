@@ -4,7 +4,7 @@ function authorizeFrontDeskPos(action,context){
     return json('/api/frontdesk/pos/launch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...context})});
 }
 async function launchFrontDeskPos(action,context={}){
-    if(action!=='CloseRegister'&&document.body.dataset.studioView!=='frontdesk')throw Error('Financial actions are available from Front Desk.');
+    if(!['IssueRefund','ViewReceipt'].includes(action)&&document.body.dataset.studioView!=='frontdesk')throw Error('Start this financial action from Front Desk.');
     if(action==='NewSale')return openFrontDeskNewSale(context.jobId);
     const reusable=frontDeskPosWindow&&!frontDeskPosWindow.closed&&!frontDeskPosWindow.studioPosDirty;
     const target=reusable?frontDeskPosWindow:window.open('about:blank',`StudioPos-${crypto.randomUUID()}`,`popup=yes,width=${screen.availWidth},height=${screen.availHeight},left=0,top=0`);
@@ -94,7 +94,8 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
         const payment={
             amount:Number(amount.value),currency:booking.request.currency,provider:method.value,
             reference:reference.required?reference.value.trim():cashReference,
-            depositDate:depositDate.value,notes:notes.value.trim()||null
+            depositDate:depositDate.value,notes:notes.value.trim()||null,
+            ...(purpose.value==='deposit'?{}:{purpose:purpose.value})
         };
         submit.disabled=cancel.disabled=close.disabled=true;
         showError('');
@@ -338,7 +339,7 @@ async function openFrontDeskNewSale(jobId=''){
                 method:'POST',headers,body:JSON.stringify({lines:attempt.lines,clientRequestId:attempt.clientRequestId,expectedTotal:attempt.amount})
             });
             const sale=await json(`/api/pos/sales/${attempt.sale.id}/complete`,{
-                method:'POST',headers,body:JSON.stringify({tenders:[attempt.tender],terminalId:'StudioWeb'})
+                method:'POST',headers,body:JSON.stringify({tenders:[attempt.tender]})
             });
             busy=false;
             attempt=null;
@@ -389,11 +390,11 @@ async function pickFrontDeskFinancialAction(action,bookingId){
     if(action==='NewSale')return openFrontDeskNewSale();
     if(action==='WalkInSales')return openFrontDeskWalkInSales();
     const jobs=frontDeskJobs.filter(j=>!frontDeskSelectedClientId||j.clientId===frontDeskSelectedClientId);
-    const d=studioDialog(action==='TakePayment'?'Take Payment':action==='IssueRefund'?'Issue Refund':'View Receipt',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'transaction'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><p role="alert"></p></form>`);
-    const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(['IssueRefund','ViewReceipt'].includes(action)){await pickFrontDeskSale(action,id);}else{const request=frontDeskRequests.find(b=>String(b.jobId)===String(id)&&!['Confirmed','Cancelled'].includes(b.status));await takeFrontDeskPayment({jobId:id,request});}d.close();}catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
+    const d=studioDialog(action==='TakePayment'?'Take Payment':action==='IssueRefund'?'Request refund':'Payment history',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'transaction'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><p role="alert"></p></form>`);
+    const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(action==='IssueRefund'){await pickFrontDeskSale(action,id);}else if(action==='PaymentHistory'){await window.StudioRegister.paymentHistory(id);}else{const request=frontDeskRequests.find(b=>String(b.jobId)===String(id)&&!['Confirmed','Cancelled'].includes(b.status));await takeFrontDeskPayment({jobId:id,request});}d.close();}catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
 }
 async function pickFrontDeskSale(action,jobId){
-    const sales=await json(`/api/jobs/${jobId}/pos/sales`);const d=studioDialog(action==='IssueRefund'?'Issue Refund':'View Receipt',sales.filter(s=>s.status==='Completed').map(s=>`<button class="action" data-sale="${s.id}">${esc(new Date(s.createdAtUtc).toLocaleString())} · ${money(s.total)} · ${esc(s.id.slice(0,8))}</button>`).join('')||'<p>No completed sales.</p>');
+    const sales=await json(`/api/jobs/${jobId}/pos/sales`);const d=studioDialog('Request refund',sales.filter(s=>s.status==='Completed').map(s=>`<button class="action" data-sale="${s.id}">${esc(new Date(s.createdAtUtc).toLocaleString())} · ${money(s.total)} · ${esc(s.id.slice(0,8))}</button>`).join('')||'<p>No completed sales.</p>');
     d.querySelectorAll('[data-sale]').forEach(b=>b.onclick=async()=>{await launchFrontDeskPos(action,{jobId,saleId:b.dataset.sale});d.close();});
 }
 function renderFrontDeskAfterPayment(){
@@ -430,7 +431,7 @@ async function openFrontDeskWalkInSales(){
                 <div><b>${money(sale.total)}</b><div class="meta">${new Date(sale.completedAtUtc).toLocaleString()} · ${esc(sale.id.slice(0,8).toUpperCase())}</div>
                 ${sale.refundedAmount?`<div class="meta">Refunded ${money(sale.refundedAmount)}</div>`:''}</div>
                 <div class="pos-actions"><button class="action" data-receipt-sale="${esc(sale.id)}">Receipt</button>
-                ${canRefund&&sale.refundedAmount<sale.total?`<button class="action" data-refund-sale="${esc(sale.id)}">Issue refund</button>`:''}</div>
+                ${canRefund&&sale.refundedAmount<sale.total?`<button class="action" data-refund-sale="${esc(sale.id)}">Request refund</button>`:''}</div>
             </div>`).join('')||'<p>No completed walk-in sales.</p>';
             host.insertAdjacentHTML('beforeend',`<div class="dialog-actions">
                 ${offset?'<button type="button" data-previous>Previous</button>':''}

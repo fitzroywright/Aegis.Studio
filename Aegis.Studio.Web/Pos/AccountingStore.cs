@@ -15,7 +15,7 @@ public sealed class NullAccountingGateway : IAccountingGateway
         => Task.FromResult(new AccountingExportResult(false, "NotConfigured", null, "No external accounting adapter is configured."));
 }
 
-public sealed class AccountingStore
+public sealed partial class AccountingStore
 {
     private readonly StudioDatabase database;
     private readonly IAccountingGateway gateway;
@@ -25,41 +25,6 @@ public sealed class AccountingStore
         this.database = database;
         this.gateway = gateway;
         EnsureSchema();
-    }
-
-    public RegisterSession OpenRegister(string terminalId, string cashierUserId, decimal openingFloat)
-    {
-        if (string.IsNullOrWhiteSpace(terminalId)) throw new InvalidOperationException("Terminal id is required.");
-        if (string.IsNullOrWhiteSpace(cashierUserId)) throw new InvalidOperationException("Cashier user id is required.");
-        if (openingFloat < 0) throw new InvalidOperationException("Opening float cannot be negative.");
-
-        using NpgsqlConnection connection = database.OpenConnection();
-        using NpgsqlTransaction transaction = connection.BeginTransaction();
-        using (var guard = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended($1,0))",connection,transaction))
-        { guard.Parameters.AddWithValue("Register:" + terminalId.Trim()); guard.ExecuteNonQuery(); }
-        using (NpgsqlCommand check = connection.CreateCommand())
-        {
-            check.Transaction = transaction;
-            check.CommandText = "select count(*) from studio_register_sessions where terminal_id=$1 and closed_at_utc is null";
-            check.Parameters.AddWithValue(terminalId.Trim());
-            if (Convert.ToInt32(check.ExecuteScalar()) > 0) throw new InvalidOperationException("This terminal already has an open register session.");
-        }
-
-        RegisterSession session = new(Guid.NewGuid(), terminalId.Trim(), cashierUserId.Trim(), openingFloat, DateTimeOffset.UtcNow, null, null, null, null, "Open");
-        using (NpgsqlCommand command = connection.CreateCommand())
-        {
-            command.Transaction = transaction;
-            command.CommandText = "insert into studio_register_sessions(id,terminal_id,cashier_user_id,opening_float,opened_at_utc,status) values($1,$2,$3,$4,$5,$6)";
-            command.Parameters.AddWithValue(session.Id);
-            command.Parameters.AddWithValue(session.TerminalId);
-            command.Parameters.AddWithValue(session.CashierUserId);
-            command.Parameters.AddWithValue(session.OpeningFloat);
-            command.Parameters.AddWithValue(session.OpenedAtUtc);
-            command.Parameters.AddWithValue(session.Status);
-            command.ExecuteNonQuery();
-        }
-        transaction.Commit();
-        return session;
     }
 
     public IReadOnlyList<RegisterSession> ListRegisters(DateOnly date)
@@ -90,42 +55,6 @@ public sealed class AccountingStore
         command.Parameters.AddWithValue(terminalId);
         using NpgsqlDataReader reader = command.ExecuteReader();
         return reader.Read() ? ReadSession(reader) : null;
-    }
-
-    public RegisterCloseResult CloseRegister(Guid sessionId, decimal countedCash, string closedBy, string? note)
-    {
-        if (countedCash < 0) throw new InvalidOperationException("Counted cash cannot be negative.");
-        RegisterSession session = GetSession(sessionId) ?? throw new KeyNotFoundException("Register session was not found.");
-        if (session.ClosedAtUtc.HasValue) throw new InvalidOperationException("Register session is already closed.");
-
-        DateTimeOffset closedAt = DateTimeOffset.UtcNow;
-        ReconciliationSnapshot reconciliation = Reconcile(session, closedAt, countedCash);
-        using NpgsqlConnection connection = database.OpenConnection();
-        using NpgsqlTransaction transaction = connection.BeginTransaction();
-        using (NpgsqlCommand command = connection.CreateCommand())
-        {
-            command.Transaction = transaction;
-            command.CommandText = "update studio_register_sessions set closed_at_utc=$2,counted_cash=$3,expected_cash=$4,variance=$5,status='Closed',closed_by=$6,close_note=$7 where id=$1 and closed_at_utc is null";
-            command.Parameters.AddWithValue(sessionId);
-            command.Parameters.AddWithValue(closedAt);
-            command.Parameters.AddWithValue(countedCash);
-            command.Parameters.AddWithValue(reconciliation.ExpectedCash);
-            command.Parameters.AddWithValue((object?)reconciliation.CashVariance ?? DBNull.Value);
-            command.Parameters.AddWithValue(string.IsNullOrWhiteSpace(closedBy) ? "Aegis.Studio" : closedBy.Trim());
-            command.Parameters.AddWithValue((object?)note?.Trim() ?? DBNull.Value);
-            if (command.ExecuteNonQuery() != 1) throw new InvalidOperationException("Register session could not be closed.");
-        }
-        transaction.Commit();
-
-        RegisterSession closed = GetSession(sessionId)!;
-        return new RegisterCloseResult(closed, reconciliation);
-    }
-
-    public ReconciliationSnapshot Reconcile(Guid sessionId, decimal? countedCash = null)
-    {
-        RegisterSession session = GetSession(sessionId) ?? throw new KeyNotFoundException("Register session was not found.");
-        DateTimeOffset end = session.ClosedAtUtc ?? DateTimeOffset.UtcNow;
-        return Reconcile(session, end, countedCash ?? session.CountedCash);
     }
 
     public IReadOnlyList<AccountMapping> GetMappings()
@@ -159,21 +88,27 @@ public sealed class AccountingStore
 
         AccountingBatch? existing = GetBatchForSession(sessionId);
         if (existing is not null) return existing;
+        using var batchLock = new PosOperationLock(database, $"AccountingBatch:{sessionId:D}");
+        existing = GetBatchForSession(sessionId);
+        if (existing is not null) return existing;
 
         ReconciliationSnapshot reconciliation = Reconcile(sessionId);
         Dictionary<string, string> mappings = GetMappings().ToDictionary(x => x.Key, x => x.AccountCode, StringComparer.OrdinalIgnoreCase);
-        if (!mappings.TryGetValue("Revenue:Sales", out string? salesAccount)) throw new InvalidOperationException("Account mapping Revenue:Sales is required.");
 
         List<AccountingBatchLine> lines = [];
-        foreach (TenderReconciliation tender in reconciliation.Tenders.Where(x => x.NetAmount != 0))
+        void AddAccount(string key, decimal amount, bool positiveIsDebit)
         {
-            string key = $"Tender:{tender.Kind}";
-            if (!mappings.TryGetValue(key, out string? accountCode)) throw new InvalidOperationException($"Account mapping {key} is required.");
-            AddSignedLine(lines, accountCode, key, tender.NetAmount, true);
+            if (amount == 0) return;
+            if (!mappings.TryGetValue(key, out string? account)) throw new InvalidOperationException($"Account mapping {key} is required.");
+            AddSignedLine(lines, account, key, amount, positiveIsDebit);
         }
-
-        decimal netRevenue = reconciliation.NetSales;
-        AddSignedLine(lines, salesAccount, "Revenue:Sales", netRevenue, false);
+        foreach (TenderReconciliation tender in reconciliation.Tenders)
+            AddAccount($"Tender:{tender.Kind}", tender.NetAmount, true);
+        AddAccount("Revenue:Sales", reconciliation.NetSales, false);
+        AddAccount("Liability:Deposits", reconciliation.Deposits, false);
+        AddAccount("Asset:Receivables", reconciliation.Settlements - reconciliation.SettlementRefunds, false);
+        AddAccount("Tender:Cash", reconciliation.CashIn - reconciliation.CashOut, true);
+        AddAccount("Cash:Transfers", reconciliation.CashIn - reconciliation.CashOut, false);
         decimal debitTotal = lines.Sum(x => x.Debit);
         decimal creditTotal = lines.Sum(x => x.Credit);
         if (debitTotal != creditTotal) throw new InvalidOperationException($"Accounting batch is not balanced. Debits {debitTotal:N2}; credits {creditTotal:N2}.");
@@ -200,6 +135,7 @@ public sealed class AccountingStore
 
     public async Task<AccountingExportResult> ExportBatchAsync(Guid batchId, CancellationToken cancellationToken)
     {
+        using var exportLock = new PosOperationLock(database, $"AccountingExport:{batchId:D}");
         AccountingBatch batch = GetBatch(batchId) ?? throw new KeyNotFoundException("Accounting batch was not found.");
         if (batch.Status.Equals("Exported", StringComparison.OrdinalIgnoreCase)) return new AccountingExportResult(true, "AlreadyExported", batch.ExternalReference, "Batch was already exported; duplicate export prevented.");
         AccountingExportResult result = await gateway.ExportAsync(batch, cancellationToken);
@@ -252,52 +188,6 @@ public sealed class AccountingStore
         command.Parameters.AddWithValue(id);
         using NpgsqlDataReader reader = command.ExecuteReader();
         return reader.Read() ? ReadSession(reader) : null;
-    }
-
-    private ReconciliationSnapshot Reconcile(RegisterSession session, DateTimeOffset end, decimal? countedCash)
-    {
-        using NpgsqlConnection connection = database.OpenConnection();
-        using NpgsqlCommand command = connection.CreateCommand();
-        command.CommandText = """
-            select t.kind, coalesce(sum(t.amount),0)
-            from studio_pos_tenders t
-            join studio_pos_sales s on s.id=t.sale_id
-            where s.status=$1 and s.terminal_id=$2 and s.completed_at_utc >= $3 and s.completed_at_utc <= $4
-            group by t.kind
-            order by t.kind;
-            """;
-        command.Parameters.AddWithValue((int)SaleStatus.Completed);
-        command.Parameters.AddWithValue(session.TerminalId);
-        command.Parameters.AddWithValue(session.OpenedAtUtc);
-        command.Parameters.AddWithValue(end);
-        Dictionary<TenderKind, decimal> sales = [];
-        using (NpgsqlDataReader reader = command.ExecuteReader()) while (reader.Read()) sales[(TenderKind)reader.GetInt32(0)] = reader.GetDecimal(1);
-
-        using NpgsqlCommand refundCommand = connection.CreateCommand();
-        refundCommand.CommandText = """
-            select rt.kind, coalesce(sum(rt.amount),0)
-            from studio_pos_refund_tenders rt
-            join studio_pos_refunds r on r.id=rt.refund_id
-            join studio_pos_sales s on s.id=r.sale_id
-            where s.terminal_id=$1 and r.created_at_utc >= $2 and r.created_at_utc <= $3
-            group by rt.kind
-            order by rt.kind;
-            """;
-        refundCommand.Parameters.AddWithValue(session.TerminalId);
-        refundCommand.Parameters.AddWithValue(session.OpenedAtUtc);
-        refundCommand.Parameters.AddWithValue(end);
-        Dictionary<TenderKind, decimal> refunds = [];
-        using (NpgsqlDataReader reader = refundCommand.ExecuteReader()) while (reader.Read()) refunds[(TenderKind)reader.GetInt32(0)] = reader.GetDecimal(1);
-
-        TenderKind[] kinds = Enum.GetValues<TenderKind>();
-        List<TenderReconciliation> tenders = kinds.Select(kind => new TenderReconciliation(kind, sales.GetValueOrDefault(kind), refunds.GetValueOrDefault(kind), sales.GetValueOrDefault(kind) - refunds.GetValueOrDefault(kind))).Where(x => x.SalesAmount != 0 || x.RefundAmount != 0).ToList();
-        decimal grossSales = sales.Values.Sum();
-        decimal refundTotal = refunds.Values.Sum();
-        decimal netSales = grossSales - refundTotal;
-        decimal cashNet = tenders.FirstOrDefault(x => x.Kind == TenderKind.Cash)?.NetAmount ?? 0;
-        decimal expectedCash = session.OpeningFloat + cashNet;
-        decimal? variance = countedCash.HasValue ? countedCash.Value - expectedCash : null;
-        return new ReconciliationSnapshot(session.Id, session.OpenedAtUtc, end, session.OpeningFloat, grossSales, refundTotal, netSales, expectedCash, countedCash, variance, tenders);
     }
 
     private static RegisterSession ReadSession(NpgsqlDataReader reader)
@@ -364,5 +254,6 @@ public sealed class AccountingStore
         using NpgsqlCommand command = connection.CreateCommand();
         command.CommandText = sql;
         command.ExecuteNonQuery();
+        EnsureRegisterSchema(connection);
     }
 }

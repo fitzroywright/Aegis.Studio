@@ -1,5 +1,6 @@
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
+using static Aegis.Studio.Web.Production.CommercialTemplateStore;
 
 namespace Aegis.Studio.Web.Pos;
 
@@ -14,11 +15,16 @@ public sealed class PosAuditStore
 
     public void Record(string action, Guid saleId, Guid? jobId, string userId, decimal amount, string? detail = null)
     {
-        using NpgsqlConnection connection = database.OpenConnection();
-        using NpgsqlCommand command = connection.CreateCommand();
-        command.CommandText = "insert into studio_pos_audit(id,action,sale_id,job_id,user_id,amount,detail,created_at_utc) values ($1,$2,$3,$4,$5,$6,$7,$8)";
-        command.Parameters.AddWithValue(Guid.NewGuid()); command.Parameters.AddWithValue(action); command.Parameters.AddWithValue(saleId); command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid, Value = (object?)jobId ?? DBNull.Value }); command.Parameters.AddWithValue(userId); command.Parameters.AddWithValue(amount); command.Parameters.AddWithValue((object?)detail ?? DBNull.Value); command.Parameters.AddWithValue(DateTimeOffset.UtcNow); command.ExecuteNonQuery();
+        using var connection = database.OpenConnection();
+        Record(connection, null, action, saleId, jobId, userId, amount, detail);
     }
+
+    internal static void Record(NpgsqlConnection c, NpgsqlTransaction? tx, string action, Guid saleId,
+        Guid? jobId, string userId, decimal amount, string? detail) =>
+        Execute(c, tx, """
+            insert into studio_pos_audit(id,action,sale_id,job_id,user_id,amount,detail,created_at_utc)
+            values($1,$2,$3,$4,$5,$6,$7,clock_timestamp())
+            """, Guid.NewGuid(), action, saleId, jobId, userId, amount, detail);
 
     public IReadOnlyList<PosAuditEntry> GetRecent(int count = 100)
     {
