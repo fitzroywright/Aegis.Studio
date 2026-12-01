@@ -337,7 +337,7 @@
 @media(max-width:850px){.crm-client-profile .crm-stream-tools{display:flex;flex-wrap:wrap;gap:7px}.crm-client-profile .crm-stream-tools label:first-child{flex:1 1 100%}}
 
 /* 2026 CRM visual specification: warm photographic Studio palette; no added navigation rails. */
-.crm-polished{--crm-warm:#cb690d;--crm-warm-dark:#9e4d08;--crm-navy:#29475c;--crm-cream:#fffaf6;--crm-ink:#202635;--crm-soft:#f9efe7;--crm-edge:#e8d9cf;color:var(--studio-control-text,var(--crm-ink));gap:12px}
+.crm-polished{--crm-warm:var(--theme-warning,#cb690d);--crm-warm-dark:var(--theme-warning,#9e4d08);--crm-navy:var(--theme-panel-ink,#29475c);--crm-cream:var(--theme-panel-surface,#fffaf6);--crm-ink:var(--theme-panel-ink,#202635);--crm-soft:var(--theme-toggle-surface,#f9efe7);--crm-edge:var(--theme-panel-outline,#e8d9cf);color:var(--studio-control-text,var(--crm-ink));gap:12px}
 .crm-polished .crm-title-icon,.crm-polished .crm-section-icon{width:50px;height:50px;border-radius:15px;flex:0 0 50px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#ffdfc6,#fff0e1);color:#cc650b;font-size:26px}
 .crm-polished .crm-page-title{align-items:center;justify-content:flex-start;gap:16px;min-height:58px}
 .crm-polished .crm-page-title h1{font-size:29px;font-weight:780;letter-spacing:-.035em}
@@ -408,7 +408,7 @@
 .crm-polished .crm-next-action{background:linear-gradient(100deg,#fff5d9,#fff0c5);border-color:#f8dfa7;display:flex;flex-direction:column;align-items:start;justify-content:center;gap:7px}
 .crm-polished .crm-next-action h3{font-size:15px;font-family:inherit;font-weight:790;margin:0}
 .crm-polished .crm-next-action button{background:linear-gradient(180deg,#d87913,#aa4d04);color:white;border:0;font-weight:720}
-.crm-polished .crm-opportunity-panel{background:#fffaf1}
+.crm-polished .crm-opportunity-panel{background:var(--theme-warning-surface,#fffaf1)}
 .crm-polished .crm-sessions-shell{padding:14px 15px 18px;border:1px solid var(--crm-edge);border-radius:12px;box-shadow:0 5px 15px #5133110c;background:var(--studio-page-surface,#fff)}
 .crm-polished .crm-section-heading{display:flex;align-items:center;gap:13px;margin:0 0 17px}
 .crm-polished .crm-section-heading>div:nth-child(2){min-width:0}
@@ -517,9 +517,9 @@
 .crm-jobs-parity .crm-jobs-table td{padding:8px 10px;border-bottom:1px solid #e8ebee;vertical-align:middle;max-width:none;min-width:0;overflow:hidden;text-overflow:ellipsis;overflow-wrap:anywhere;font-size:11px}
 .crm-jobs-parity .crm-jobs-table tbody tr{cursor:pointer}
 .crm-jobs-parity .crm-jobs-table .crm-directory-person{min-width:0;align-items:center}
-.crm-jobs-parity .crm-jobs-table .crm-directory-avatar{background:#edf0f5;color:#506079;border:0;width:27px;height:27px;flex-basis:27px;font-size:10px}
+.crm-jobs-parity .crm-jobs-table .crm-directory-avatar{background:var(--theme-neutral-surface,#edf0f5);color:var(--theme-neutral,#506079);border:0;width:27px;height:27px;flex-basis:27px;font-size:10px}
 .crm-jobs-parity .crm-jobs-table .crm-directory-person .client-text-link{font-size:12px;font-weight:650;white-space:normal;text-decoration:none}
-.crm-jobs-parity .crm-jobs-table .crm-directory-person small{font-size:10px;color:#707c89;line-height:1.3;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.crm-jobs-parity .crm-jobs-table .crm-directory-person small{font-size:10px;color:var(--theme-panel-muted,#707c89);line-height:1.3;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .crm-jobs-parity .crm-jobs-table .crm-client-status{padding:4px 8px;min-width:0;font-size:10px;border:1px solid #cddfbb;background:#edf5e6;color:#5c793c}
 .crm-jobs-parity .crm-pagination{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid #dde2e7;background:var(--studio-control-surface,#fafbfc);padding:7px 11px;font-size:11px}
 .crm-jobs-parity .crm-pagination span{margin:0 auto 0 0}
@@ -555,15 +555,15 @@
 .crm-jobs-parity .crm-jobs-table th:first-child,.crm-jobs-parity .crm-jobs-table td:first-child{width:40px;text-align:center;padding:4px}
 .crm-jobs-parity .crm-jobs-table td{height:40px;box-sizing:border-box;padding:5px 8px}
 .crm-jobs-parity .crm-jobs-table .crm-directory-person{display:flex;gap:8px;align-items:center;min-width:0}.crm-directory-person>span:last-child{min-width:0}
-.crm-jobs-parity .crm-directory-avatar{display:inline-flex;align-items:center;justify-content:center;flex:0 0 30px;width:30px;height:30px;border-radius:50%;background:#e8e2f6;color:#514181;font-weight:750}
+.crm-jobs-parity .crm-directory-avatar{display:inline-flex;align-items:center;justify-content:center;flex:0 0 30px;width:30px;height:30px;border-radius:50%;background:var(--theme-purple-surface,#e8e2f6);color:var(--theme-purple,#514181);font-weight:750}
 .crm-jobs-parity .crm-jobs-table .client-text-link{color:var(--studio-link-color,#24588b)}
 .crm-jobs-parity .crm-jobs-table .crm-client-status,.crm-directory-preview .crm-client-status{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 8px;font-weight:650;font-size:11px}
 .crm-jobs-parity .crm-client-status:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
-.crm-jobs-parity .crm-client-status-active{background:#e5f3dc!important;color:#42652b!important;border-color:#c9dfba!important}
-.crm-jobs-parity .crm-client-status-prospect{background:#fff0d2!important;color:#84520e!important;border-color:#ebd4a1!important}
-.crm-jobs-parity .crm-client-status-inactive,.crm-jobs-parity .crm-client-status-archived{background:#edf0f2!important;color:#5d646d!important;border-color:#d7dce0!important}
-.crm-overdue{color:#a62323;background:#fce8e8;border-radius:5px;padding:3px 6px;font-weight:650}
-.crm-jobs-parity tr[data-preview-selected=true]{background:#f9efe1}
+.crm-jobs-parity :is(.crm-jobs-table,.crm-directory-preview) .crm-client-status-active{background:var(--theme-success-surface,#e5f3dc);color:var(--theme-success,#42652b);border-color:var(--theme-panel-outline,#c9dfba)}
+.crm-jobs-parity :is(.crm-jobs-table,.crm-directory-preview) .crm-client-status-prospect{background:var(--theme-warning-surface,#fff0d2);color:var(--theme-warning,#84520e);border-color:var(--theme-panel-outline,#ebd4a1)}
+.crm-jobs-parity :is(.crm-jobs-table,.crm-directory-preview) .crm-client-status-inactive,.crm-jobs-parity :is(.crm-jobs-table,.crm-directory-preview) .crm-client-status-archived{background:var(--theme-neutral-surface,#edf0f2);color:var(--theme-neutral,#5d646d);border-color:var(--theme-panel-outline,#d7dce0)}
+.crm-overdue{color:var(--theme-danger,#a62323);background:var(--theme-danger-surface,#fce8e8);border-radius:5px;padding:3px 6px;font-weight:650}
+.crm-jobs-parity tr[data-preview-selected=true]{background:var(--theme-selection-background,#f9efe1)}
 .crm-jobs-parity .crm-pagination .crm-page-number{margin:0;white-space:nowrap}
 .crm-directory-preview{flex:0 0 clamp(330px,30vw,450px);min-width:0;overflow:auto;padding:14px;border:1px solid var(--studio-control-border,#ddd);border-radius:8px;background:var(--studio-control-surface,#fff);box-sizing:border-box}
 .crm-preview-heading{display:flex;align-items:center;gap:10px}.crm-preview-heading>div{flex:1;min-width:0}.crm-preview-heading h2{margin:0 0 4px;font-size:18px;overflow-wrap:anywhere}.crm-preview-heading .crm-directory-avatar{width:44px;height:44px;flex-basis:44px;font-size:16px}

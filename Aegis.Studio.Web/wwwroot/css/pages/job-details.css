@@ -36,7 +36,7 @@
 .jd-job-name-toggle { grid-column:1/-1; grid-row:1; justify-self:start; display:inline-flex; flex:0 1 auto; align-items:center; gap:9px; width:auto; max-width:100%; min-width:0; padding:0 8px 0 0; border:0; border-radius:4px; background:transparent; color:var(--theme-text,#162b50); font:inherit; font-size:clamp(13px,1.35vw,19px); line-height:1.15; font-weight:750; text-align:left; cursor:pointer; }
 .jd-job-name-icon { flex:none; width:17px; height:17px; color:#d97827; }
 .jd-job-name-text { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.jd-job-name-chevron { flex:none; color:#a45a17; transition:transform .18s ease; }
+.jd-job-name-chevron { flex:none; color:var(--theme-warning,#a45a17); transition:transform .18s ease; }
 .jd-job-name-toggle[aria-expanded=true] .jd-job-name-chevron { transform:rotate(180deg); }
 .jd-job-name-toggle:focus-visible { outline:2px solid #d97827; outline-offset:3px; }
 .jd-job-identity-menu { position:absolute; z-index:60; top:31px; left:0; width:min(410px,calc(100vw - 32px)); max-height:min(60vh,420px); overflow:auto; padding:10px 13px; border:1px solid #e6a340; border-radius:6px; background:color-mix(in srgb,var(--theme-surface-alt,#eef2f6) 88%,transparent); backdrop-filter:blur(10px); }
@@ -139,13 +139,13 @@
 .jd-gallery-intro p { margin:0; color:#737373; font-size:11px; overflow-wrap:anywhere; }
 .jd-gallery-actions { flex:0 1 auto; display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:6px; padding:0; margin-inline-start:auto; }
 .jd-gallery-actions button,.jd-gallery-actions a,.jd-popup-footer button { border:1px solid #ddd; border-radius:4px; padding:7px 12px; color:inherit; background:transparent; text-decoration:none; font:inherit; font-size:12px; cursor:pointer; }
-.jd-gallery-actions [aria-pressed=true] { border-color:#a27c44; color:#946b30; background:#b9925812; }
+.jd-gallery-actions [aria-pressed=true] { border-color:#a27c44; color:var(--theme-warning,#946b30); background:#b9925812; }
 .jd-gallery-actions button:focus-visible,.jd-gallery-actions a:focus-visible,.jd-gallery-tile:focus-visible,.jd-gallery-tabs button:focus-visible,.jd-photo-filmstrip button:focus-visible,.jd-popup-footer button:focus-visible { outline:2px solid #b08b53; outline-offset:3px; }
 .jd-gallery-browser { flex:1 1 auto; min-height:0; overflow:auto; padding:0 24px 16px; overscroll-behavior:contain; }
 .jd-gallery-tabs { position:sticky; top:0; z-index:1; display:flex; gap:16px; overflow-x:auto; padding:0; margin:0 0 6px; background:#fff; border-bottom:1px solid #eee; }
 .jd-gallery-tabs button { flex:none; border:0; padding:6px 0; background:transparent; color:#747474; font:inherit; font-size:13px; cursor:pointer; }
 .jd-gallery-tabs button[aria-pressed=true] { color:#222; box-shadow:0 2px #b08b53; }
-.jd-gallery-tabs span { margin-inline-start:5px; font-size:11px; color:#946b30; }
+.jd-gallery-tabs span { margin-inline-start:5px; font-size:11px; color:var(--theme-warning,#946b30); }
 .jd-gallery-mosaic { columns:4 230px; column-gap:8px; }
 .jd-gallery-tile { display:block; position:relative; width:100%; margin:0 0 8px; padding:0; border:0; background:#f3f2ef; break-inside:avoid; overflow:hidden; cursor:pointer; }
 .jd-gallery-tile img { display:block; width:100%; height:auto; }
@@ -155,7 +155,7 @@
 .jd-gallery-tile[aria-pressed=true] { outline:3px solid #a27c44; outline-offset:-3px; }
 .jd-popup-footer { flex:none; display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:14px; padding:14px 30px; border-top:1px solid #8883; font-size:12px; }
 .jd-popup-footer [data-gallery-status] { flex:1; min-width:150px; }
-.jd-popup-footer [data-gallery-download] { border-color:#b08b53; color:#946b30; }
+.jd-popup-footer [data-gallery-download] { border-color:#b08b53; color:var(--theme-warning,#946b30); }
 .jd-popup-footer button:disabled { opacity:.4; cursor:default; }
 .job-detail-selected-file > .jd-card-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 24px; background:#151718; }
 .jd-selected-file-meta { margin:0; font-size:11px; color:#bbb; }

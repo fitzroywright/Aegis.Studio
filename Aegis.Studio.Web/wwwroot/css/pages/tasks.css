@@ -53,7 +53,7 @@
 .st-tasks-page .st-task-table th:nth-child(5){width:13%}
 .st-tasks-page .st-task-table th:nth-child(6){width:14%}
 .st-tasks-page .st-task-table td:first-child strong,.st-tasks-page .st-task-table td:first-child small,.st-tasks-page .st-task-table td:nth-child(2) strong,.st-tasks-page .st-task-table td:nth-child(2) small{display:block}
-.st-tasks-page .st-task-table td small{margin-top:3px;color:#707c89;font-size:11px}
+.st-tasks-page .st-task-table td small{margin-top:3px;color:var(--theme-panel-muted,#707c89);font-size:11px}
 .st-tasks-page .st-task-row:hover,.st-tasks-page .st-task-row:focus-visible{background:var(--theme-surface-alt,#edf3f8);box-shadow:inset 3px 0 var(--theme-accent,#d97722)}
 .st-tasks-page .st-task-count{flex:0 0 auto}
 
@@ -66,7 +66,7 @@
 
 /* Keep the Tasks board inside the same available width as the Jobs board. */
 .st-tasks-page.sj-page{width:100%;box-sizing:border-box;grid-template-columns:minmax(0,1fr)}
-.st-tasks-page .sj-summary .sj-view-tabs button{background:#fff;color:#596676}
+.st-tasks-page .sj-summary .sj-view-tabs button{background:var(--theme-panel-surface,#fff);color:var(--theme-panel-ink,#596676)}
 .st-tasks-page .sj-summary .sj-view-tabs button.active{background:#986c55;border-color:#986c55;color:#fff}
 .st-tasks-page .sj-table thead th{background:var(--studio-grid-header-bg,#536d86);color:var(--studio-grid-header-text,#fff)}
 .st-tasks-page .sj-table th{vertical-align:top}
@@ -80,7 +80,7 @@
 .st-tasks-page .sj-job-header input[data-task-search]::placeholder{color:#d6e2ef;opacity:1}
 .st-tasks-page .sj-pagination{flex:0 0 auto;min-height:38px}
 .st-tasks-page .sj-pagination>div{display:flex;align-items:center;gap:10px}
-.st-tasks-page .sj-pagination button{min-width:30px;height:27px;border:1px solid #d2d9e0;border-radius:4px;background:#fff;padding:3px 8px}
+.st-tasks-page .sj-pagination button{min-width:30px;height:27px;border:var(--theme-page-border,1px solid #d2d9e0);border-radius:4px;background:var(--theme-panel-surface,#fff);padding:3px 8px}
 .st-tasks-page .sj-pagination button:disabled{opacity:.4;cursor:default}
 
 /* Keep search on the same line as the Task column label, as in Jobs. */

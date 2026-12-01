@@ -1,5 +1,5 @@
 /* Canonical Media layout. Shell navigation remains owned by studio.css. */
-.studio-media-page{--media-ink:var(--theme-text,#10243f);--media-line:var(--studio-control-border,#8597ad);--media-bronze:var(--studio-page-brown,#956037);--media-teal:#148d89;display:flex;flex-direction:column;gap:10px;min-width:0;color:var(--media-ink);font-size:14px}
+.studio-media-page{--media-ink:var(--theme-text,#10243f);--media-line:var(--studio-control-border,#8597ad);--media-bronze:var(--studio-page-brown,#956037);--media-teal:var(--theme-success,#148d89);display:flex;flex-direction:column;gap:10px;min-width:0;color:var(--media-ink);font-size:14px}
 .studio-media-page [hidden]{display:none}
 .studio-media-page :is(button,input,select,summary){font:inherit;box-sizing:border-box}
 .studio-media-page button,.studio-media-page summary{cursor:pointer}
@@ -13,7 +13,7 @@
 .studio-media-job-copy h2{font:bold 23px/1.1 Georgia,serif;margin:4px 0}
 .studio-media-job-copy>span{font-weight:600}
 .studio-media-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--media-bronze);border-radius:6px;padding:10px 20px;background:linear-gradient(var(--media-bronze),#805024);color:#fff;font-weight:600;white-space:nowrap;text-decoration:none}
-.studio-media-button.secondary{background:var(--studio-card-surface,#fff);color:var(--media-bronze)}
+.studio-media-button.secondary{background:var(--studio-card-surface,#fff);color:var(--theme-warning,var(--media-bronze))}
 .studio-media-popover{position:relative;flex:none}
 .studio-media-popover>summary{list-style:none;color:var(--theme-link,#0754ce);text-decoration:underline;white-space:nowrap}
 .studio-media-popover>summary::-webkit-details-marker{display:none}
