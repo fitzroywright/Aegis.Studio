@@ -432,22 +432,25 @@ async function setInvoiceStatus(id,status){ await json(`/api/accounts/invoices/$
 async function createInvoiceFromAccounts() {
     const jobs = await json('/api/jobs');
     if (!jobs.length) return alert('There are no jobs to bill.');
-    const choices = jobs.map((x,i)=>`${i+1}. ${x.title} — ${x.clientName}`).join('\n');
-    const answer = prompt(`Choose job number:\n${choices}`, '1');
-    const index = Number(answer)-1;
-    if (!Number.isInteger(index)||index<0||index>=jobs.length) return;
-    const description = prompt('Invoice item', 'Photography services'); if (!description) return;
-    const amount = Number(prompt('Amount (JMD)', '0.00')); if (!Number.isFinite(amount)||amount<0) return alert('Enter a valid amount.');
-    const tax = Number(prompt('Tax rate %', '0')) || 0;
+    const selection = await studioDialogDecision('Create draft invoice',`
+        <label>Job<select name="job" required autofocus>${jobs.map(job=>`<option value="${esc(job.id)}">${esc(job.title)} · ${esc(job.clientName)}</option>`).join('')}</select></label>
+        <label>Invoice item<input name="description" value="Photography services" required></label>
+        <div class="studio-dialog-pair">
+            <label>Amount (JMD)<input name="amount" type="number" min="0" step=".01" value="0.00" required></label>
+            <label>Tax rate (%)<input name="tax" type="number" step="any" value="0" required></label>
+        </div>
+    `,'Create Invoice');
+    if(!selection)return;
+    const {job,description,amount,tax}=selection;
     const due = new Date(); due.setDate(due.getDate()+14);
-    await json(`/api/jobs/${jobs[index].id}/invoices`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lines:[{description,quantity:1,unitPrice:amount}],taxRatePercent:tax,dueAtUtc:due.toISOString(),currency:'JMD'})});
+    await json(`/api/jobs/${encodeURIComponent(job)}/invoices`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lines:[{description,quantity:1,unitPrice:Number(amount)}],taxRatePercent:Number(tax),dueAtUtc:due.toISOString(),currency:'JMD'})});
     await showAccounts();
 }
 
 async function issueClientPortal(jobId) {
     const result = await json(`/api/jobs/${jobId}/client-portal`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expiresInDays:30})});
     await navigator.clipboard?.writeText(result.publicUrl).catch(()=>{});
-    prompt('Client portal URL (copied when browser permission allows)', result.publicUrl);
+    studioDialog('Client Portal Link',`<div class="studio-compact-form studio-dialog-readonly"><label>Client portal URL<input readonly value="${esc(result.publicUrl)}" autofocus></label></div>`,{size:'form'});
 }
 
 

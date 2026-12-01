@@ -18,7 +18,7 @@
     const action = (key, title, primary = false) =>
         '<button type="button" class="' + (primary ? 'primary' : 'action') + '" data-action="' + key + '">' + title + '</button>';
     const cashField = title => '<label>' + title + '<input required name="cash" type="number" min="0" step=".01"></label>';
-    const noteField = (title, required) => '<label>' + title + '<textarea name="note" maxlength="500" ' + (required ? 'required' : '') + '></textarea></label>';
+    const noteField = (title, required) => '<label>' + title + '<textarea name="note" rows="2" maxlength="500" ' + (required ? 'required' : '') + '></textarea></label>';
     let day = today(), selected = '', revision = 0;
 
     async function write(path, body = {}) {
@@ -30,8 +30,8 @@
     }
 
     function formDialog(title, fields, submit, save, refresh = render) {
-        const dialog = studioDialog(title, '<form class="subject-form">' + fields +
-            '<p role="alert"></p><button class="primary" type="submit">' + submit + '</button></form>');
+        const dialog = studioDialog(title, '<form class="studio-compact-form">' + fields +
+            '<p role="alert"></p>' + studioDialogActions(submit) + '</form>', {size:'small'});
         const form = dialog.querySelector('form');
         form.onsubmit = async event => {
             event.preventDefault();
@@ -63,7 +63,7 @@
 
     async function history(title, url, jobId) {
         const entries = await json(url);
-        const dialog = studioDialog(title, grid(
+        const dialog = studioDialog(title, '<div class="studio-compact-form"><label>Search transactions<input type="search" data-transaction-search placeholder="Search by method, amount or reference" autofocus></label>' + grid(
             ['Date','Type','Method','Amount','Recorded by','Reason / reference', ...(jobId ? ['Register session','Actions'] : [])],
             entries.map(row => cells([
                 esc(stamp(row.postedAtUtc)), esc(label(row.kind)), esc(row.tender || '—'), amount(row.amount),
@@ -233,11 +233,17 @@
             fields => write(path + '/cancel-handover',fields)));
         bind('approve-handover',() => formDialog('Approve handover variance',noteField('Approval note',true),'Approve variance',
             fields => write(path + '/approve-handover',fields)));
-        bind('count',() => formDialog('Blind cash count',cashField('Physical cash count (JMD)') + noteField('Count note',false),
+        const context = '<div class="studio-dialog-context"><strong>' + esc(session.terminalId) + '</strong><small>' +
+            esc(session.cashierUserId) + ' · ' + esc(stamp(session.openedAtUtc)) + '</small></div>';
+        const countSummary = reconciliation ? '<dl class="studio-dialog-amounts"><div><dt>Expected</dt><dd>' +
+            amount(reconciliation.expectedCash) + '</dd></div><div><dt>Counted</dt><dd>' +
+            amount(reconciliation.countedCash) + '</dd></div><div><dt>Variance</dt><dd>' +
+            amount(reconciliation.cashVariance) + '</dd></div></dl>' : '';
+        bind('count',() => formDialog('Blind cash count',context + cashField('Physical cash count (JMD)') + noteField('Count note',false),
             'Submit count',fields => write(path + '/count',{countedCash:Number(fields.cash),note:fields.note})));
-        bind('approve',() => formDialog('Approve cash variance',noteField('Approval note',true),'Approve variance',
+        bind('approve',() => formDialog('Approve cash variance',context + countSummary + noteField('Approval note',true),'Approve variance',
             fields => write(path + '/approve-variance', fields)));
-        bind('close',() => formDialog('Close register','<p>Confirm the saved cash count and close this session.</p>',
+        bind('close',() => formDialog('Close register',context + countSummary + '<p>Confirm the saved cash count and close this session.</p>',
             'Close register',() => write(path + '/close')));
     }
 

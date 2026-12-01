@@ -223,7 +223,18 @@ async function showPipeline() {
         <p class="pipeline-key"><span>◉ Scheduled work</span><span>✓ Task / deadline</span><span>${nearby.length} items in the next 7 days</span></p>
         <section class="pipeline-planning-surface">${pipelineView === 'jobs' ? pipelineJobGrid(selected,tasks,workspaces,jobs) : pipelineView === 'calendar' ? pipelineCalendar(items, resourceMap) : pipelineTimeline(selected, items, resourceMap)}</section>${undated.length?`<details class="pipeline-resource-panel"><summary>${undated.length} tasks without dates</summary>${undated.map(task=>`<article class="task-card"><button class="link-button" data-open-job="${task.jobId}">${esc(task.title)}</button><small>${esc(task.assignedTo?studioFirstName(task.assignedTo):'Unassigned')} · ${esc(task.status)}</small></article>`).join('')}</details>`:''}
         <details class="pipeline-resource-panel"><summary>Resources (${resources.length})</summary><div id="scheduleResources">${resources.map(resource => `<div class="job-row"><div><b>${esc(resource.name)}</b><small>${esc(resource.resourceType)} · ${resource.isActive ? 'Active' : 'Inactive'}</small></div></div>`).join('') || '<p>No resources configured.</p>'}</div>${isAdmin ? '<div class="pos-entry"><label>Name<input id="scheduleResourceName"></label><label>Type<select id="scheduleResourceType"><option>Staff</option><option>Room</option><option>Equipment</option><option>Vehicle</option></select></label><button class="action" id="scheduleAddResource">Add resource</button></div>' : ''}</details>
-        <dialog id="scheduleEntryDialog"><form id="scheduleEntryForm" class="request-form"><h2>Schedule item</h2><label>Job<select data-job-picker id="scheduleJob"><option value="">No linked job (administrators only)</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><label>Title<input id="scheduleTitle" required></label><div class="row"><label>Starts<input id="scheduleStart" type="datetime-local" required></label><label>Ends<input id="scheduleEnd" type="datetime-local" required></label></div><label>Location<input id="scheduleLocation"></label><label>Resources<select id="scheduleResourceIds" multiple size="6">${resources.map(resource => `<option value="${resource.id}">${esc(resource.resourceType)} · ${esc(resource.name)}</option>`).join('')}</select></label><label>Notes<textarea id="scheduleNotes"></textarea></label><p role="alert"></p><div class="dialog-actions"><button type="button" data-cancel>Cancel</button><button type="submit" class="primary">Save</button></div></form></dialog>`});
+        <dialog id="scheduleEntryDialog" class="studio-work-dialog" data-dialog-size="form" aria-label="Schedule item">
+          <header class="studio-dialog-heading"><h2>Schedule item</h2><button type="button" class="studio-dialog-close" data-schedule-close aria-label="Close">×</button></header>
+          <div class="studio-dialog-body"><form id="scheduleEntryForm" class="studio-compact-form">
+            <label>Job<select data-job-picker id="scheduleJob"><option value="">No linked job (administrators only)</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label>
+            <label>Title<input id="scheduleTitle" required autofocus></label>
+            <div class="studio-dialog-pair"><label>Starts<input id="scheduleStart" type="datetime-local" required></label><label>Ends<input id="scheduleEnd" type="datetime-local" required></label></div>
+            <label>Location<input id="scheduleLocation"></label>
+            <label>Resources<select id="scheduleResourceIds" multiple size="3">${resources.map(resource => `<option value="${resource.id}">${esc(resource.resourceType)} · ${esc(resource.name)}</option>`).join('')}</select></label>
+            <label>Notes<textarea id="scheduleNotes" rows="2"></textarea></label>
+            <p role="alert"></p>${studioDialogActions()}
+          </form></div>
+        </dialog>`});
     bindStudioScheduleSwitch(genericView);
     window.StudioScheduleCalendarControls.bind(genericView,{date:()=>pipelineAnchor,view:value=>{pipelineCalendarPeriod=value;showPipeline().catch(pipelineError);},shift:shiftPipeline,today:()=>{pipelineAnchor=new Date();showPipeline().catch(pipelineError);},dateSelected:date=>{pipelineAnchor=date;showPipeline().catch(pipelineError);}});
     StudioPage.bind(genericView,current);
@@ -312,6 +323,7 @@ function openScheduleEntryForm(jobId) {
     const dialog = StudioPage.query(genericView,'#scheduleEntryDialog');
     const start = new Date(Date.now() + 3600000); start.setMinutes(0,0,0);
     const local = date => new Date(date.getTime() - date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    dialog.querySelector('[data-schedule-close]').onclick = () => dialog.close();
     dialog.querySelector('#scheduleJob').value = jobId || '';
     dialog.querySelector('#scheduleStart').value = local(start);
     dialog.querySelector('#scheduleEnd').value = local(new Date(start.getTime() + 3600000));

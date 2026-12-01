@@ -28,34 +28,36 @@ async function openPosBalancePayment(jobId) {
     posDraftLines=[{code:'BALANCE',description:'Payment toward job balance',unitPrice:balance,quantity:1}];
 
     genericView.innerHTML = `
-        <header class="pos-page-title"><h1>Take Payment</h1><span>${esc(job.clientName)} · ${esc(job.title)}</span></header>
-        <div class="pos-layout">
-            <section class="pos-panel">
-                <label>Payment purpose<select id="posPaymentPurpose"><option value="full">Full settlement</option><option value="partial">Partial payment</option></select></label>
-                <label>Payment amount<input id="posBalancePayment" type="number" min="0.01" max="${balance}" step="0.01" value="${balance}"></label>
-                <h2>Cart</h2>
-                <div id="posCart"></div>
-                <div class="pos-summary"><span>Total</span><span id="posTotal">${money(0)}</span></div>
-            </section>
-            <section class="pos-panel">
-                <h2>Checkout</h2>
-                <div class="pos-tender-entry">
-                    <label>Method<select id="posTenderKind"><option>Cash</option><option>Card</option><option>BankTransfer</option><option>Other</option></select></label>
-                    <label>Amount<input id="posTenderAmount" type="number" min="0.01" step="0.01"></label>
-                    <label>Reference<input id="posTenderReference" placeholder="Slip / bank reference"></label>
-                    <button class="action" onclick="addPosTender()">Add</button>
+        <section class="pos-payment-card" aria-label="Take Payment">
+            <div class="studio-compact-form">
+                <div class="studio-dialog-context"><strong>${esc(job.clientName)} · ${esc(job.title)}</strong><small>Confirmed job</small></div>
+                <dl class="studio-dialog-amounts">
+                    <div><dt>Outstanding</dt><dd>${money(balance)}</dd></div>
+                    <div><dt>To record</dt><dd id="posTotal"></dd></div>
+                    <div><dt>Remaining job balance</dt><dd id="posJobBalance"></dd></div>
+                </dl>
+                <div class="studio-dialog-pair">
+                    <label>Payment purpose<select id="posPaymentPurpose"><option value="full">Full settlement</option><option value="partial">Partial payment</option></select></label>
+                    <label>Payment amount (JMD)<input id="posBalancePayment" type="number" min="0.01" max="${balance}" step="0.01" value="${balance}"></label>
                 </div>
-                <div id="posTenderList"></div>
-                <div class="pos-summary"><span>Tendered</span><span id="posTenderTotal">${money(0)}</span></div>
-                <div class="pos-summary pos-balance"><span>Balance</span><span id="posBalance">${money(0)}</span></div>
-                <button id="completePosButton" class="primary" style="width:100%" onclick="completePosSale()">Record Payment</button>
-                <p class="pos-muted">Check the items, payment amount and reference before completing the sale.</p>
-                <details class="pos-hardware-detail"><summary>Local hardware</summary><div id="posDeviceStatus" class="device-status">Checking optional device agent...</div></details>
-            </section>
-        <section class="pos-history">
-            <h2>Sales for this job</h2>
-            <div id="posHistory">${renderPosHistory(sales)}</div>
-        </section></div>`;
+                <strong>Tender</strong>
+                <div class="studio-dialog-table" id="posTenderList"></div>
+                <details class="studio-dialog-disclosure" id="posTenderEntry" open>
+                    <summary>Add tender</summary>
+                    <div class="studio-dialog-pair">
+                        <label>Method<select id="posTenderKind"><option>Cash</option><option>Card</option><option value="BankTransfer">Bank transfer</option><option>Other</option></select></label>
+                        <label>Amount (JMD)<input id="posTenderAmount" type="number" min="0.01" step="0.01"></label>
+                        <label>Reference<input id="posTenderReference" placeholder="Slip / bank reference"></label>
+                        <button type="button" class="action" onclick="addPosTender()">Add Tender</button>
+                    </div>
+                </details>
+                <div class="pos-payment-tender-summary"><span>Tendered <strong id="posTenderTotal"></strong></span><span>To tender <strong id="posBalance"></strong></span></div>
+                <details class="studio-dialog-disclosure"><summary>Sales for this job</summary><div id="posHistory">${renderPosHistory(sales)}</div></details>
+                <details class="studio-dialog-disclosure"><summary>Local hardware</summary><div id="posDeviceStatus" class="device-status">Checking optional device agent…</div></details>
+                <p id="posPaymentError" role="alert"></p>
+                <div class="dialog-actions"><button type="button" onclick="window.close()">Cancel</button><button id="completePosButton" class="primary" type="button" onclick="completePosSale()">Record Payment</button></div>
+            </div>
+        </section>`;
     const input=document.getElementById('posBalancePayment');
     const purpose=document.getElementById('posPaymentPurpose');
     purpose.onchange=()=>{
@@ -65,10 +67,11 @@ async function openPosBalancePayment(jobId) {
     input.onchange=()=>{
         const amount=Number(input.value);
         if(!input.validity.valid||!Number.isFinite(amount)||amount<=0||amount>balance){
-            alert('Enter a positive amount within the outstanding balance.');
+            showPosPaymentError('Enter a positive amount within the outstanding balance.');
             input.value=posDraftLines[0].unitPrice;
             return;
         }
+        showPosPaymentError('');
         posDraftLines[0].unitPrice=amount;
         purpose.value=Math.abs(amount-balance)<.001?'full':'partial';
         const tenderAmount=document.getElementById('posTenderAmount');
@@ -79,15 +82,22 @@ async function openPosBalancePayment(jobId) {
     refreshDeviceStatus('posDeviceStatus');
 }
 
+function showPosPaymentError(message) {
+    const status = document.getElementById('posPaymentError');
+    if (status) status.textContent = message;
+}
+
 function addPosTender() {
     const kind = document.getElementById('posTenderKind').value;
     const amount = Number(document.getElementById('posTenderAmount').value);
     const reference = document.getElementById('posTenderReference').value.trim();
     if (!Number.isFinite(amount) || amount <= 0) {
-        alert('Enter a positive tender amount.');
+        showPosPaymentError('Enter a positive tender amount.');
         return;
     }
+    showPosPaymentError('');
     posDraftTenders.push({ kind, amount, reference: reference || null });
+    document.getElementById('posTenderEntry').open = false;
     document.getElementById('posTenderAmount').value = '';
     document.getElementById('posTenderReference').value = '';
     renderPosDraft();
@@ -100,15 +110,8 @@ function removePosTender(index) {
 
 function renderPosDraft() {
     if(window.persistPosWindowDraft)persistPosWindowDraft();
-    const cart = document.getElementById('posCart');
     const tenderList = document.getElementById('posTenderList');
-    if (!cart || !tenderList) return;
-
-    cart.innerHTML = posDraftLines.length ? `
-        <table class="pos-grid"><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead><tbody>
-        ${posDraftLines.map(line=>`<tr><td>${esc(line.description)}</td><td>${line.quantity}</td><td>${money(line.unitPrice)}</td><td>${money(line.unitPrice*line.quantity)}</td></tr>`).join('')}
-        </tbody></table>` : '<p class="muted">Cart is empty.</p>';
-
+    if (!tenderList) return;
     tenderList.innerHTML = posDraftTenders.length ? `
         <table class="pos-grid"><thead><tr><th>Method</th><th>Amount</th><th>Reference</th><th></th></tr></thead><tbody>
         ${posDraftTenders.map((tender, index) => `<tr><td>${esc(tender.kind)}</td><td>${money(tender.amount)}</td><td>${esc(tender.reference || '')}</td><td><button class="link-button" onclick="removePosTender(${index})">Remove</button></td></tr>`).join('')}
@@ -117,7 +120,12 @@ function renderPosDraft() {
     const saleTotal = posDraftLines.reduce((sum, line) => sum + Math.round(line.unitPrice*(1-(line.discountPercent||0)/100)*100)/100 * line.quantity, 0);
     const tenderTotal = posDraftTenders.reduce((sum, tender) => sum + tender.amount, 0);
     const balance = saleTotal - tenderTotal;
+    const paymentAmount = document.getElementById('posBalancePayment');
+    const outstanding = Number(paymentAmount.max);
+    paymentAmount.value = saleTotal.toFixed(2);
+    document.getElementById('posPaymentPurpose').value = Math.abs(outstanding-saleTotal)<.001 ? 'full' : 'partial';
     document.getElementById('posTotal').textContent = money(saleTotal);
+    document.getElementById('posJobBalance').textContent = money(Math.max(0,outstanding-saleTotal));
     document.getElementById('posTenderTotal').textContent = money(tenderTotal);
     document.getElementById('posBalance').textContent = money(balance);
     const tenderAmount = document.getElementById('posTenderAmount');
@@ -130,11 +138,11 @@ async function completePosSale() {
     const saleTotal = posDraftLines.reduce((sum, line) => sum + Math.round(line.unitPrice*(1-(line.discountPercent||0)/100)*100)/100 * line.quantity, 0);
     const tenderTotal = posDraftTenders.reduce((sum, tender) => sum + tender.amount, 0);
     if (!posDraftLines.length) {
-        alert('Add at least one sale line.');
+        showPosPaymentError('Enter a payment amount.');
         return;
     }
     if (!posDraftTenders.length || Math.abs(saleTotal - tenderTotal) > 0.001) {
-        alert('Tender must equal the sale total.');
+        showPosPaymentError('Tender must equal the payment amount.');
         return;
     }
 
@@ -161,7 +169,7 @@ async function completePosSale() {
         await showPosReceipt(posCreatedSale.id, true);
         genericView.innerHTML='<h2>Payment recorded</h2>';
     } catch (error) {
-        alert('Sale could not be completed: ' + error.message);
+        showPosPaymentError('Payment could not be recorded: ' + error.message);
         if (button) {
             button.disabled = false;
             button.textContent = 'Record Payment';
@@ -170,7 +178,7 @@ async function completePosSale() {
 }
 
 function renderPosHistory(sales) {
-    if (!sales.length) return '<p class="muted">No P O S sales recorded for this job.</p>';
+    if (!sales.length) return '<p class="muted">No POS sales recorded for this job.</p>';
     return sales.map(sale => {
         const refunded = (sale.refunds || []).reduce((sum, refund) => sum + refund.total, 0);
         return `
@@ -191,11 +199,6 @@ function renderPosHistory(sales) {
 async function showPosReceipt(saleId, justCompleted = false, currentDialog = null) {
     const receipt = await json(`/api/pos/sales/${saleId}/receipt`);
     if (currentDialog && !currentDialog.open) return;
-    const previous = document.getElementById('posReceiptDialog');
-    if (currentDialog && previous !== currentDialog) previous?.remove();
-    const dialog = currentDialog || previous || document.createElement('dialog');
-    if (!dialog.isConnected) document.body.appendChild(dialog);
-    dialog.id = 'posReceiptDialog';
     const markup = `
         <div class="receipt-sheet">
             <div class="receipt-header"><h2>BRYAN'S STUDIO</h2><div>${esc(receipt.receiptNumber)}</div><div>${new Date(receipt.createdAtUtc).toLocaleString()}</div></div>
@@ -205,10 +208,18 @@ async function showPosReceipt(saleId, justCompleted = false, currentDialog = nul
             <div class="receipt-tenders">${receipt.tenders.map(tender => `${esc(tender.kind)}: ${money(tender.amount)}${tender.reference ? ' · ' + esc(tender.reference) : ''}`).join('<br>')}</div>
             <div class="receipt-footer">Cashier: ${esc(receipt.cashierUserId)}<br>Thank you.</div>
         </div>
-        <div class="dialog-actions"><button onclick="document.getElementById('posReceiptDialog').close()">Close</button><button class="primary" onclick="window.print()">Print</button></div>`;
-    const host = currentDialog?.querySelector('.studio-dialog-body') || dialog;
-    host.innerHTML = markup;
-    if (!dialog.open) dialog.showModal();
+        <div class="dialog-actions"><button type="button" data-receipt-close>Close</button><button type="button" class="primary" data-receipt-print>Print Receipt</button></div>`;
+    const previous = document.getElementById('posReceiptDialog');
+    if (previous && previous !== currentDialog) previous.close();
+    const title = 'Receipt ' + receipt.receiptNumber;
+    const dialog = currentDialog || studioDialog(title, '', {size:'small'});
+    dialog.id = 'posReceiptDialog';
+    dialog.classList.remove('pos-new-sale');
+    dialog.dataset.dialogSize = 'small';
+    dialog.querySelector('h2').textContent = title;
+    dialog.querySelector('.studio-dialog-body').innerHTML = markup;
+    dialog.querySelector('[data-receipt-close]').onclick = () => dialog.close();
+    dialog.querySelector('[data-receipt-print]').onclick = () => window.print();
     if (justCompleted) dialog.dataset.justCompleted = 'true';
 }
 
@@ -217,9 +228,6 @@ async function refundPosSale(saleId) {
     if(posRefundAttempts.has(saleId)){await json(`/api/pos/sales/${saleId}/refunds`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(posRefundAttempts.get(saleId))});posRefundAttempts.delete(saleId);if(window.posCompleted)posCompleted();
         genericView.innerHTML='<h2>Refund request submitted</h2>';return;}
     const sale = await json('/api/pos/sales/' + saleId);
-    const reason = prompt('Refund reason:');
-    if (!reason || !reason.trim()) return;
-
     const refundedByLine = new Map();
     for (const refund of sale.refunds || []) {
         for (const line of refund.lines || []) {
@@ -233,8 +241,7 @@ async function refundPosSale(saleId) {
     })).filter(line => line.quantity > 0);
     const amount = lines.reduce((sum, line) => sum + Math.round(line.unitPrice*(1-(line.discountPercent||0)/100)*100)/100 * line.quantity, 0);
     if (!lines.length || amount <= 0) {
-        alert('This sale is already fully refunded.');
-        return;
+        throw Error('This sale is already fully refunded.');
     }
 
     const remaining = new Map();
@@ -245,8 +252,18 @@ async function refundPosSale(saleId) {
     const tenders = [...remaining].filter(([,minor]) => minor > 0).map(([kind,minor]) => ({
         kind, amount:minor / 100, reference:'Refund of ' + sale.id
     }));
-    if (!confirm(`Request a refund of ${money(amount)}?`)) return;
-    const request = {operationId:crypto.randomUUID(),lines,tenders,reason:reason.trim()};
+    const rows = lines.map(line => {
+        const item = sale.lines.find(candidate => candidate.id === line.saleLineId);
+        const unit = Math.round(line.unitPrice*(1-(item.discountPercent||0)/100)*100)/100;
+        return `<tr><td>${esc(item.description||item.code)}</td><td>${line.quantity}</td><td>${money(unit*line.quantity)}</td></tr>`;
+    }).join('');
+    const decision = await studioDialogDecision('Request Refund',`
+        <div class="studio-dialog-table"><table class="pos-grid"><thead><tr><th>Item</th><th>Qty</th><th>Refund</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <dl class="studio-dialog-amounts"><div><dt>Amount requested</dt><dd>${money(amount)}</dd></div></dl>
+        <label>Refund reason<textarea name="reason" required rows="2" autofocus></textarea></label>
+    `,'Request Refund');
+    if (!decision?.reason.trim()) return;
+    const request = {operationId:crypto.randomUUID(),lines,tenders,reason:decision.reason.trim()};
     posRefundAttempts.set(saleId,request);
     await json(`/api/pos/sales/${saleId}/refunds`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});posRefundAttempts.delete(saleId);
     if(window.posCompleted)posCompleted();
@@ -254,8 +271,10 @@ async function refundPosSale(saleId) {
 }
 
 async function voidPosSale(saleId) {
-    const reason = prompt('Void reason:');
-    if (!reason || !reason.trim()) return;
+    const decision = await studioDialogDecision('Void draft sale',
+        '<label>Void reason<textarea name="reason" required rows="2" autofocus></textarea></label>', 'Void Sale', {danger:true});
+    const reason = decision?.reason.trim();
+    if (!reason) return;
     await json(`/api/pos/sales/${saleId}/void`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

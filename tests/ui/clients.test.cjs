@@ -7,7 +7,8 @@ function setup(){
  fixture.clients=[{id:'a',displayName:'Andrea Campbell',email:'andrea@example.test',phone:'876-555-0123'},{id:'b',displayName:'Andrea Campbell',email:'other@example.test'}].map(c=>({...c,clientType:'Individual',relationshipStatus:'Active',clientSince:'2020-01-01',tags:[],metadata:{},primaryWorkspaceId:'w1',totalJobs:1,lifetimeValue:30}));
  fixture.jobs=[{id:'j1',clientId:'a',title:'Graduation',workspaceId:'w1',workspace:'Portraits',status:'Ready for Delivery'},{id:'j2',clientId:'b',title:'Other client job',workspaceId:'w1',status:'Completed'},{id:'j3',clientName:'Andrea Campbell',title:'Unlinked snapshot',status:'Pending'}];
  w.conversationView=w.document.getElementById('conversationView');w.genericView=w.document.getElementById('genericView');w.StudioPage={escape:v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),setCount:c=>fixture.count=c};
- w.eval(fs.readFileSync(path.join(root,'studio-access.js'),'utf8'));
+ w.esc=w.StudioPage.escape;
+ for(const file of ['studio-access.js','studio-dialog.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
  w.openWorkspaceJob=async id=>fixture.opened.push(id);w.StudioNextActions={openEnquiry:async id=>fixture.enquiry=id};
  w.studioNavigate=async(view,options={})=>{fixture.navigation={view,options};if(view==='clients')await w.StudioClients.render(options);};
  w.StudioClientReminders={mountClient:async(host,jobs)=>{fixture.reminderJobs=jobs;host.textContent='Scheduled client messages';}};

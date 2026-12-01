@@ -13,7 +13,7 @@ test('pending booking inquiry form initializes template controls and save handle
  w.json=async()=>[];
  w.StudioGraphTemplates={preview(){}};
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
- w.eval(fs.readFileSync(path.join(root,'frontdesk.js'),'utf8'));
+ for(const file of ['studio-dialog.js','frontdesk.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
  w.eval("frontDeskWorkspaces=[{id:'workspace',name:'Weddings'}]");
  await w.openPendingBookingForm({id:'inquiry',workspaceId:'workspace',contactName:'Client',contactAddress:'client@example.test',channel:'Email',subject:'Session'},null);
  const form=w.document.querySelector('dialog form');

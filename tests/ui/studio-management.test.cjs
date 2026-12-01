@@ -75,8 +75,8 @@ test('About support card opens the existing key generator in a dialog without ch
 test('About retains demo removal confirmation and does not mutate data on cancellation',async t=>{
  const {w}=setup(t);await new Promise(resolve=>w.setTimeout(resolve,0));await w.studioNavigate('about');const read=w.json,writes=[];
  w.json=async(url,options)=>{if(options?.method==='POST'){writes.push({url,options});return{message:'Demo removed.'};}return read(url,options);};
- w.prompt=()=>null;const button=w.document.querySelector('[data-demo-remove]');await button.onclick();assert.equal(writes.length,0);
- w.prompt=()=>'REMOVE STUDIO DEMO DATA';await button.onclick();assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/admin/connected-workflow/demo-data/remove');assert.equal(JSON.parse(writes[0].options.body).confirmation,'REMOVE STUDIO DEMO DATA');assert.equal(button.disabled,false);assert.match(w.document.querySelector('[data-demo-status]').textContent,/Demo removed/);
+ w.studioDialogDecision=async()=>null;const button=w.document.querySelector('[data-demo-remove]');await button.onclick();assert.equal(writes.length,0);
+ w.studioDialogDecision=async()=>({confirmation:'REMOVE STUDIO DEMO DATA'});await button.onclick();assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/admin/connected-workflow/demo-data/remove');assert.equal(JSON.parse(writes[0].options.body).confirmation,'REMOVE STUDIO DEMO DATA');assert.equal(button.disabled,false);assert.match(w.document.querySelector('[data-demo-status]').textContent,/Demo removed/);
 });
 
 

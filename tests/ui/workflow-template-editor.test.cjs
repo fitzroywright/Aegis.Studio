@@ -7,7 +7,7 @@ function setup(t){
  w.StudioPage={begin:()=>()=>true,html:({title,tools,content})=>`<h1>${title}</h1>${tools}<div>${content}</div>`,bind(){},setCount(){}};
 require('./studio-page-fixture.cjs')(w); const calls=[],product={id:'11111111-1111-1111-1111-111111111111',name:'Retouching',isActive:true};
  w.json=async(url,options)=>{const body=options?.body?JSON.parse(options.body):null;calls.push({url,options,body});if(url.includes('/drafts'))return [];if(url.includes('/draft'))return {revision:1};if(url.endsWith('/publish'))return {version:2};if(url.includes('/pos/catalog'))return [product];if(url.includes('studio-employees'))return [{userName:'operator',displayName:'Operator'}];if(url.endsWith('/preview'))return {nodes:[{id:'review',status:'Available'}],edges:{}};return [];};
- for(const file of ['dagre.min.js','workflow-graph.js','media-production.js','workflow-template-editor.js','commercial.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
+ for(const file of ['dagre.min.js','workflow-graph.js','studio-dialog.js','media-production.js','workflow-template-editor.js','commercial.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
  const steps=[{key:'review',title:'Review requirements',activityType:'Other',area:'Editing'},{key:'delivery',title:'Shared delivery',activityType:'Delivery',area:'Editing',dependsOn:['review']}],definition={name:'Graduation',description:'Photo services',steps,workflow:w.StudioGraph.fromSteps(steps),products:[]};
  return {w,calls,definition,product};
 }

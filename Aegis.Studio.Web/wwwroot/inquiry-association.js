@@ -3,12 +3,15 @@
     const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const api=(url,method,body)=>root.json(url,method?{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:undefined);
     function dialog(title,content){
-        const node=document.createElement('dialog');node.className='direct-message-dialog';
-        node.innerHTML=`<form class="direct-message-form"><div class="message-dialog-heading"><h2>${esc(title)}</h2><button class="message-dialog-close" type="button" aria-label="Close">×</button></div>${content}<p role="alert" data-error></p></form>`;
-        document.body.append(node);node.querySelector('[aria-label=Close]').onclick=()=>node.close();node.onclose=()=>node.remove();node.showModal();return node;
+        return studioDialog(title,`<form class="studio-compact-form inquiry-association-form">${content}<p role="alert" data-error></p></form>`,{size:'form'});
     }
     const error=(node,cause)=>node.querySelector('[data-error]').textContent=cause.message||'Unable to save. Please try again.';
-    function submit(node,action){node.querySelector('form').onsubmit=async event=>{event.preventDefault();const button=event.submitter||node.querySelector('[type=submit]');button.disabled=true;try{await action(event.target);node.close();}catch(cause){error(node,cause);}finally{button.disabled=false;}};}
+    function submit(node,action){
+        const form=node.querySelector('form'),button=form.querySelector('[type=submit]');
+        form.insertAdjacentHTML('beforeend',studioDialogActions(button.textContent));
+        button.remove();
+        form.querySelector('[data-studio-dialog-cancel]').onclick=()=>node.close();
+        form.onsubmit=async event=>{event.preventDefault();const button=event.submitter||node.querySelector('[type=submit]');button.disabled=true;try{await action(event.target);node.close();}catch(cause){error(node,cause);}finally{button.disabled=false;}};}
     const pending=new WeakMap();
     async function mount(host,id,conversation,reload){
         const revision={},initialHeader=host.querySelector('.detail-header,.message-conversation-header');pending.set(host,revision);

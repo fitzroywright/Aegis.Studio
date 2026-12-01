@@ -38,7 +38,17 @@
     ? 'Select exactly the photos in the published gallery. Email attachments and individual download links support up to 10 photos.'
     : 'If email attachments exceed the limit, Studio uses a private download link when configured. Gallery sharing requires an exact match with a published gallery.';
    const requestId=crypto.randomUUID();
-   const dialog=studioDialog('Send to Client',`<form class="jd-file-form"><p>Share ${assets.length} approved photograph(s) with the client linked to this Job. ${instructions}</p><ul>${assets.map(a=>'<li>'+escape(a.approvedFileName||a.fileName)+'</li>').join('')}</ul><label>Delivery method<select name="method">${fileMethods}<option value="Gallery">Email private gallery sign-in link</option><option value="WhatsApp">Prepare WhatsApp gallery link</option></select></label><label>Image quality<select name="quality"><option value="Full">Full-resolution JPEG</option><option value="Compressed">Compressed JPEG (2048 px)</option><option value="Proof">Watermarked proof</option></select></label><label>Subject<input name="subject" required maxlength="200" value="Your photographs"></label><label>Message<textarea name="body" required maxlength="10000">Good day, your requested photographs are ready.</textarea></label><button type="submit" class="jd-save">Queue email to client</button><p role="alert"></p></form>`);
+   const dialog=studioDialog('Send to Client',`<form class="studio-compact-form">
+      <div class="studio-dialog-context"><strong>${escape(job.clientName||'Client')} · ${escape(job.title)}</strong></div>
+      <details class="studio-dialog-disclosure"><summary>${assets.length} approved photograph${assets.length===1?'':'s'} selected</summary><ul>${assets.map(a=>'<li>'+escape(a.approvedFileName||a.fileName)+'</li>').join('')}</ul></details>
+      <div class="studio-dialog-pair">
+        <label>Delivery method<select name="method" autofocus>${fileMethods}<option value="Gallery">Email private gallery sign-in link</option><option value="WhatsApp">Prepare WhatsApp gallery link</option></select></label>
+        <label>Image quality<select name="quality"><option value="Full">Full-resolution JPEG</option><option value="Compressed">Compressed JPEG (2048 px)</option><option value="Proof">Watermarked proof</option></select></label>
+      </div>
+      <label>Subject<input name="subject" required maxlength="200" value="Your photographs"></label>
+      <label>Message<textarea name="body" rows="3" required maxlength="10000">Good day, your requested photographs are ready.</textarea></label>
+      <small>${instructions}</small><p role="alert"></p>${studioDialogActions('Queue email to client')}
+   </form>`,{size:'form'});
    const form=dialog.querySelector('form'),button=form.querySelector('[type=submit]'),status=form.querySelector('[role=alert]');
    form.elements.method.onchange=()=>{form.elements.quality.disabled=form.elements.method.value!=='Email';button.textContent=form.elements.method.value==='WhatsApp'?'Prepare share link':'Queue email to client';};
    form.elements.method.onchange();
@@ -74,7 +84,7 @@
       const row=document.createElement('p'),label=document.createElement('span');
       label.textContent=`Expires ${new Date(item.expiresAt).toLocaleString()} · ${item.downloadCount} download requests${item.revokedAt?' · Revoked':''} `;
       row.append(label);
-      if(!item.revokedAt){const button=document.createElement('button');button.type='button';button.textContent='Revoke';button.onclick=async()=>{if(!confirm('Revoke this download link?'))return;button.disabled=true;try{await json(endpoint+'/'+item.id+'/revoke',{method:'POST'});await load();}catch(e){host.textContent=e.message;}};row.append(button);}
+      if(!item.revokedAt){const button=document.createElement('button');button.type='button';button.textContent='Revoke';button.onclick=async()=>{if(!await studioDialogDecision('Revoke download link','<p>The recipient will no longer be able to use this link.</p>','Revoke Link',{danger:true}))return;button.disabled=true;try{await json(endpoint+'/'+item.id+'/revoke',{method:'POST'});await load();}catch(e){host.textContent=e.message;}};row.append(button);}
       host.append(row);
      }
     }catch(e){host.textContent=e.message;}

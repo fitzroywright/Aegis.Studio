@@ -423,8 +423,11 @@ function bindFrontDeskSelection(entry){
 
  host.querySelector('[data-fd-reception-action]')?.addEventListener('click',async event=>{
   const button=event.currentTarget, action=button.dataset.fdReceptionAction, businessDate=frontDeskVisitDate(entry);
-  if(action==='Arrive'&&businessDate>frontDeskDateKey(new Date())&&!window.confirm('Record early arrival for the appointment on '+businessDate+'?'))return;
   button.disabled=true;
+  if(action==='Arrive'&&businessDate>frontDeskDateKey(new Date())&&
+     !await studioDialogDecision('Record early arrival',`<p>The appointment is scheduled for ${esc(businessDate)}. Record the customer's arrival now?</p>`,'Record Arrival')){
+   button.disabled=false;return;
+  }
   const operationId=button.dataset.operationId||(button.dataset.operationId=crypto.randomUUID());
   try {
    await json('/api/frontdesk/jobs/'+encodeURIComponent(entry.jobId)+'/reception',{
@@ -456,9 +459,23 @@ function bindFrontDeskSelection(entry){
  depositButton?.addEventListener('click',async()=>{
   if(depositSending||!depositState)return;
   const reminder=!!depositState.messageId;
-  if(reminder&&!window.confirm('Send a deposit reminder to this customer?'))return;
   depositSending=true;depositButton.disabled=true;
-  try{const channels=await json('/api/frontdesk/deposit-delivery-channels');if(!channels.length)throw Error('No deposit delivery channel is configured.');const preferred=channels.includes(depositState.channel)?depositState.channel:channels[0];const channel=channels.length===1?channels[0]:prompt('Delivery channel: '+channels.join(' or '),preferred);if(!channel)return;if(!channels.includes(channel))throw Error('Choose a configured channel.');await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-requested?channel='+encodeURIComponent(channel)+(reminder?'&reminder=true':''),{method:'POST'});await refreshDepositStatus();}catch(error){fail(error);}finally{depositSending=false;await refreshDepositStatus();}
+  try{
+   const channels=await json('/api/frontdesk/deposit-delivery-channels');
+   if(!channels.length)throw Error('No deposit delivery channel is configured.');
+   if(!host.isConnected)return;
+   const preferred=channels.includes(depositState.channel)?depositState.channel:channels[0];
+   const booking=entry.request.request;
+   const due=Math.max(0,Number(booking.requiredDeposit||0)-Number(entry.request.recordedDeposit||0));
+   const action=reminder?'Send Reminder':'Send Request';
+   const fields=`<div class="studio-dialog-context"><strong>${esc(booking.clientName)} · ${esc(booking.title)}</strong></div>
+    <dl class="studio-dialog-amounts"><div><dt>Deposit remaining</dt><dd>${money(due)}</dd></div></dl>
+    <label>Delivery channel<select name="channel" required autofocus>${channels.map(channel=>`<option value="${esc(channel)}" ${channel===preferred?'selected':''}>${esc(channel)}</option>`).join('')}</select></label>`;
+   const decision=await studioDialogDecision(reminder?'Send deposit reminder':'Send deposit request',fields,action);
+   if(!decision||!host.isConnected)return;
+   await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-requested?channel='+encodeURIComponent(decision.channel)+(reminder?'&reminder=true':''),{method:'POST'});
+  }catch(error){fail(error);}finally{depositSending=false;await refreshDepositStatus();}
+
  });
  if(depositStatus){
   refreshDepositStatus();
@@ -596,8 +613,11 @@ async function reviewFrontDeskGalleryRequest(conversationId){
       }catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}
     };
 }
-function frontDeskDialog(title,contents){
-    const dialog=document.createElement('dialog');dialog.className='frontdesk-dialog';dialog.innerHTML=`<form class="request-form"><header class="studio-dialog-heading"><h2>${esc(title)}</h2><button class="studio-dialog-close" type="button" data-cancel aria-label="Close">×</button></header>${contents}<p role="alert"></p><div class="dialog-actions"><button type="button" data-cancel>Cancel</button><button class="primary" type="submit">Save</button></div></form>`;document.body.appendChild(dialog);dialog.querySelectorAll('[data-cancel]').forEach(button=>button.onclick=()=>dialog.close());dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();return dialog;
+function frontDeskDialog(title, contents, action = 'Save', size = 'form'){
+    const dialog=studioDialog(title,`<form class="studio-compact-form">${contents}<p role="alert"></p>${studioDialogActions(action)}</form>`,{size});
+    dialog.classList.add('frontdesk-dialog');
+    dialog.querySelector('[data-close]').setAttribute('data-cancel','');
+    return dialog;
 }
 async function launchStudioNewBookingAction(){
     try{
@@ -624,9 +644,31 @@ async function openPendingBookingForm(enquiry,client){
 
 
     const jobTemplates=await json('/api/commercial/templates/Job');
-    const dialog=frontDeskDialog('Pending booking request',`<p>A Pending Job is created now. FrontDesk reviews, routes and confirms it separately.</p>${enquiry?'':'<label>Source<select name="source">'+frontDeskSources.map(source=>'<option value="'+source+'" '+(source==='Staff Entry'?'selected':'')+'>'+source+'</option>').join('')+'</select></label>'}<label>Job Template<select name="jobTemplate"><option value="">Custom Job</option>${jobTemplates.map(t=>`<option value="${t.id}">${esc(t.definition.name)}</option>`).join('')}</select></label><div class="frontdesk-template-tools"><button type="button" class="action" data-template-preview disabled>Preview job template</button><div data-template-services aria-live="polite"></div></div><label>Workspace<select name="workspace" required>${frontDeskWorkspaces.map(w=>`<option value="${w.id}" ${w.id===enquiry?.workspaceId?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label><label>Client<input name="client" required maxlength="200" value="${esc(enquiry?.contactName||client?.displayName||'')}"></label><label>Email<input name="email" type="email" required maxlength="320" value="${esc(['Email','Website'].includes(enquiry?.channel)?enquiry.contactAddress:(client?.email||''))}"></label><label>Phone (international format, e.g. +1876…)<input name="phone" maxlength="80" value="${esc(client?.phone||'')}"></label><label>Wedding / session title<input name="title" required maxlength="200" value="${esc(enquiry?.subject||'')}"></label><label>Event date<input name="date" type="date" required></label><label>Required deposit (JMD)<input name="deposit" type="number" min="0" max="999999999" step="0.01" value="0"></label><label>Special instructions<textarea name="notes" maxlength="4000" placeholder="Photography requirements, accessibility needs, preferences or other instructions for this job"></textarea></label>`);
+    const sources=frontDeskSources.map(source=>`<option ${source==='Staff Entry'?'selected':''}>${esc(source)}</option>`).join('');
+    const dialog=frontDeskDialog('Pending booking request',`
+        <p>Front Desk reviews and confirms the job after it is created.</p>
+        <div class="studio-dialog-pair">
+            <label>Workspace<select name="workspace" required>${frontDeskWorkspaces.map(w=>`<option value="${w.id}" ${w.id===enquiry?.workspaceId?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>
+            ${enquiry?'':`<label>Source<select name="source">${sources}</select></label>`}
+        </div>
+        <label>Job template<select name="jobTemplate"><option value="">Custom Job</option>${jobTemplates.map(t=>`<option value="${t.id}">${esc(t.definition.name)}</option>`).join('')}</select></label>
+        <div class="studio-dialog-tools frontdesk-template-tools"><button type="button" class="action" data-template-preview disabled>Preview job template</button><div data-template-services aria-live="polite"></div></div>
+        <div class="studio-dialog-pair">
+            <label>Wedding / session title<input name="title" required maxlength="200" value="${esc(enquiry?.subject||'')}"></label>
+            <label>Client<input name="client" required maxlength="200" value="${esc(enquiry?.contactName||client?.displayName||'')}"></label>
+        </div>
+        <div class="studio-dialog-pair">
+            <label>Event date<input name="date" type="date" required></label>
+            <label>Required deposit (JMD)<input name="deposit" type="number" min="0" max="999999999" step="0.01" value="0"></label>
+        </div>
+        <div class="studio-dialog-pair">
+            <label>Email<input name="email" type="email" required maxlength="320" value="${esc(['Email','Website'].includes(enquiry?.channel)?enquiry.contactAddress:(client?.email||''))}"></label>
+            <label>Phone (international format)<input name="phone" maxlength="80" value="${esc(client?.phone||'')}"></label>
+        </div>
+        <label>Special instructions<textarea name="notes" rows="2" maxlength="4000" placeholder="Photography requirements, accessibility needs or preferences"></textarea></label>
+    `,'Create Pending Job');
     const form=dialog.querySelector('form');if(enquiry)form.elements.workspace.disabled=true;
-    if(enquiry?.id&&typeof window.openIntakeRoster==='function'){const tools=document.createElement('div');for(const [text,fn] of [['Subjects / roster',openIntakeRoster]]){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=()=>fn(enquiry.id);tools.append(b);}form.append(tools);}
+    if(enquiry?.id&&typeof window.openIntakeRoster==='function'){const tools=document.createElement('div');for(const [text,fn] of [['Subjects / roster',openIntakeRoster]]){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=()=>fn(enquiry.id);tools.append(b);}form.querySelector('.dialog-actions').before(tools);}
 
     let selectedServices=null;const products=await json('/api/pos/catalog');
     form.elements.jobTemplate.onchange=()=>{const t=jobTemplates.find(t=>t.id===form.elements.jobTemplate.value);selectedServices=t?(t.definition.products||[]).map(p=>p.catalogItemId):null;form.querySelector('[data-template-preview]').disabled=!t;form.querySelector('[data-template-services]').innerHTML=t?products.filter(p=>p.isActive).map(p=>`<label><input data-service="${p.id}" type="checkbox" ${selectedServices.includes(p.id)?'checked':''}>${esc(p.name)}</label>`).join(''):'';form.querySelectorAll('[data-service]').forEach(el=>el.onchange=()=>selectedServices=[...form.querySelectorAll('[data-service]:checked')].map(x=>x.dataset.service));};
@@ -728,8 +770,8 @@ async function showClientQuotes(clientId){
  const quotes=await json('/api/frontdesk/quotes?clientId='+clientId);
  const dialog=studioDialog('Client quotes',`<button class="primary" data-create>New quote</button><div>${quotes.map(q=>`<article class="task-card"><strong>${esc(q.request.title)} · ${money(q.total)}</strong><small>${esc(q.status)}${q.deliveryStatus?' · Email: '+esc(q.deliveryStatus):''}</small>${q.deliveryError?`<p role="alert">${esc(q.deliveryError)}</p>`:''}<p>${esc(q.request.instructions||'')}</p>${q.status==='Draft'?`<button class="action" data-send="${q.id}">Send quote by email</button>`:''}${['Draft','Queued'].includes(q.status)?`<button class="action" data-accept="${q.id}">Record acceptance</button>`:''}${q.status==='Accepted'?`<button class="primary" data-convert="${q.id}">Create pending booking</button>`:''}</article>`).join('')||'<p>No quotes yet.</p>'}</div><p role="alert"></p>`);
  const refresh=async()=>{dialog.close();await showClientQuotes(clientId);};
- dialog.querySelectorAll('[data-send]').forEach(b=>b.onclick=async()=>{if(!confirm('Queue this quote for delivery to the client’s saved email address?'))return;try{await json(`/api/frontdesk/quotes/${b.dataset.send}/send`,{method:'POST'});await refresh();}catch(e){dialog.querySelector('[role=alert]').textContent=e.message;}});
- dialog.querySelectorAll('[data-accept]').forEach(b=>b.onclick=async()=>{const reference=prompt('Client acceptance reference (email, phone call or signed document):');if(!reference)return;try{await json(`/api/frontdesk/quotes/${b.dataset.accept}/accept`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reference})});await refresh();}catch(e){dialog.querySelector('[role=alert]').textContent=e.message;}});
+ dialog.querySelectorAll('[data-send]').forEach(b=>b.onclick=async()=>{if(!await studioDialogDecision('Send quote','<p>Queue this quote for delivery to the client’s saved email address?</p>','Send Quote'))return;try{await json(`/api/frontdesk/quotes/${b.dataset.send}/send`,{method:'POST'});await refresh();}catch(e){dialog.querySelector('[role=alert]').textContent=e.message;}});
+ dialog.querySelectorAll('[data-accept]').forEach(b=>b.onclick=async()=>{const decision=await studioDialogDecision('Record quote acceptance','<label>Client acceptance reference<input name="reference" placeholder="Email, phone call or signed document" required autofocus></label>','Record Acceptance');const reference=decision?.reference;if(!reference)return;try{await json(`/api/frontdesk/quotes/${b.dataset.accept}/accept`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reference})});await refresh();}catch(e){dialog.querySelector('[role=alert]').textContent=e.message;}});
  dialog.querySelectorAll('[data-convert]').forEach(b=>b.onclick=async()=>{try{await json(`/api/frontdesk/quotes/${b.dataset.convert}/convert`,{method:'POST'});dialog.close();await showFrontDesk();}catch(e){dialog.querySelector('[role=alert]').textContent=e.message;}});
  dialog.querySelector('[data-create]').onclick=()=>{const editor=frontDeskDialog('New client quote',`<label>Workspace<select name="workspace">${frontDeskWorkspaces.map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label><label>Work / service<input name="title" required maxlength="200"></label><label>Event date<input name="date" type="date" required></label><label>Estimated cost before tax (JMD)<input name="amount" type="number" min="0.01" max="999999999" step="0.01" required></label><label>Tax %<input name="tax" type="number" min="0" max="100" step="0.01" value="0"></label><label>Required deposit (JMD)<input name="deposit" type="number" min="0.01" step="0.01" required></label><label>Instructions<textarea name="notes" maxlength="4000"></textarea></label>`);editor.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{await json('/api/frontdesk/quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({clientId,workspaceId:f.elements.workspace.value,title:f.elements.title.value,eventDate:f.elements.date.value,instructions:f.elements.notes.value,requiredDeposit:Number(f.elements.deposit.value),estimate:{lines:[{description:f.elements.title.value,quantity:1,unitPrice:Number(f.elements.amount.value)}],taxRatePercent:Number(f.elements.tax.value),dueAtUtc:new Date(f.elements.date.value+'T12:00:00').toISOString(),currency:'JMD'}})});editor.close();await refresh();}catch(error){f.querySelector('[role=alert]').textContent=error.message;}};};
  return dialog;

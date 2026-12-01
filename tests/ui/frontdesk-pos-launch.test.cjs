@@ -21,7 +21,8 @@ function setupDeposit(){
     w.esc=value=>String(value);
     w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
     w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
-    w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/media-production.js'),'utf8'));
+    w.money=amount=>`J$${Number(amount).toFixed(2)}`;
+    w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-dialog.js'),'utf8'));
     return {...context,booking};
 }
 

@@ -3,8 +3,6 @@ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;
 const money=value=>new Intl.NumberFormat('en-JM',{style:'currency',currency:'JMD'}).format(Number(value||0));
 function studioFinancials(job){const e=job.financialEvents||[];const charges=e.filter(x=>/^(charge|adjustment|discount|POS Sale|POS Refund)$/i.test(x.kind)).reduce((n,x)=>n+Number(x.amount),0),received=e.filter(x=>/^(payment|paymentconfirmation|deposit|refund|reversal|POS Sale|POS Refund)$/i.test(x.kind)).reduce((n,x)=>n+Number(x.amount),0);return {charges,received,balance:Math.max(0,charges-received)};}
 let posLaunch=null;
-function studioDialog(title,body){const d=document.createElement('dialog');d.innerHTML=`<header><h2>${esc(title)}</h2><button type="button" data-close>Close</button></header>${body}`;document.body.append(d);d.querySelector('[data-close]').onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();return d;}
-
 async function json(url,options={}){const headers=new Headers(options.headers||{});if(posLaunch)headers.set('X-Studio-Pos-Launch',posLaunch.token);const r=await fetch(url,{...options,headers});if(!r.ok){let e;try{e=await r.json();}catch{}throw Error(e?.error||`Operation failed (${r.status}).`);}return r.status===204?null:r.json();}
 function showFrontDesk(){window.close();}
 function posCompleted(){window.studioPosDirty=false;sessionStorage.removeItem('studio-pos-draft:'+posLaunch.token);window.opener?.postMessage({type:'studio-pos-completed',jobId:posLaunch.jobId},location.origin);}

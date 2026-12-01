@@ -93,26 +93,11 @@
 .fd-more-actions>button{display:block;border:1px solid var(--fd-border);background:var(--fd-surface);padding:10px;font-size:12px;width:150px}
 .fd-more-actions[open]{align-self:end}
 
-/* Record Deposit uses the shared dialog chrome with content-based sizing. */
-.studio-work-dialog:has(>.studio-dialog-body>.fd-deposit-form){
- --studio-dialog-display:flex;
- --studio-dialog-height:fit-content;
- --studio-dialog-width:min(460px,calc(100vw - 20px));
- --studio-dialog-max-height:calc(100dvh - 20px);
- --studio-dialog-body-max-height:none;
- --studio-dialog-body-padding:12px;
+/* Align the method label with its control beside the amount on desktop. */
+.fd-deposit-form label.fd-payment-method { grid-template-columns:auto minmax(0,1fr);align-items:center;align-self:end; }
+@media(max-width:480px) {
+ .fd-deposit-form label.fd-payment-method { grid-template-columns:minmax(0,1fr); }
 }
-.fd-deposit-form.subject-form{grid-template-columns:minmax(0,1fr);gap:8px}
-.fd-deposit-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.fd-deposit-fields:has(select[name="method"]){grid-template-columns:minmax(0,1fr);gap:8px}
-.fd-deposit-fields:has(select[name="method"])>label{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:8px}
-.fd-deposit-form label{font-size:12px;color:var(--theme-text,inherit);min-width:0}
-.fd-deposit-form :is(input,select,textarea){font:inherit;min-width:0;width:100%;box-sizing:border-box;border:1px solid var(--theme-border,#d6d9de);border-radius:4px;background:var(--theme-surface,#fff);color:var(--theme-text,inherit);padding:6px 8px}
-.fd-deposit-form .dialog-actions button{font-size:12px}
-@media(max-width:340px){.fd-deposit-fields:has(select[name="method"])>label{grid-template-columns:1fr}}
-.fd-deposit-form [hidden]{display:none}
-.fd-deposit-form.subject-form>.dialog-actions{position:static;margin:0;padding:0}
-.fd-deposit-form>[role=alert]{margin:0}
 
 .fd-empty{padding:24px;font-size:13px;color:var(--fd-muted)}
 .fd-warning,.fd-load-warning{padding:8px 24px;margin:0;font-size:11px;background:#fff1dc;color:#925208}

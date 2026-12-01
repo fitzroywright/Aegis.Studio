@@ -296,10 +296,25 @@
 
         const panel=document.getElementById('studioDemoLoader');
         if(!panel)return;
+        let confirmingDemoChange=false;
+        const confirmDemoChange=async(title,copy,action)=>{
+            if(confirmingDemoChange)return null;
+            confirmingDemoChange=true;
+            const phrase='REMOVE STUDIO DEMO DATA';
+            try {
+                const result=await studioDialogDecision(title,
+                    `<p>${esc(copy)}</p><label><span>Type <strong>${phrase}</strong> to continue</span><input name="confirmation" pattern="${phrase}" required autocomplete="off" autofocus></label>`,
+                    action,{danger:true});
+                return result?.confirmation===phrase?phrase:null;
+            } finally {
+                confirmingDemoChange=false;
+            }
+        };
         const runDemo=async(reset=true)=>{
             reset=true;
             const status=panel.querySelector('[data-demo-status]'),meter=panel.querySelector('[data-demo-progress]');
-            if(reset&&window.prompt('This clears Studio business records and files, then rebuilds the complete demo including job templates and photographs. Type REMOVE STUDIO DEMO DATA to continue.')!=='REMOVE STUDIO DEMO DATA')return;
+            if(reset&&!await confirmDemoChange('Reset and rebuild demo data','This clears Studio business records and files, then rebuilds the complete demo including job templates and photographs.','Reset Demo Data'))return;
+            if(!current())return;
             const buttons=[...panel.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);panel.setAttribute('aria-busy','true');meter.hidden=false;meter.value=0;
             status.textContent=reset?'Starting full demo reset and regeneration…':'Starting full demo reset and recreation…';
             try{
@@ -314,8 +329,8 @@
         };
         panel.querySelector('[data-demo-remove]').onclick=async()=>{
             const status=panel.querySelector('[data-demo-status]');
-            const confirmation=window.prompt('This clears all Studio business records and stored files while preserving system configuration. Type REMOVE STUDIO DEMO DATA to continue.');
-            if(confirmation!=='REMOVE STUDIO DEMO DATA')return;
+            const confirmation=await confirmDemoChange('Remove demo data','This clears all Studio business records and stored files while preserving system configuration.','Remove Demo Data');
+            if(!confirmation||!current())return;
             const button=panel.querySelector('[data-demo-remove]');
             button.disabled=true;
             status.textContent='Clearing Studio business records and files…';

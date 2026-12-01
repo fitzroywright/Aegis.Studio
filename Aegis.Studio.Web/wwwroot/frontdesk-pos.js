@@ -17,22 +17,23 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
     if(document.body.dataset.studioView!=='frontdesk')throw Error('Financial actions are available from Front Desk.');
     const bookings=requests.filter(b=>!['Confirmed','Cancelled'].includes(b.status));
     const preselected=bookings.some(b=>b.id===bookingId);
-    const dialog=studioDialog('Take Payment',`<form class="subject-form fd-deposit-form">
+    const dialog=studioDialog('Take Payment',`<form class="studio-compact-form fd-deposit-form">
         <label>Apply Payment To<select name="bookingId" required ${preselected?'':'autofocus'}><option value="">Choose a booking…</option>
         ${bookings.map(b=>`<option value="${esc(b.id)}" ${b.id===bookingId?'selected':''}>${esc(b.request.clientName)} · ${esc(b.request.title)}${b.intakeReference?' · '+esc(b.intakeReference):''}</option>`).join('')}</select></label>
-        <label>Payment purpose<select name="purpose"><option value="deposit">Deposit</option><option value="partial">Partial payment</option><option value="full">Full settlement</option></select></label>
-        <div class="fd-deposit-fields">
-            <label>Amount<input name="amount" type="number" min=".01" max="999999999" step=".01" required ${preselected?'autofocus':''}></label>
-            <label>Deposit Date<input name="depositDate" type="date" value="${frontDeskDateKey(new Date())}" required></label>
+        <dl class="studio-dialog-amounts" data-deposit-summary hidden><div><dt>Deposit remaining</dt><dd data-deposit-remaining></dd></div></dl>
+        <div class="studio-dialog-pair">
+            <label>Payment purpose<select name="purpose"><option value="deposit">Deposit</option><option value="partial">Partial payment</option><option value="full">Full settlement</option></select></label>
+            <label>Deposit date<input name="depositDate" type="date" value="${frontDeskDateKey(new Date())}" required></label>
         </div>
-        <div class="fd-deposit-fields">
-            <label>Payment Method<select name="method" required><option value="">Choose a payment method…</option><option>Cash</option><option>Card</option><option value="BankTransfer">Bank Transfer</option><option>Other</option></select></label>
-            <label data-reference hidden>Reference Number<input name="reference" maxlength="200" disabled></label>
+        <div class="studio-dialog-pair">
+            <label>Amount (JMD)<input name="amount" type="number" min=".01" max="999999999" step=".01" required ${preselected?'autofocus':''}></label>
+            <label class="fd-payment-method">Payment method<select name="method" required><option value="">Choose a method…</option><option>Cash</option><option>Card</option><option value="BankTransfer">Bank Transfer</option><option>Other</option></select></label>
         </div>
+        <label data-reference hidden>Reference number<input name="reference" maxlength="200" disabled></label>
         <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label>
         <p role="alert" hidden></p>
         <div class="dialog-actions"><button type="button" data-cancel>Cancel</button><button class="primary" type="submit" ${bookings.length?'':'disabled'}>Record Payment</button></div>
-    </form>`);
+    </form>`, {size:'small'});
     const form=dialog.querySelector('form');
     const {amount,bookingId:target,method,reference,depositDate,notes,purpose}=form.elements;
     const alert=form.querySelector('[role=alert]');
@@ -56,6 +57,8 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
     const suggestAmount=()=>{
         const booking=bookings.find(b=>b.id===target.value);
         const due=booking?Math.max(0,Math.round((Number(booking.request.requiredDeposit||0)-Number(booking.recordedDeposit||0))*100)/100):0;
+        form.querySelector('[data-deposit-summary]').hidden=!booking;
+        form.querySelector('[data-deposit-remaining]').textContent=money(due);
         const balance=outstandingBalance(booking);
         purpose.querySelector('[value=full]').disabled=balance===null||balance<=0;
         if(purpose.value==='full'&&purpose.querySelector('[value=full]').disabled)purpose.value='partial';

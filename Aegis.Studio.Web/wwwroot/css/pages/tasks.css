@@ -36,15 +36,6 @@
 .st-task-messages footer{padding:8px 12px;border-top:1px solid var(--studio-border,#d9dde3)}
 .st-task-messages footer button{font-weight:650}
 .st-tasks-loading{padding:24px}
-.st-task-dialog{width:min(560px,calc(100vw - 32px));border:0;border-radius:12px;padding:0;box-shadow:0 18px 64px #0005}
-.st-task-dialog::backdrop{background:#14233488}
-.st-task-form{display:grid;gap:14px;padding:20px}
-.st-task-form header,.st-task-form footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.st-task-form header h2{margin:0}
-.st-task-form label{display:grid;gap:6px;font-weight:600}
-.st-task-form input,.st-task-form select{min-height:38px;border:1px solid #cbd2d9;border-radius:6px;padding:7px 9px;font:inherit}
-.st-task-form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.st-task-form [role=alert]{color:#b42318;margin:0;min-height:1.2em}
 @media(max-width:1100px){.st-tasks-grid{grid-template-columns:minmax(0,1fr);gap:10px}.st-task-table th,.st-task-table td{padding:8px}}
 @media(max-width:820px){.st-tasks-page{height:auto;overflow:visible}.st-tasks-grid{display:flex;flex-direction:column;height:auto}.st-tasks-panel{min-height:60vh}.st-task-messages{grid-column:1/-1}}
 @media(max-width:560px){.st-tasks-tools{align-items:stretch;flex-direction:column}.st-task-search{width:100%}.st-task-table{min-width:760px}}

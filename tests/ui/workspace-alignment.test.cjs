@@ -91,7 +91,7 @@ test('shared request helper accepts empty successful responses',async()=>{
 });
 
 test('Media shows all images by default and collection and subject filters live in the title bar',async()=>{
- const {w,panel}=environment();w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));
+ const {w,panel}=environment();w.eval(fs.readFileSync(path.join(root,'studio-dialog.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));
  const data={subjects:[],unmatched:[],assets:[{id:'a',assetKey:'a',versionId:'v1',fileName:'Ceremony.jpg',contentType:'image/jpeg',version:1,status:'Needs Editing',subjects:[],collection:'Ceremony'},{id:'b',assetKey:'b',versionId:'v2',fileName:'Other.jpg',contentType:'image/jpeg',version:1,status:'Needs Sorting',subjects:[],collection:''}]};
  w.json=async url=>url.split('?')[0].endsWith('/media')?mediaResponse(data,url):url.endsWith('/access')?{permissions:{manageProduction:false}}:[];
  await w.renderProductionMedia({id:'job'},panel,()=>true);
@@ -107,7 +107,7 @@ test('Media collection controls persist names and dropped files target the selec
  w.FormData=class {entries=[];append(key,value){this.entries.push([key,value]);}get(key){return this.entries.find(x=>x[0]===key)?.[1];}};
  const data={gallery:{default_collection:'General'},collections:['General'],subjects:[],assets:[],unmatched:[]},calls=[];
  w.json=async(url,options)=>{if(url.endsWith('/connected-workflow'))return {data:{sessions:[]}};if(url.endsWith('/media'))return data;if(url.endsWith('/access'))return {permissions:{manageProduction:true}};if(url.includes('/activities?'))return [];if(options){calls.push({url,options});if(url.endsWith('/collections'))data.collections.push(JSON.parse(options.body).name);if(url.includes('/collections/General'))data.collections=data.collections.map(x=>x==='General'?JSON.parse(options.body).name:x);return {assetId:'image'};}return [];};
- w.eval(fs.readFileSync(path.join(root,'subject-picker.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));
+ w.eval(fs.readFileSync(path.join(root,'subject-picker.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'studio-dialog.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));
  await w.renderProductionMedia({id:'job'},panel,()=>true);
  panel.querySelector('[data-new-collection]').click();let form=w.document.querySelector('dialog form');form.elements.name.value='Portraits';await form.onsubmit({preventDefault(){},currentTarget:form});
  assert.equal(panel.querySelector('[data-collection]').value,'Portraits');
@@ -122,7 +122,7 @@ test('Media collection controls persist names and dropped files target the selec
 test('upcoming tasks keep the Add task action outside the scrolling task list',async()=>{
  const {w,panel}=environment();w.studioFirstName=value=>value;w.StudioWorkflow={current:async()=>({canManage:true,canReview:true,userName:'staff',data:{}}),canReportTask:()=>true,open:async()=>{}};
  w.json=async url=>url.endsWith('/access')?{permissions:{manageProduction:true}}:Array.from({length:8},(_,i)=>({id:'task'+i,title:'Task '+i,status:'NotStarted',assignedTo:'staff'}));
- w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));
+ w.eval(fs.readFileSync(path.join(root,'studio-dialog.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));
  await w.renderCompactTasks({id:'job'},panel,()=>true);
  assert.equal(panel.querySelector('.thread-task-list .compact-task')?.textContent.includes('Task 0'),true);
  assert.equal(panel.querySelector('.thread-task-list [data-all]'),null);
@@ -134,7 +134,7 @@ test('large Media jobs show a searchable subject list beside overflowing images'
  const subjects=Array.from({length:100},(_,i)=>({id:'s'+i,name:'Subject '+i,reference:'R'+i,status:'Photographed',imageCount:1}));
  const assets=Array.from({length:6},(_,i)=>({id:'a'+i,assetKey:'a'+i,versionId:'v'+i,fileName:'Photo'+i+'.jpg',contentType:'image/jpeg',version:1,status:'Ready',subjects:['s'+i],collection:'General'}));
  w.json=async url=>url.split('?')[0].endsWith('/media')?mediaResponse({subjects,assets,collections:['General'],gallery:{},unmatched:[]},url):url.endsWith('/access')?{permissions:{manageProduction:false}}:[];
- w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));
+ w.eval(fs.readFileSync(path.join(root,'studio-dialog.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));
  await w.renderProductionMedia({id:'job'},panel,()=>true);
  assert.equal(panel.querySelector('[data-subject]'),null);
  const rail=panel.querySelector('.media-subject-rail');assert.equal(rail.hidden,false);assert.equal(rail.querySelectorAll('[data-subject-id]').length,101);
@@ -149,7 +149,7 @@ test('Pipeline shows stage groups with schedule and task on timeline and calenda
  const today=new Date();const time=new Date(today.getFullYear(),today.getMonth(),today.getDate()+1,10).toISOString();const end=new Date(today.getFullYear(),today.getMonth(),today.getDate()+1,12).toISOString();
  const requests=[];
  w.json=async(url,options)=>{requests.push(url);if(options)return {id:'new'};if(url==='/api/jobs')return [{id:'job',title:'Wedding',status:'Needs Scheduling',clientName:'Brown'}];if(url.startsWith('/api/schedule/entries?'))return [{id:'shoot',jobId:'job',title:'Wedding shoot',startsAtUtc:time,endsAtUtc:end,resourceIds:['photographer'],status:'Scheduled'},{id:'general',jobId:null,title:'Studio booking',startsAtUtc:time,endsAtUtc:end,resourceIds:[],status:'Tentative'}];if(url==='/api/operations/activities')return [{id:'task',jobId:'job',title:'Confirm location',scheduledAtUtc:time,dueAtUtc:time,status:'NotStarted'}];if(url==='/api/schedule/resources')return [{id:'photographer',name:'Taberfa',resourceType:'Staff',isActive:true}];if(url==='/api/auth/me')return {user:{isAdministrator:true}};if(url==='/api/workspaces')return [{id:'workspace',name:'Weddings'}];throw Error(url);};
- for(const file of ['calendar-layouts.js','studio-status-order.js','subject-picker.js','studio-page.js','scheduling.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
+ for(const file of ['studio-dialog.js','calendar-layouts.js','studio-status-order.js','subject-picker.js','studio-page.js','scheduling.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
  await w.showPipeline();w.genericView.querySelector('[data-pipeline-view="timeline"]').click();await new Promise(r=>setTimeout(r,10));
  assert.match(w.genericView.textContent,/Needs scheduling/);assert.match(w.genericView.textContent,/Wedding shoot/);assert.match(w.genericView.textContent,/Confirm location/);assert.match(w.genericView.textContent,/Unlinked schedule/);
  assert.equal(w.genericView.querySelectorAll('.pipeline-stage-lane').length,2);
@@ -167,7 +167,7 @@ test('Pipeline shows stage groups with schedule and task on timeline and calenda
 test('large galleries render one bounded page of previews and advance using a server cursor',async()=>{
  const {w,panel}=environment();const requests=[];
  w.json=async url=>{requests.push(url);if(url.endsWith('/access'))return {permissions:{manageProduction:false}};if(url.includes('/media')){const next=new URL(url,'https://studio.test').searchParams.has('after');return {subjects:[],collections:['General'],gallery:{},unmatched:[],totalAssets:100000,totalSubjects:327,hasMore:true,assets:Array.from({length:100},(_,i)=>{const id=String((next?100:0)+i).padStart(6,'0');return {id,assetKey:id,versionId:'v'+id,fileName:id+'.jpg',contentType:'image/jpeg',version:1,status:'Ready',subjects:[],collection:'General'};})};}return [];};
- w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));await w.renderProductionMedia({id:'job'},panel,()=>true);
+ w.eval(fs.readFileSync(path.join(root,'studio-dialog.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'media-production.js'),'utf8'));await w.renderProductionMedia({id:'job'},panel,()=>true);
  assert.equal(panel.querySelectorAll('.job-file-tile').length,100);assert.ok([...panel.querySelectorAll('img')].every(i=>i.src.endsWith('/preview?size=thumbnail')));assert.equal(panel.querySelector('[data-drag-asset]').dataset.dragAsset,'000000');
  await panel.querySelector('[data-next-page]').onclick();assert.equal(panel.querySelectorAll('.job-file-tile').length,100);assert.equal(panel.querySelector('[data-drag-asset]').dataset.dragAsset,'000100');assert.ok(requests.some(u=>u.includes('after=000099')));w.close();
 });

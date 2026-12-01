@@ -244,15 +244,13 @@ dialog::backdrop {
   justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
+  margin-top: 16px;
 }
 .job-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
-}
-.dialog-actions {
-  margin-top: 16px;
 }
 .icon-button {
   border: 0;

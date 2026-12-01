@@ -69,7 +69,13 @@
  async function edit(row){
   const people=await json('/api/studio-employees?assignable=true&limit=100');
   const date=row.dueAtUtc?dateKey(row.dueAtUtc):'';
-  const dialog=studioDialog('Next action — responsibility and due date',`<form class="studio-next-form"><p><strong>${esc(row.action.title)}</strong></p><label>Responsible person<select name="person"><option value="">Unassigned</option>${people.map(p=>`<option value="${esc(p.userName)}" ${p.userName?.toLowerCase()===row.assignedTo?.toLowerCase()?'selected':''}>${esc(p.displayName||p.userName)}</option>`).join('')}</select></label><label>Due date<input name="due" type="date" value="${esc(date)}"></label><label>Waiting reason<textarea name="waiting" maxlength="2000" placeholder="Record what is preventing progress">${esc(row.waitingReason||'')}</textarea></label><p>These details apply to this action. Workflow prerequisites still apply.</p><p role="alert"></p><button type="submit" class="primary">Save details</button></form>`);
+  const dialog=studioDialog('Assign / set due date',`<form class="studio-compact-form studio-next-form">
+   <div class="studio-dialog-context"><strong>${esc(row.action.title)}</strong></div>
+   <label>Responsible person<select name="person" autofocus><option value="">Unassigned</option>${people.map(p=>`<option value="${esc(p.userName)}" ${p.userName?.toLowerCase()===row.assignedTo?.toLowerCase()?'selected':''}>${esc(p.displayName||p.userName)}</option>`).join('')}</select></label>
+   <label>Due date<input name="due" type="date" value="${esc(date)}"></label>
+   <details class="studio-dialog-disclosure" ${row.waitingReason?'open':''}><summary>Waiting reason</summary><label>What is preventing progress?<textarea name="waiting" rows="2" maxlength="2000">${esc(row.waitingReason||'')}</textarea></label></details>
+   <p role="alert"></p>${studioDialogActions('Save details')}
+  </form>`,{size:'small'});
   const form=dialog.querySelector('form');
   if(row.assignedTo&&!people.some(p=>p.userName?.toLowerCase()===row.assignedTo.toLowerCase())){const option=new Option(row.assignedTo+' (current)',row.assignedTo,true,true);form.elements.person.add(option);}
   form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;try{

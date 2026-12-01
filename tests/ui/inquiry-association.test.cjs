@@ -7,7 +7,10 @@ const source=fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 function fixture(overrides={}){
     const dom=new JSDOM('<main><div class="message-conversation-header"></div></main>',{runScripts:'outside-only'});
-    const w=dom.window;w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.onclose?.();};
+    const w=dom.window;w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
+    w.esc=value=>String(value);
+    w.eval(fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-dialog.js'),'utf8'));
     const calls=[];let association={clientId:null,clientName:null,reference:'AEGIS-REFERENCE',candidates:[],canEdit:true,history:[],...overrides};
     w.json=async(url,options)=>{calls.push({url,options});if(url.endsWith('/association/client')){association={...association,clientId:JSON.parse(options.body).clientId,clientName:null};return association;}if(url.includes('/association/clients'))return [{id:'client-1',name:'A <client>',email:'client@example.test'}];if(url.endsWith('/association'))return association;if(url==='/api/jobs')return[];return{};};
     w.eval(source);return {w,calls,host:w.document.querySelector('main'),close:()=>w.close()};

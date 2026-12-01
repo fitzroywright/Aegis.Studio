@@ -25,7 +25,7 @@ function fixture(){
         if(url==='/api/messages/identity')return {displayName:'Paul',emailAddress:'paul@studio.test'};
         return [];
     };
-    for(const name of ['studio-status-order.js','subject-picker.js','studio-email-body.js','studio-message-card.js'])w.eval(fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot',name),'utf8'));
+    for(const name of ['studio-dialog.js','studio-status-order.js','subject-picker.js','studio-email-body.js','studio-message-card.js'])w.eval(fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot',name),'utf8'));
     w.ResizeObserver=class{observe(){}disconnect(){}};w.requestAnimationFrame=fn=>w.setTimeout(fn,0);
     w.eval(source);return {dom,w,requests};
 }

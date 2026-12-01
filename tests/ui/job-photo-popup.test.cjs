@@ -57,7 +57,7 @@ test('popup CSS fits images without cropping and preserves a visible stacked lay
  const preview=css.match(/\.jd-selected-preview \{([^}]+)\}/)[1];assert.doesNotMatch(preview,/clamp\(76px/);
  assert.doesNotMatch(css,/\.job-detail-selected-file\s*\{\s*display:none/);
  assert.match(css,/@media\(max-width:760px\)[^\n]+flex-direction:column/);
- const shared=read('css/components/studio-dialog.css');assert.match(shared,/width:var\(--studio-dialog-width/);assert.match(shared,/padding:var\(--studio-dialog-body-padding/);
+ const shared=read('css/components/studio-dialog.css');assert.match(shared,/width:min\(var\(--studio-dialog-width/);assert.match(shared,/padding:var\(--studio-dialog-body-padding/);
 });
 
 test('viewer arrows and keyboard move between photos and disable the job boundaries',async t=>{
@@ -171,7 +171,7 @@ test('more than ten approved photos can be shared as a published gallery link',a
  const tiles=[...gallery.querySelectorAll('.jd-gallery-tile')].slice(0,11);
  for(const tile of tiles)tile.click();
  gallery.querySelector('[data-gallery-send]').click();
- const form=w.document.querySelector('dialog .jd-file-form [name="method"]').form;
+ const form=w.document.querySelector('dialog .studio-compact-form [name="method"]').form;
  assert.deepEqual(Array.from(form.elements.method.options,option=>option.value),['Gallery','WhatsApp']);
  assert.equal(form.elements.quality.disabled,true);
  await form.onsubmit({preventDefault(){}});
@@ -195,7 +195,7 @@ test('photo email reports when Studio queued a private download link instead of 
   };
  });await settle();
  dialog.querySelector('[data-gallery-send]').click();
- const form=w.document.querySelector('dialog .jd-file-form [name="method"]').form;
+ const form=w.document.querySelector('dialog .studio-compact-form [name="method"]').form;
  await form.onsubmit({preventDefault(){}});
  assert.match(form.querySelector('[role="alert"]').textContent,/Email with private download link queued/);
 });

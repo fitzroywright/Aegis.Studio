@@ -25,6 +25,7 @@ function setup(t, route) {
         assert.equal(action,'CloseRegister');
         return {token:'actor-bound'};
     };
+    w.eval(fs.readFileSync(path.join(__dirname, '../../Aegis.Studio.Web/wwwroot/studio-dialog.js'), 'utf8'));
     w.studioDialog = (title, html) => {
         const dialog = w.document.createElement('dialog');
         dialog.setAttribute('open','');

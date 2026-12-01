@@ -9,8 +9,9 @@
   return [...form.querySelectorAll('[data-crew-row]')].map(row=>({userName:row.querySelector('[name=photographer]').value,role:row.querySelector('[name=role]').value,notes:row.querySelector('[name=notes]').value,start:row.querySelector('[name=attendanceStart]').value?new Date(row.querySelector('[name=attendanceStart]').value).toISOString():null,end:row.querySelector('[name=attendanceEnd]').value?new Date(row.querySelector('[name=attendanceEnd]').value).toISOString():null}));
  }
  function dialog(title,content){
-  const d=document.createElement('dialog');d.className='workflow-dialog';d.innerHTML=`<form><header><h2>${esc(title)}</h2><button type="button" data-dismiss aria-label="Close">×</button></header>${content}<p role="alert"></p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button type="submit" class="primary">Save</button></div></form>`;
-  document.body.append(d);d.querySelectorAll('[data-dismiss]').forEach(b=>b.onclick=()=>d.close());d.addEventListener('close',()=>d.remove());d.querySelectorAll('select[name=person]').forEach(s=>personPicker(s));d.showModal();return d;
+  const d=studioDialog(title,`<form class="studio-compact-form">${content}<p role="alert"></p>${studioDialogActions()}</form>`,{size:'form'});
+  d.querySelectorAll('select[name=person]').forEach(s=>personPicker(s));
+  return d;
  }
  function options(people,current){return '<option value="">Choose employee</option>'+people.map(p=>`<option value="${esc(p.userName)}" ${String(p.userName).toLowerCase()===String(current||'').toLowerCase()?'selected':''}>${esc(p.displayName||p.userName)} · ${esc(p.userName)}</option>`).join('');}
  function personPicker(select,photographersOnly=false){
@@ -116,9 +117,9 @@
   const bind=(selector,fn)=>host.querySelectorAll(selector).forEach(b=>b.onclick=async()=>{b.disabled=true;try{await fn(b);}catch(e){fail(e);}finally{if(b.isConnected)b.disabled=false;}});
   bind('[data-wf-nav]',b=>root.studioNavigate(b.dataset.wfNav));bind('[data-wf-workspace]',()=>root.selectWorkspace?root.selectWorkspace(data.workspaceId):root.studioNavigate('workspaces'));
   bind('[data-wf-claim]',()=>mutate({action:'claim'}));
-  bind('[data-wf-release]',()=>{const reason=prompt('Reason for releasing this claim (required for supervisor override):');return reason===null?undefined:mutate({action:'release-claim',reason});});
+  bind('[data-wf-release]',async()=>{const reason=await studioDialogReason('Release claim','Reason (required for supervisor override)','Release Claim',{required:false});return reason===null?undefined:mutate({action:'release-claim',reason});});
   bind('[data-wf-reassign]',async()=>{const people=await send('/api/studio-employees?assignable=true');const d=dialog('Reassign Front Desk claim',`<label>Employee<select name="person" required>${options(people)}</select></label><label>Reason<textarea name="reason" maxlength="4000" required></textarea></label>`);d.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{await mutate({action:'reassign-claim',userName:f.elements.person.value,reason:f.elements.reason.value});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;}};});
-  bind('[data-wf-owner-response]',b=>{const reason=b.dataset.wfOwnerResponse==='decline-owner'?prompt('Reason for declining ownership:'):'';return reason===null?undefined:mutate({action:b.dataset.wfOwnerResponse,reason});});
+  bind('[data-wf-owner-response]',async b=>{const reason=b.dataset.wfOwnerResponse==='decline-owner'?await studioDialogReason('Decline job ownership','Reason for declining','Decline') :'';return reason===null?undefined:mutate({action:b.dataset.wfOwnerResponse,reason});});
   bind('[data-wf-owner]',async()=>{
    const people=await send('/api/studio-employees?assignable=true');const d=dialog('Assign Job Owner',`<label>Owner<select name="person">${options(people,data.owner)}</select></label><label>Reason / instructions<textarea name="reason" maxlength="4000"></textarea></label>`);
    d.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{await mutate({action:'owner',userName:f.elements.person.value||null,reason:f.elements.reason.value});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;}};
@@ -144,7 +145,7 @@
    const d=dialog('Workspace Transfer Approvals',requests.map(r=>`<article><strong>Requested by ${esc(r.requestedBy)}</strong><p>${esc(r.reason)}</p><button type="button" class="action" data-transfer-decision="${r.id}" data-method="Approved">Approve</button><button type="button" class="action" data-transfer-decision="${r.id}" data-method="Rejected">Reject</button></article>`).join('')||'<p>No transfers await your approval.</p>');
    d.querySelector('[type=submit]').hidden=true;
    d.querySelectorAll('[data-transfer-decision]').forEach(b=>b.onclick=async()=>{
-    const reason=prompt('Reason for decision:');if(!reason)return;
+    const reason=await studioDialogReason('Transfer decision','Reason for decision',b.dataset.method==='Approved'?'Approve Transfer':'Reject Transfer');if(!reason)return;
     try{await mutate({action:'decide-transfer',assignmentRequestId:b.dataset.transferDecision,method:b.dataset.method,reason});d.close();}
     catch(err){d.querySelector('[role=alert]').textContent=err.message;}
    });
@@ -155,31 +156,55 @@
    const d=dialog('Required Deliverables',content+'<label>Add required deliverable<input name="title" maxlength="200"></label>');
    const f=d.querySelector('form');
    f.onsubmit=async e=>{e.preventDefault();if(!f.elements.title.value.trim())return;try{await mutate({action:'require-delivery',title:f.elements.title.value});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;}};
-   d.querySelectorAll('[data-deliver]').forEach(b=>b.onclick=async()=>{const method=prompt('Delivery method:');if(!method)return;const reference=prompt('Receipt / reference:');if(reference===null)return;try{await mutate({action:'complete-delivery',taskId:b.dataset.deliver,method,reference});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;}});
-   d.querySelectorAll('[data-waive]').forEach(b=>b.onclick=async()=>{const reason=prompt('Authorized waiver reason:');if(!reason)return;try{await mutate({action:'waive-delivery',taskId:b.dataset.waive,reason});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;}});
+   d.querySelectorAll('[data-deliver]').forEach(b=>b.onclick=async()=>{const result=await studioDialogDecision('Record delivery','<label>Delivery method<input name="method" required autofocus></label><label>Receipt / reference<input name="reference"></label>','Record Delivery');if(!result)return;const {method,reference}=result;try{await mutate({action:'complete-delivery',taskId:b.dataset.deliver,method,reference});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;}});
+   d.querySelectorAll('[data-waive]').forEach(b=>b.onclick=async()=>{const reason=await studioDialogReason('Waive deliverable','Authorized waiver reason','Waive Deliverable');if(!reason)return;try{await mutate({action:'waive-delivery',taskId:b.dataset.waive,reason});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;}});
   });
-  bind('[data-wf-block]',()=>{const reason=prompt('Blocked reason; leave blank to clear the block.');return reason===null?undefined:mutate({action:'blocked',reason});});
-  bind('[data-wf-ready]',b=>confirm('Have all intended files finished uploading and passed the required backup checks?')?mutate({action:'contribution-ready',sessionId:b.dataset.wfReady,backupConfirmed:true}):undefined);
+  bind('[data-wf-block]',async()=>{const reason=await studioDialogReason('Update blocker','Blocked reason (leave blank to clear)','Save',{required:false});return reason===null?undefined:mutate({action:'blocked',reason});});
+  bind('[data-wf-ready]',async b=>await studioDialogDecision('Confirm upload readiness','<label><input type="checkbox" required>All intended files have finished uploading and passed the required backup checks</label>','Mark Ready')?mutate({action:'contribution-ready',sessionId:b.dataset.wfReady,backupConfirmed:true}):undefined);
   bind('[data-wf-upload]',async b=>{
    const batches=(await json(`/api/jobs/${jobId}/media/upload-batches`)).filter(x=>x.sessionId===b.dataset.wfUpload&&!x.cancelledAtUtc);
    const d=dialog('Verify upload batch',`<label>Stored upload batch<select name="batch" required><option value="">Choose actual batch</option>${batches.map(x=>`<option value="${x.batchId}">${esc(x.createdBy)} · ${x.files.filter(f=>f.state==='Stored').length}/${x.files.length} stored · ${esc(new Date(x.createdAtUtc).toLocaleString())}</option>`).join('')}</select></label><label><input name="backup" type="checkbox" required> Required backup verification completed</label>`);
    const f=d.querySelector('form');
    f.onsubmit=async e=>{e.preventDefault();try{await mutate({action:'record-upload-batch',sessionId:b.dataset.wfUpload,uploadBatchId:f.elements.batch.value,backupConfirmed:f.elements.backup.checked});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;}};
   });
-  bind('[data-wf-waive]',b=>{const person=prompt('Photographer username whose contribution is waived:');if(!person)return;const reason=prompt('Reason for waiving this contribution:');return reason?mutate({action:'waive-contribution',sessionId:b.dataset.wfWaive,userName:person,reason}):undefined;});
+  bind('[data-wf-waive]',async b=>{const result=await studioDialogDecision('Waive photographer contribution','<label>Photographer username<input name="person" required autofocus></label><label>Reason<textarea name="reason" rows="2" required></textarea></label>','Waive Contribution');return result&&mutate({action:'waive-contribution',sessionId:b.dataset.wfWaive,userName:result.person,reason:result.reason});});
   bind('[data-wf-report]',b=>openPhotographerReport(jobId,b.dataset.wfReport));
-  bind('[data-wf-action]',b=>{const action=b.dataset.wfAction;const reason=['confirm','cancel','request-changes'].includes(action)?prompt(action==='confirm'?'Confirmation note (required for a deposit override):':'Reason / required corrections:'):'';if(reason===null)return;const method=action==='deliver'?prompt('Delivery method (gallery, collection, courier, etc.):'):null;if(action==='deliver'&&!method)return;const reference=action==='deliver'?prompt('Delivery receipt / reference (optional):'):null;return mutate({action,reason,method,reference});});
+  bind('[data-wf-action]',async b=>{
+   const action=b.dataset.wfAction;
+   let reason='',method=null,reference=null;
+   if(['confirm','cancel','request-changes'].includes(action)){
+    const note=action==='confirm';
+    reason=await studioDialogReason(b.textContent.trim(),note?'Confirmation note (required for a deposit override)':'Reason / required corrections',b.textContent.trim(),{required:false,danger:action==='cancel'});
+    if(reason===null)return;
+   }
+   if(action==='deliver'){
+    const result=await studioDialogDecision('Record delivery','<label>Delivery method<input name="method" placeholder="Gallery, collection, courier…" required autofocus></label><label>Receipt / reference<input name="reference"></label>','Record Delivery');
+    if(!result)return;
+    ({method,reference}=result);
+   }
+   return mutate({action,reason,method,reference});
+  });
   bind('[data-wf-finance]',async()=>{
    const release=await send('/api/jobs/'+jobId+'/finance-release');
    const d=dialog('Finance Credit / Final Release',`<p>Outstanding: ${esc(release.decision.balance)} JMD. Authorization preserves this receivable; it does not record payment.</p>${release.history.map(a=>`<article><strong>${esc(a.kind)} · JMD ${esc(a.authorized_amount)}</strong><p>${esc(a.terms)} · Due ${esc(a.payment_due_date)} · ${esc(a.approved_by)} · ${esc(a.contract_reference)} · ${esc(a.reason)}</p>${!a.revoked_at_utc?`<button type="button" data-revoke-finance="${esc(a.id)}">Revoke release</button>`:`<p>Revoked: ${esc(a.revocation_reason)}</p>`}</article>`).join('')}<label>Authorization<select name="kind"><option value="CreditTerms">Contractual credit terms</option><option value="DeliveryAuthorization">Specific final delivery</option></select></label><label>Authorized balance (JMD)<input type="number" name="amount" min="0.01" max="999999999" step="0.01" required value="${esc(release.decision.balance)}"></label><label>Payment due date<input type="date" name="due" required></label><label>Terms<textarea name="terms" maxlength="4000" required></textarea></label><label>Contract / reference<input name="reference" maxlength="4000" required></label><label>Reason<textarea name="reason" maxlength="4000" required></textarea></label>`);
    const f=d.querySelector('form');f.onsubmit=async e=>{e.preventDefault();const save=f.querySelector('[type=submit]');save.disabled=true;try{await mutate({action:'authorize-finance',authorizedAmount:Number(f.elements.amount.value),kind:f.elements.kind.value,paymentDueDate:f.elements.due.value,creditTerms:f.elements.terms.value,reference:f.elements.reference.value,reason:f.elements.reason.value});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;save.disabled=false;}};
-   d.querySelectorAll('[data-revoke-finance]').forEach(b=>b.onclick=async()=>{const reason=prompt('Reason for revoking final release:');if(!reason?.trim())return;b.disabled=true;try{await mutate({action:'revoke-finance',taskId:b.dataset.revokeFinance,reason});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;b.disabled=false;}});
+   d.querySelectorAll('[data-revoke-finance]').forEach(b=>b.onclick=async()=>{const reason=await studioDialogReason('Revoke final release','Reason for revocation','Revoke Release',{danger:true});if(!reason?.trim())return;b.disabled=true;try{await mutate({action:'revoke-finance',taskId:b.dataset.revokeFinance,reason});d.close();}catch(err){f.querySelector('[role=alert]').textContent=err.message;b.disabled=false;}});
   });
-  bind('[data-wf-override]',()=>{const reason=prompt('Why is a deposit override required?');return reason?.trim()?mutate({action:'request-deposit-override',reason}):undefined;});
-  bind('[data-wf-reopen]',()=>{const reason=prompt('Reason for reopening:');if(!reason)return;const targetStage=prompt('Reopen at Needs Assignment, Needs Photographer Assignment, Awaiting Scheduling or Awaiting Upload:','Needs Assignment');return targetStage?mutate({action:'reopen',reason,targetStage}):undefined;});
-  bind('[data-wf-request]',()=>{const kind=prompt('Assignment requested: Owner, Photographer or Task','Photographer');if(!kind)return;const taskId=kind==='Task'?prompt('Task ID:'):null;const reason=prompt('Optional explanation:');return reason===null?undefined:mutate({action:'request-assignment',kind,taskId,reason});});
+  bind('[data-wf-override]',async()=>{const reason=await studioDialogReason('Request deposit override','Why is a deposit override required?','Request Override');return reason?.trim()?mutate({action:'request-deposit-override',reason}):undefined;});
+  bind('[data-wf-reopen]',async()=>{
+   const result=await studioDialogDecision('Reopen job',
+    '<label>Reason<textarea name="reason" rows="2" required autofocus></textarea></label><label>Reopen at<select name="targetStage"><option>Needs Assignment</option><option>Needs Photographer Assignment</option><option>Awaiting Scheduling</option><option>Awaiting Upload</option></select></label>',
+    'Reopen Job');
+   if(result)return mutate({action:'reopen',...result});
+  });
+  bind('[data-wf-request]',async()=>{
+   const result=await studioDialogDecision('Request assignment',
+    '<label>Assignment<select name="kind" autofocus><option>Owner</option><option selected>Photographer</option><option>Task</option></select></label><label>Task ID (for task assignment)<input name="taskId"></label><label>Optional explanation<textarea name="reason" rows="2"></textarea></label>',
+    'Request Assignment');
+   if(result)return mutate({action:'request-assignment',...result,taskId:result.kind==='Task'?result.taskId||null:null});
+  });
   bind('[data-wf-requests]',async()=>{
-   const rows=(await send('/api/workflow/assignment-requests')).filter(r=>r.job_id===jobId);const d=dialog('Assignment Requests',rows.map(r=>`<article><strong>${esc(r.user_name)} · ${esc(r.kind)}</strong><p>${esc(r.note)} · ${esc(r.status)}</p>${managed&&r.status==='Pending'?`<button class="action" type="button" data-decision="${r.id}" data-method="Approved">Approve</button><button class="action" type="button" data-decision="${r.id}" data-method="Rejected">Reject</button><button class="action" type="button" data-decision="${r.id}" data-method="Redirected">Redirect</button>`:''}</article>`).join('')||'<p>No requests.</p>');d.querySelector('[type=submit]').hidden=true;d.querySelectorAll('[data-decision]').forEach(b=>b.onclick=async()=>{const reason=prompt('Decision reason:');if(!reason)return;const row=rows.find(r=>r.id===b.dataset.decision);const userName=b.dataset.method==='Redirected'?prompt('Responsible manager username:'):null;const sessionId=row.kind==='Photographer'&&b.dataset.method==='Approved'?prompt('Unscheduled session ID:'):null;try{await mutate({action:'decide-request',assignmentRequestId:row.id,method:b.dataset.method,reason,userName,sessionId});d.close();}catch(err){d.querySelector('[role=alert]').textContent=err.message;}});
+   const rows=(await send('/api/workflow/assignment-requests')).filter(r=>r.job_id===jobId);const d=dialog('Assignment Requests',rows.map(r=>`<article><strong>${esc(r.user_name)} · ${esc(r.kind)}</strong><p>${esc(r.note)} · ${esc(r.status)}</p>${managed&&r.status==='Pending'?`<button class="action" type="button" data-decision="${r.id}" data-method="Approved">Approve</button><button class="action" type="button" data-decision="${r.id}" data-method="Rejected">Reject</button><button class="action" type="button" data-decision="${r.id}" data-method="Redirected">Redirect</button>`:''}</article>`).join('')||'<p>No requests.</p>');d.querySelector('[type=submit]').hidden=true;d.querySelectorAll('[data-decision]').forEach(b=>b.onclick=async()=>{const row=rows.find(r=>r.id===b.dataset.decision);const method=b.dataset.method;const result=await studioDialogDecision('Assignment request decision','<label>Decision reason<textarea name="reason" required rows="2" autofocus></textarea></label>'+(method==='Redirected'?'<label>Responsible manager username<input name="userName"></label>':'')+(row.kind==='Photographer'&&method==='Approved'?'<label>Unscheduled session ID<input name="sessionId"></label>':''),b.textContent.trim());if(!result)return;const {reason,userName=null,sessionId=null}=result;try{await mutate({action:'decide-request',assignmentRequestId:row.id,method:b.dataset.method,reason,userName,sessionId});d.close();}catch(err){d.querySelector('[role=alert]').textContent=err.message;}});
   });
  }
  root.StudioWorkflow={nextAction,open,render,command,productionTask,canReportTask,elapsed,crewPayload,escape:esc};

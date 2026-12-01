@@ -1,10 +1,5 @@
 function studioMediaIsPreviewable(asset){return String(asset.contentType||asset.mimeType||'').startsWith('image/')||/\.(3fr|arw|cr2|cr3|crw|dng|erf|fff|iiq|kdc|mos|mrw|nef|nrw|orf|pef|raf|raw|rw2|rwl|sr2|srf|srw|x3f)$/i.test(String(asset.fileName||asset.name||''));}
 const mediaStates=['Photographed','Needs Sorting','Needs Editing','Needs Review','Needs Approval','Needs Retake','Ready','Ready for Production','Needs Print','Needs QC','Needs Delivery','Completed','Blocked'];
-function studioDialog(title,content,flyout=false){
- const dialog=document.createElement('dialog');dialog.className='studio-work-dialog'+(flyout?' studio-flyout':'');
- dialog.innerHTML=`<header class="studio-dialog-heading"><h2>${esc(title)}</h2><button class="studio-dialog-close" type="button" data-close aria-label="Close">×</button></header><div class="studio-dialog-body">${content}</div>`;
- document.body.appendChild(dialog);dialog.querySelector('[data-close]').onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();return dialog;
-}
 async function openWorkspaceSettings(id){return editWorkspace(id);}
 async function showJobActivityFlyout(job,section){
  const dialog=studioDialog('Activity','<p>Loading…</p>',true),host=dialog.querySelector('.studio-dialog-body');

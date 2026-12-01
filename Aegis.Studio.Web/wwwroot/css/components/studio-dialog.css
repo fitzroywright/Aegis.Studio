@@ -1,14 +1,156 @@
-/* Sole owner of shared popup title bars and close controls. */
-.studio-work-dialog{padding:0;border-radius:7px;border:1px solid var(--theme-border,#dedbd4);background:var(--studio-dialog-background,var(--theme-surface,#fff));color:var(--studio-dialog-color,var(--theme-text,#162b50));max-height:90vh;overflow:hidden}
-.studio-work-dialog[open]{display:var(--studio-dialog-display,block);flex-direction:column;height:var(--studio-dialog-height,auto);box-sizing:border-box;width:var(--studio-dialog-width,min(760px,calc(100vw - 32px)));max-width:calc(100vw - 32px);max-height:var(--studio-dialog-max-height,min(88dvh,900px));margin:auto;overflow:hidden}
-.studio-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:var(--studio-dialog-heading-padding,6px 10px);border-bottom:var(--studio-dialog-heading-border,2px solid #ed7010)}
-.studio-dialog-heading>h2{flex:1;min-width:0;margin:0;font-size:var(--studio-dialog-title-size,16px);font-weight:var(--studio-dialog-title-weight,700);overflow-wrap:anywhere}
-.studio-dialog-heading>.studio-dialog-close{flex:none;margin-left:auto;width:28px;height:28px;padding:0;border:1px solid var(--theme-border,#dedbd4);border-radius:5px;background:var(--theme-surface,#fff);color:var(--theme-text,#162b50);font-size:20px;line-height:1;cursor:pointer}
-.studio-dialog-close:focus-visible{outline:2px solid #1677ff;outline-offset:2px}
-.studio-work-dialog>.studio-dialog-body{display:var(--studio-dialog-body-display,block);flex:var(--studio-dialog-body-flex,0 1 auto);box-sizing:border-box;min-height:0;max-height:var(--studio-dialog-body-max-height,calc(88dvh - 68px));overflow-y:var(--studio-dialog-body-overflow,auto);overflow-x:hidden;padding:var(--studio-dialog-body-padding,0px);overscroll-behavior:contain}
-.studio-work-dialog>.studio-dialog-body>.subject-form{padding:0;min-width:0}
-.studio-work-dialog .dialog-actions{position:sticky;bottom:0;z-index:1;padding:10px 0 0;background:var(--theme-surface,#fff)}
-.studio-work-dialog .studio-dialog-heading{position:relative;min-height:40px;box-sizing:border-box}
-.studio-work-dialog .studio-dialog-close{display:grid;place-items:center;align-self:center}
-@media(max-width:640px){.studio-work-dialog[open]{width:var(--studio-dialog-width,calc(100vw - 20px));max-width:calc(100vw - 20px);max-height:var(--studio-dialog-max-height,calc(100dvh - 20px))}.studio-work-dialog>.studio-dialog-body{max-height:var(--studio-dialog-body-max-height,calc(100dvh - 88px))}}
-
+/* Shared Studio dialog chrome, compact forms and action bars. */
+.studio-work-dialog {
+  padding:0;
+  border:1px solid var(--theme-border,#dedbd4);
+  border-radius:9px;
+  background:var(--studio-dialog-background,var(--theme-surface,#fff));
+  color:var(--studio-dialog-color,var(--theme-text,#233e57));
+  box-shadow:0 10px 32px rgb(27 21 15 / 24%);
+  overflow:hidden;
+}
+.studio-work-dialog::backdrop { background:rgb(39 33 28 / 32%); }
+.studio-work-dialog[open] {
+  display:var(--studio-dialog-display,flex);
+  flex-direction:column;
+  width:min(var(--studio-dialog-width,760px),calc(100vw - 32px));
+  height:var(--studio-dialog-height,auto);
+  max-width:calc(100vw - 32px);
+  max-height:var(--studio-dialog-max-height,min(90dvh,900px));
+  box-sizing:border-box;
+  margin:auto;
+}
+.studio-work-dialog:not([data-dialog-size]):has(>.studio-dialog-body>form:is(.subject-form,.request-form)) {
+  --studio-dialog-width:570px;
+  --studio-dialog-body-padding:12px 14px;
+}
+.studio-work-dialog[data-dialog-size=small] { --studio-dialog-width:440px; }
+.studio-work-dialog[data-dialog-size=form] { --studio-dialog-width:570px; }
+.studio-work-dialog[data-dialog-size=wide] { --studio-dialog-width:1000px; }
+.studio-dialog-heading {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex:none;
+  gap:12px;
+  min-height:44px;
+  padding:var(--studio-dialog-heading-padding,8px 14px);
+  border-bottom:var(--studio-dialog-heading-border,1px solid var(--theme-border,#dedbd4));
+  background:var(--theme-surface-2,var(--theme-surface,#fff));
+}
+.studio-dialog-heading>h2 {
+  min-width:0;
+  margin:0;
+  font-size:var(--studio-dialog-title-size,17px);
+  font-weight:var(--studio-dialog-title-weight,700);
+  overflow-wrap:anywhere;
+}
+.studio-dialog-heading>.studio-dialog-close {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:28px;
+  height:28px;
+  margin-left:auto;
+  padding:0;
+  border:1px solid var(--theme-border,#dedbd4);
+  border-radius:5px;
+  background:var(--theme-surface,#fff);
+  color:var(--theme-text,#233e57);
+  font-size:20px;
+  line-height:1;
+  cursor:pointer;
+}
+.studio-work-dialog :focus-visible { outline:2px solid #1677ff;outline-offset:2px; }
+.studio-work-dialog>.studio-dialog-body {
+  display:var(--studio-dialog-body-display,block);
+  flex:var(--studio-dialog-body-flex,0 1 auto);
+  min-height:0;
+  max-height:var(--studio-dialog-body-max-height,none);
+  padding:var(--studio-dialog-body-padding,0);
+  overflow-y:var(--studio-dialog-body-overflow,auto);
+  overflow-x:hidden;
+  overscroll-behavior:contain;
+  box-sizing:border-box;
+}
+.studio-work-dialog>.studio-dialog-body>form:is(.subject-form,.request-form) { padding:0;min-width:0;gap:9px; }
+.studio-work-dialog .dialog-actions {
+  display:flex;
+  justify-content:flex-end;
+  flex-wrap:wrap;
+  gap:8px;
+  margin:0;
+  padding:8px 0 0;
+}
+.studio-compact-form {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:9px;
+  min-width:0;
+  margin:0;
+  padding:12px 14px 0;
+  font-size:13px;
+}
+.studio-dialog-readonly { padding-bottom:12px; }
+.studio-compact-form label { display:grid;gap:4px;min-width:0;font-size:12px;font-weight:600; }
+.studio-compact-form label:has(>input:is([type=checkbox],[type=radio])) { display:flex;align-items:center;gap:6px; }
+.studio-compact-form :is(input:not([type=checkbox],[type=radio]),select,textarea) {
+  width:100%;
+  min-width:0;
+  min-height:32px;
+  padding:5px 8px;
+  box-sizing:border-box;
+  border:1px solid var(--theme-border,#d6d9de);
+  border-radius:5px;
+  background:var(--theme-surface,#fff);
+  color:var(--theme-text,#233e57);
+  font:inherit;
+}
+.studio-compact-form textarea { resize:vertical; }
+.studio-compact-form [hidden] { display:none; }
+.studio-compact-form p { margin:0; }
+.studio-compact-form [role=alert]:empty { display:none; }
+.studio-compact-form .dialog-actions {
+  position:sticky;
+  bottom:0;
+  z-index:1;
+  margin:0 -14px;
+  padding:8px 14px;
+  border-top:1px solid var(--theme-border,#dedbd4);
+  background:var(--theme-surface,#fff);
+}
+.studio-compact-form :is(.dialog-actions, .studio-dialog-tools) button {
+  min-height:32px;
+  padding:5px 12px;
+  border-radius:5px;
+  font-size:12px;
+}
+.studio-dialog-danger { background:#a12727;border:1px solid #a12727;color:#fff; }
+.studio-dialog-pair { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px; }
+.studio-dialog-context { display:grid;gap:3px;overflow-wrap:anywhere; }
+.studio-dialog-context small { color:var(--theme-muted,#526579); }
+.studio-dialog-amounts {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:space-between;
+  gap:7px 12px;
+  margin:0;
+  padding:8px 10px;
+  border:1px solid var(--attention-border,#e6c29c);
+  border-radius:6px;
+  background:var(--attention-surface,var(--theme-surface-2,#faf1e8));
+  color:var(--attention-text,var(--theme-text,#233e57));
+}
+.studio-dialog-amounts div { display:grid;gap:3px; }
+.studio-dialog-amounts dt { font-size:11px; }
+.studio-dialog-amounts dd { margin:0;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums; }
+.studio-dialog-disclosure { border:1px solid var(--theme-border,#dedbd4);border-radius:5px;padding:7px 9px; }
+.studio-dialog-disclosure summary { cursor:pointer;font-weight:600; }
+.studio-dialog-disclosure[open] summary { margin-bottom:8px; }
+.studio-dialog-table { overflow-x:auto; }
+@media(max-width:640px) {
+  .studio-work-dialog[open] { width:min(var(--studio-dialog-width,760px),calc(100vw - 20px));max-width:calc(100vw - 20px);max-height:var(--studio-dialog-max-height,calc(100dvh - 20px)); }
+}
+@media(max-width:480px) {
+  .studio-dialog-pair { grid-template-columns:minmax(0,1fr); }
+  .studio-compact-form :is(input:not([type=checkbox],[type=radio]),select,textarea,.dialog-actions button) { min-height:36px; }
+}

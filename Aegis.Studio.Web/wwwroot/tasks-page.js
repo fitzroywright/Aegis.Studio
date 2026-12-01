@@ -112,14 +112,10 @@
         if(!jobs.length){alert('No jobs are available for task assignment.');return;}
         let employees=[];
         try{employees=await json('/api/studio-employees?assignable=true');}catch{/* Unassigned remains available. */}
-        const dialog=document.createElement('dialog');dialog.className='studio-dialog st-task-dialog';
-        dialog.innerHTML='<form method="dialog" class="st-task-form"><header><h2>Add Task</h2><button type="submit" value="cancel" aria-label="Close">×</button></header><label>Task title<input name="title" required maxlength="200" autofocus></label><label>Job<select name="jobId" required>'+jobs.map(job=>'<option value="'+escapeHtml(job.id)+'">'+escapeHtml(job.title||'Job')+' · '+escapeHtml(job.clientName||job.clientDisplayName||'Client')+'</option>').join('')+'</select></label><label>Assign to<select name="assignedTo"><option value="">Unassigned</option>'+employees.map(employee=>'<option value="'+escapeHtml(employee.userName)+'">'+escapeHtml(employee.displayName||employee.userName)+'</option>').join('')+'</select></label><div class="st-task-form-row"><label>Priority<select name="priority"><option>Normal</option><option>High</option><option>Urgent</option><option>Low</option></select></label><label>Due<input name="due" type="datetime-local"></label></div><p role="alert"></p><footer><button type="button" class="action" data-task-cancel>Cancel</button><button type="submit" class="primary" data-task-save>Create Task</button></footer></form>';
-        document.body.appendChild(dialog);dialog.showModal();
+        const dialog=studioDialog('Add Task','<form class="studio-compact-form"><label>Task title<input name="title" required maxlength="200" autofocus></label><label>Job<select name="jobId" required>'+jobs.map(job=>'<option value="'+escapeHtml(job.id)+'">'+escapeHtml(job.title||'Job')+' · '+escapeHtml(job.clientName||job.clientDisplayName||'Client')+'</option>').join('')+'</select></label><label>Assign to<select name="assignedTo"><option value="">Unassigned</option>'+employees.map(employee=>'<option value="'+escapeHtml(employee.userName)+'">'+escapeHtml(employee.displayName||employee.userName)+'</option>').join('')+'</select></label><div class="studio-dialog-pair"><label>Priority<select name="priority"><option>Normal</option><option>High</option><option>Urgent</option><option>Low</option></select></label><label>Due<input name="due" type="datetime-local"></label></div><p role="alert"></p><div class="dialog-actions"><button type="button" class="action" data-task-cancel>Cancel</button><button type="submit" class="primary" data-task-save>Create Task</button></div></form>',{size:'form'});
         const form=dialog.querySelector('form'), error=form.querySelector('[role="alert"]');
-        dialog.querySelector('[data-task-cancel]').onclick=()=>dialog.close();
-        dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+        form.querySelector('[data-task-cancel]').onclick=()=>dialog.close();
         form.addEventListener('submit',async event=>{
-            if(event.submitter?.value==='cancel')return;
             event.preventDefault();
             const button=form.querySelector('[data-task-save]');button.disabled=true;error.textContent='';
             try{

@@ -93,12 +93,17 @@
         const members = await json(`/api/jobs/${jobId}/members`);
         const member = members.find(x => x.userName.toLowerCase() === userName.toLowerCase());
         if (!member) return;
-        const current = permissionLabels.map(([key,label]) => `${label}: ${member.permissions[key] ? 'yes' : 'no'}`).join('\n');
-        const choice = prompt(`Current explicit permissions:\n${current}\n\nPreset: viewer, contributor, staff, manager, admin`, member.permissions.adminJob ? 'admin' : member.permissions.manageJobMembers ? 'manager' : member.permissions.manageSchedule ? 'staff' : member.permissions.addAttachments ? 'contributor' : 'viewer');
-        if (!choice) return;
-        const inheritText = prompt('Inherit workspace permissions? yes/no', member.inheritWorkspacePermissions ? 'yes' : 'no');
-        if (inheritText === null) return;
-        await put(jobId,userName,displayName,!['no','false','0'].includes(inheritText.trim().toLowerCase()),preset(choice.trim().toLowerCase()));
+        const current = permissionLabels.map(([key,label]) => `<li>${esc(label)}: ${member.permissions[key] ? 'yes' : 'no'}</li>`).join('');
+        const selected = member.permissions.adminJob ? 'admin' : member.permissions.manageJobMembers ? 'manager' : member.permissions.manageSchedule ? 'staff' : member.permissions.addAttachments ? 'contributor' : 'viewer';
+        const choices = ['viewer','contributor','staff','manager','admin'].map(choice =>
+            `<option value="${choice}" ${choice===selected?'selected':''}>${choice[0].toUpperCase()+choice.slice(1)}</option>`).join('');
+        const fields = `<div class="studio-dialog-context"><strong>${esc(displayName)}</strong><small>${esc(userName)}</small></div>
+            <label>Permission preset<select name="preset" autofocus>${choices}</select></label>
+            <label><input type="checkbox" name="inherit" ${member.inheritWorkspacePermissions?'checked':''}>Inherit workspace permissions</label>
+            <details class="studio-dialog-disclosure"><summary>Current explicit permissions</summary><ul>${current}</ul></details>`;
+        const decision = await studioDialogDecision('Manage Job Access',fields,'Save Access');
+        if (!decision) return;
+        await put(jobId,userName,displayName,Boolean(decision.inherit),preset(decision.preset));
         await window.openJob(jobId);
     };
 
@@ -107,15 +112,17 @@
     }
 
     window.removeJobMember = async function(jobId,userName) {
-        if (!confirm(`Remove ${userName} from this job?`)) return;
+        if (!await studioDialogDecision('Remove job member',`<p>Remove ${esc(userName)} from this job?</p>`,'Remove Member',{danger:true})) return;
         const response = await fetch(`/api/jobs/${jobId}/members/${encodeURIComponent(userName)}`, {method:'DELETE'});
         if (!response.ok) throw new Error(await response.text());
         await window.openJob(jobId);
     };
 
     window.notifyJobMember = async function(jobId,userName,displayName) {
-        const subject = prompt(`Notification subject for ${displayName}`, 'Job notification'); if (!subject) return;
-        const body = prompt('Message'); if (!body) return;
+        const decision = await studioDialogDecision('Notify job member',
+            `<p>${esc(displayName)}</p><label>Subject<input name="subject" value="Job notification" required autofocus></label><label>Message<textarea name="body" rows="3" required></textarea></label>`,'Send Notification');
+        if (!decision) return;
+        const {subject,body} = decision;
         await json(`/api/jobs/${jobId}/notifications`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({userName,subject,body})});
         alert(`Notification queued for ${displayName}. Their messaging preferences determine delivery channels.`);
     };

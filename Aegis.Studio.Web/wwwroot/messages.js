@@ -192,13 +192,14 @@
 
     async function startDirect() {
         addressEntries=await json('/api/messages/address-book');
-        let dialog=document.getElementById('directMessageDialog');
-        if(!dialog){dialog=document.createElement('dialog');dialog.id='directMessageDialog';dialog.className='direct-message-dialog';document.body.appendChild(dialog);}
-        dialog.innerHTML=`<form class="direct-message-form"><div class="message-dialog-heading"><h2>New message</h2><button class="message-dialog-close" type="button" aria-label="Close">×</button></div>
-            <label>Recipients<select id="unifiedRecipients" multiple required>${addressEntries.filter(e=>e.status==='Active').map(e=>`<option value="${esc(e.id)}">${esc(e.displayName)} · ${esc(e.contactType)} · ${esc(modeLabel(e.deliveryMode))}</option>`).join('')}</select></label>
-            <label>Subject<input id="unifiedSubject" maxlength="200" required></label><label>Message<textarea id="unifiedBody" maxlength="10000" required></textarea></label>
-            <label>Attachments<input id="unifiedFiles" type="file" multiple></label><p id="unifiedSendFeedback" role="status"></p><div class="dialog-actions"><button type="button" class="action" id="unifiedCancel">Cancel</button><button class="primary" type="submit">Send</button></div></form>`;
-        const close=()=>dialog.close();dialog.querySelector('.message-dialog-close').onclick=close;dialog.querySelector('#unifiedCancel').onclick=close;
+        const existing=document.getElementById('directMessageDialog');
+        if(existing?.open)return;
+        const dialog=studioDialog('New Message',`<form class="studio-compact-form">
+            <label>Recipients<select id="unifiedRecipients" size="3" multiple required autofocus>${addressEntries.filter(e=>e.status==='Active').map(e=>`<option value="${esc(e.id)}">${esc(e.displayName)} · ${esc(e.contactType)} · ${esc(modeLabel(e.deliveryMode))}</option>`).join('')}</select></label>
+            <label>Subject<input id="unifiedSubject" maxlength="200" required></label>
+            <label>Message<textarea id="unifiedBody" maxlength="10000" rows="3" required></textarea></label>
+            <label>Attachments<input id="unifiedFiles" type="file" multiple></label><p id="unifiedSendFeedback" role="alert"></p>${studioDialogActions('Send')}</form>`,{size:'form'});
+        dialog.id='directMessageDialog';
         const requestId=crypto.randomUUID();
         dialog.querySelector('form').onsubmit=async event=>{
             event.preventDefault();const button=dialog.querySelector('[type=submit]');button.disabled=true;
@@ -209,7 +210,6 @@
                 dialog.close();await loadInbox(true);await openThread(result.threadId);
             }catch(error){dialog.querySelector('#unifiedSendFeedback').textContent=error.message;}finally{button.disabled=false;}
         };
-        dialog.showModal();
     }
 
     async function sendUnified(request,files=[]) {
@@ -224,16 +224,16 @@
     async function showAddressBook() {
         const entries=await json('/api/messages/address-book');
         const admin=await fetch('/api/admin/messaging/address-book');const canConfigure=admin.ok;
-        let dialog=document.getElementById('studioAddressDialog');
-        if(!dialog){dialog=document.createElement('dialog');dialog.id='studioAddressDialog';dialog.className='direct-message-dialog';document.body.appendChild(dialog);}
-        dialog.innerHTML=`<div class="direct-message-form"><div class="message-dialog-heading"><h2>Address Book</h2><button type="button" class="message-dialog-close" aria-label="Close">×</button></div><div class="studio-address-list">${entries.map(e=>`<article><strong>${esc(e.displayName)}</strong><small>${esc(e.emailAddress||e.studioInboxId||'No email configured')} · ${esc(e.contactType)} · ${esc(modeLabel(e.deliveryMode))} · ${esc(e.status)}</small>${canConfigure?`<button class="st-link" data-address-config="${esc(e.id)}">Routing settings</button>`:''}</article>`).join('')}</div><form id="studioContactForm"><label>Contact name<input name="displayName" required maxlength="200"></label><label>Email<input name="emailAddress" type="email" required></label><button class="primary" type="submit">Add external contact</button><p role="status" id="studioContactFeedback"></p></form></div>`;
-        dialog.querySelector('.message-dialog-close').onclick=()=>dialog.close();
+        const existing=document.getElementById('studioAddressDialog');
+        if(existing?.open)return;
+        const dialog=studioDialog('Address Book',`<div class="studio-compact-form studio-dialog-readonly"><div class="studio-address-list">${entries.map(e=>`<article><strong>${esc(e.displayName)}</strong><small>${esc(e.emailAddress||e.studioInboxId||'No email configured')} · ${esc(e.contactType)} · ${esc(modeLabel(e.deliveryMode))} · ${esc(e.status)}</small>${canConfigure?`<button class="st-link" data-address-config="${esc(e.id)}">Routing settings</button>`:''}</article>`).join('')}</div><form id="studioContactForm"><div class="studio-dialog-pair"><label>Contact name<input name="displayName" required maxlength="200"></label><label>Email<input name="emailAddress" type="email" required></label></div><button class="primary" type="submit">Add external contact</button><p role="status" id="studioContactFeedback"></p></form></div>`,{size:'form'});
+        dialog.id='studioAddressDialog';
         dialog.querySelectorAll('[data-address-config]').forEach(button=>button.onclick=()=>editAddressRoute(entries.find(e=>e.id===button.dataset.addressConfig),dialog));
         dialog.querySelector('form').onsubmit=async event=>{
             event.preventDefault();const form=event.target;
             try{await json('/api/messages/contacts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:form.elements.displayName.value,emailAddress:form.elements.emailAddress.value})});dialog.close();addressEntries=[];await showAddressBook();}
             catch(error){document.getElementById('studioContactFeedback').textContent=error.message;}
-        };dialog.showModal();
+        };
     }
 
     async function editAddressRoute(entry,dialog) {
@@ -242,13 +242,15 @@
         if(!adminResponse.ok){alert('Routing settings require a Studio administrator.');return;}
         entry=(await adminResponse.json()).find(e=>e.id===entry.id);
         const fields=[['inboxType','Inbox type',['Internal','Microsoft365','External']],['deliveryMode','Delivery mode',['InternalOnly','ExternalOnly','Combined']],['combinedMailboxPolicy','Combined mailbox policy',['ExternalCopy','InternalOnly','Hold']],['status','Status',['Active','Inactive','Attention']]];
-        dialog.innerHTML=`<form class="direct-message-form"><div class="message-dialog-heading"><h2>${esc(entry.displayName)}</h2><button type="button" class="message-dialog-close">×</button></div>
+        if(!entry||!dialog.open)return;
+        dialog.querySelector('.studio-dialog-heading h2').textContent=entry.displayName;
+        dialog.querySelector('.studio-dialog-body').innerHTML=`<form class="studio-compact-form">
             <label>Professional or destination email<input name="emailAddress" value="${esc(entry.emailAddress)}"></label>
             ${fields.map(([name,label,options])=>`<label>${esc(label)}<select name="${name}">${options.map(value=>`<option value="${esc(value)}" ${entry[name]===value?'selected':''}>${esc(modeLabel(value))}</option>`).join('')}</select></label>`).join('')}
             <label>Provider group object ID<input name="providerReference" value="${esc(entry.providerReference||'')}"></label><label>Authorized sending mailbox<input name="senderMailbox" value="${esc(entry.senderMailbox||'')}"></label>
             ${['studioManagedGroup','groupVerified','senderVerified'].map(name=>`<label><input type="checkbox" name="${name}" ${entry[name]?'checked':''}>${esc(({studioManagedGroup:'Use Studio-managed group routing',groupVerified:'Group fan-out verified in Microsoft 365',senderVerified:'Professional sender verified in Microsoft 365'})[name])}</label>`).join('')}
-            <label>Tenant validation evidence<textarea name="verificationEvidence">${esc(entry.verificationEvidence||'')}</textarea></label><p role="status" id="routeFeedback"></p><button class="primary" type="submit">Save routing</button></form>`;
-        dialog.querySelector('.message-dialog-close').onclick=()=>dialog.close();
+            <label>Tenant validation evidence<textarea name="verificationEvidence" rows="2">${esc(entry.verificationEvidence||'')}</textarea></label><p role="alert" id="routeFeedback"></p>${studioDialogActions('Save routing')}</form>`;
+        dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
         dialog.querySelector('form').onsubmit=async event=>{
             event.preventDefault();const form=event.target;const updated={...entry};
             for(const name of ['emailAddress','inboxType','deliveryMode','combinedMailboxPolicy','status','providerReference','senderMailbox','verificationEvidence'])updated[name]=form.elements[name].value||null;

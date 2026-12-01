@@ -3,6 +3,8 @@ const root=path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot'),read=name=>f
 const row=(changes={})=>({kind:'job',entityId:'j',jobId:'j',conversationId:'c',workspaceId:'w',clientId:'client',entityTitle:'Family portraits',action:{key:'session-plan',title:'Complete Session Plan',reason:'No subjects recorded.',route:'session-plan',after:'Assign photographer'},assignedTo:'lisa',dueAtUtc:null,waitingReason:null,version:0,canManage:true,...changes});
 function setup(t){
  const dom=new JSDOM('<body><main></main></body>',{runScripts:'outside-only',url:'https://studio.test',pretendToBeVisual:true}),w=dom.window;t.after(()=>w.close());const calls=[],actions=[];let current=row();
+ w.esc=value=>String(value??'');
+ w.eval(read('studio-dialog.js'));
  w.studioDialog=(title,html)=>{const dialog=w.document.createElement('dialog');dialog.innerHTML='<h2>'+title+'</h2>'+html;dialog.close=()=>{dialog.dispatchEvent(new w.Event('close'));dialog.remove();};w.document.body.append(dialog);return dialog;};
  w.studioNavigate=async(...args)=>actions.push(args);w.json=async(url,options)=>{calls.push({url,options});if(url.startsWith('/api/work/next-actions'))return options?current:[current];if(url.startsWith('/api/studio-employees'))return[{userName:'lisa',displayName:'Lisa'}];throw Error(url);};w.eval(read('studio-next-actions.js'));
  return {w,calls,actions,host:w.document.querySelector('main'),set:value=>current=value};
@@ -22,7 +24,7 @@ test('next action shows escaped reason, responsibility, due date and following s
 test('assignment control moves beneath a separate due date and retains its handler and permissions',async t=>{
  const {w,host}=setup(t),editHost=w.document.createElement('div');w.document.body.append(editHost);
  w.StudioNextActions.mount(host,row(),{editHost});assert.equal(host.querySelector('[data-next-edit]'),null);assert.equal(editHost.children.length,1);
- editHost.querySelector('button').click();await settle();assert.match(w.document.querySelector('dialog').textContent,/responsibility and due date/);
+ editHost.querySelector('button').click();await settle();assert.match(w.document.querySelector('dialog').textContent,/Assign \/ set due date/);
  w.StudioNextActions.mount(host,row({canManage:false}),{editHost});assert.equal(editHost.children.length,0);
  w.StudioNextActions.mount(host,row(),{editHost});w.StudioNextActions.mount(host,null,{editHost});assert.equal(editHost.children.length,0);
 });

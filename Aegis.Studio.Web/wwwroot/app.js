@@ -198,6 +198,7 @@ newRequestButton.onclick = () => {
 };
 
 cancelRequest.onclick = () => newRequestDialog.close();
+newRequestDialog.querySelector('[data-request-close]')?.addEventListener('click',()=>newRequestDialog.close());
 
 newRequestForm.onsubmit = async event => {
     event.preventDefault();
