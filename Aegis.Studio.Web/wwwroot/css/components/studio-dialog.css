@@ -13,7 +13,8 @@
   display:var(--studio-dialog-display,flex);
   flex-direction:column;
   width:min(var(--studio-dialog-width,760px),calc(100vw - 32px));
-  height:var(--studio-dialog-height,auto);
+  /* Native modal insets stretch auto height to the viewport. */
+  height:var(--studio-dialog-height,fit-content);
   max-width:calc(100vw - 32px);
   max-height:var(--studio-dialog-max-height,min(90dvh,900px));
   box-sizing:border-box;
