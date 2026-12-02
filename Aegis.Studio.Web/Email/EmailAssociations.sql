@@ -60,3 +60,5 @@ create table if not exists studio_shared_message_reads(
     reader_user_name text not null,
     read_at_utc timestamptz not null default now()
 );
+
+alter table studio_email_intake_receipts add column if not exists original_subject text;

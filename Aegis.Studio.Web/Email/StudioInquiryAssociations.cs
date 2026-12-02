@@ -22,7 +22,9 @@ public sealed class StudioInquiryAssociations(StudioDatabase database,StudioStor
     {
         using var stream=typeof(StudioInquiryAssociations).Assembly.GetManifestResourceStream("Aegis.Studio.Web.Email.EmailAssociations.sql")!;
         using var reader=new StreamReader(stream);using var c=database.OpenConnection();using var tx=c.BeginTransaction();
-        using var q=new NpgsqlCommand(reader.ReadToEnd(),c,tx);q.ExecuteNonQuery();tx.Commit();
+        using var q=new NpgsqlCommand(reader.ReadToEnd(),c,tx);q.ExecuteNonQuery();
+        using var system = new StreamReader(typeof(StudioInquiryAssociations).Assembly.GetManifestResourceStream("Aegis.Studio.Web.Email.SystemMessages.sql")!);
+        q.CommandText = system.ReadToEnd();q.ExecuteNonQuery();tx.Commit();
     }
     public void AssertAccess(Guid id,ClaimsPrincipal user,bool edit)
     {

@@ -34,6 +34,7 @@
     <EmbeddedResource Include="Reminders/ClientReminders.sql" />
     <EmbeddedResource Include="Messaging/UnifiedMessagingSchema.sql" />
     <EmbeddedResource Include="Email/EmailAssociations.sql" />
+    <EmbeddedResource Include="Email/SystemMessages.sql" />
     <EmbeddedResource Include="Intake/IntakeSchema.sql" />
     <EmbeddedResource Include="PublicApi/public-v1.openapi.json" />
     <EmbeddedResource Include="../Aegis.Studio.PublicSite/public/booking-session-card.js" LogicalName="Aegis.Studio.Web.Bookings.BookingSessionCard.js" />

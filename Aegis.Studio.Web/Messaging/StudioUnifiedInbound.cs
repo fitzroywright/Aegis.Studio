@@ -16,7 +16,7 @@ public sealed class StudioUnifiedInbound(StudioDatabase database, StudioAddressB
 {
     private string ProviderIdentity => "Microsoft365:" + StudioAddressBook.Normalize(configuration["Messaging:MicrosoftGraph:Email:SenderUpn"]);
 
-    public async Task<bool> TryImportAsync(InboundEmail email, CancellationToken token, Guid? associatedThread = null)
+    public async Task<bool> TryImportAsync(InboundEmail email, CancellationToken token, Guid? associatedThread = null, SystemMessageClassification? classification = null)
     {
         if (IsOwnOutbound(email)) return true;
         Guid? replyThread = associatedThread;
@@ -51,12 +51,17 @@ public sealed class StudioUnifiedInbound(StudioDatabase database, StudioAddressB
                     using var insert = new NpgsqlCommand("insert into studio_inapp_messages(id,thread_id,sender_user_name,body,created_at_utc,subject,recipient_addresses,internet_message_id,internet_headers) values($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)", c, tx);
                     Add(insert, messageId, target.ThreadId, email.FromAddress, email.Body, email.ReceivedAt.ToUniversalTime(), email.Subject,
                         email.ToAddresses.Concat(email.CcAddresses).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), email.MessageId, JsonSerializer.Serialize(email.InternetHeaders)); insert.ExecuteNonQuery();
-                    var replyContact=addresses.GetOrCreateExternal(email.FromName,email.FromAddress);
-                    using(var recipient=new NpgsqlCommand("insert into studio_message_route_recipients(message_id,destination_id) values($1,$2) on conflict do nothing",c,tx)){Add(recipient,messageId,replyContact.Id);recipient.ExecuteNonQuery();}
+                    if (classification is null)
+                    {
+                        var replyContact=addresses.GetOrCreateExternal(email.FromName,email.FromAddress);
+                        using var recipient=new NpgsqlCommand("insert into studio_message_route_recipients(message_id,destination_id) values($1,$2) on conflict do nothing",c,tx);
+                        Add(recipient,messageId,replyContact.Id);recipient.ExecuteNonQuery();
+                    }
                     using var receipt = new NpgsqlCommand("insert into studio_inbound_receipts(provider_identity,external_message_id,destination_key,message_id,status) values($1,$2,$3,$4,'AttachmentsPending')", c, tx);
                     Add(receipt, ProviderIdentity, email.MessageId, target.DestinationKey, messageId); receipt.ExecuteNonQuery();
                     Ledger(c, tx, messageId, target.DestinationKey, "Internal", "Delivered", null, "Imported from monitored Microsoft 365 mailbox.");
                 }
+                if (classification is not null) StudioSystemMessages.SaveAutomatic(c, tx, messageId, false, classification);
                 tx.Commit();
             }
             if (complete) continue;
@@ -64,7 +69,7 @@ public sealed class StudioUnifiedInbound(StudioDatabase database, StudioAddressB
             {
                 using var stream = new MemoryStream(file.Content);
                 var form = new FormFile(stream, 0, file.Content.Length, "file", file.FileName) { Headers = new HeaderDictionary(), ContentType = file.ContentType };
-                string hash = Convert.ToHexString(SHA256.HashData(file.Content));
+                string hash = file.IsOriginalMessage ? "original-message" : Convert.ToHexString(SHA256.HashData(file.Content));
                 await attachments.AddAsync(messageId, form, email.FromAddress, token, $"inbound:{ProviderIdentity}:{email.MessageId}:{target.DestinationKey}:{file.FileName}:{hash}");
             }
             using (var c = database.OpenConnection())
@@ -76,6 +81,9 @@ public sealed class StudioUnifiedInbound(StudioDatabase database, StudioAddressB
         }
         return true;
     }
+
+    internal Guid GetWorkspaceThread(Guid workspaceId, string title, string sender) =>
+        messages.GetOrCreateScoped("Workspace", workspaceId, title, sender).Id;
 
     public static string[] ReplyReferences(IReadOnlyDictionary<string, string> headers)
         => headers.Where(h => h.Key.Equals("In-Reply-To", StringComparison.OrdinalIgnoreCase) || h.Key.Equals("References", StringComparison.OrdinalIgnoreCase))

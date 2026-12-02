@@ -258,7 +258,7 @@ public sealed class OutboundEmailStore
 
         using NpgsqlCommand command = connection.CreateCommand();
         var metadata=new Dictionary<string,string>();
-        using(var reply=new NpgsqlCommand("select external_message_id from studio_messages where conversation_id=$1 and external_message_id is not null order by created_at_utc desc limit 1",connection))
+        using(var reply=new NpgsqlCommand("select m.external_message_id from studio_messages m where m.conversation_id=$1 and m.external_message_id is not null and not exists (select 1 from studio_system_message_classifications s where s.conversation_message_id=m.id and s.classification is not null) order by m.created_at_utc desc limit 1",connection))
         {
             reply.Parameters.AddWithValue(conversation.Id);
             if(reply.ExecuteScalar() is string previous && StudioEmailRouting.MessageIds(previous).FirstOrDefault() is string reference)

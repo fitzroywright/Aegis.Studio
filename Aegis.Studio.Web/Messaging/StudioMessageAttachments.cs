@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.Email;
 using Common.Messaging;
 using Common.Storage;
 using Npgsql;
@@ -91,15 +92,17 @@ public sealed class StudioMessageAttachmentStore
         q.Parameters.AddWithValue(key);using var r=q.ExecuteReader();return r.Read()?Read(r):null;
     }
 
-    public IReadOnlyList<StudioMessageAttachment> GetForThread(Guid threadId)
+    public IReadOnlyList<StudioMessageAttachment> GetForThread(Guid threadId, bool includeSystemFiles = true)
     {
         using NpgsqlConnection c=database.OpenConnection();using NpgsqlCommand q=c.CreateCommand();
         q.CommandText="""
             select a.id,a.message_id,a.file_name,a.stored_name,a.content_type,a.size_bytes,a.sha256,a.uploaded_by,a.created_at_utc
             from studio_inapp_message_attachments a join studio_inapp_messages m on m.id=a.message_id
-            where m.thread_id=$1 order by a.created_at_utc
+            where m.thread_id=$1 and ($2 or not exists (
+                select 1 from studio_system_message_classifications s where s.inapp_message_id=m.id and s.classification is not null))
+            order by a.created_at_utc
             """;
-        q.Parameters.AddWithValue(threadId);using NpgsqlDataReader r=q.ExecuteReader();List<StudioMessageAttachment> values=[];
+        q.Parameters.AddWithValue(threadId);q.Parameters.AddWithValue(includeSystemFiles);using NpgsqlDataReader r=q.ExecuteReader();List<StudioMessageAttachment> values=[];
         while(r.Read())values.Add(Read(r));return values;
     }
 
@@ -159,8 +162,12 @@ public static class StudioMessageAttachmentEndpoints
         StudioMessageAttachmentStore files=app.Services.GetRequiredService<StudioMessageAttachmentStore>();
         files.EnsureSchema();
 
-        app.MapGet("/api/messages/threads/{threadId:guid}/attachments",(Guid threadId,ClaimsPrincipal user,StudioInAppMessageStore messages)=>{
-            try{messages.AssertThreadAccess(threadId,user);return Results.Ok(files.GetForThread(threadId));}
+        app.MapGet("/api/messages/threads/{threadId:guid}/attachments",(Guid threadId,ClaimsPrincipal user,StudioInAppMessageStore messages,StudioSystemMessages systemMessages)=>{
+            try
+            {
+                messages.AssertThreadAccess(threadId,user);
+                return Results.Ok(files.GetForThread(threadId,systemMessages.CanViewThreadSystemAttachments(threadId,user)));
+            }
             catch(UnauthorizedAccessException){return Results.Forbid();}catch(KeyNotFoundException){return Results.NotFound();}
         }).RequireAuthorization();
 
@@ -176,12 +183,13 @@ public static class StudioMessageAttachmentEndpoints
             catch(InvalidOperationException ex){return Results.BadRequest(new{error=ex.Message});}
         }).DisableAntiforgery().RequireAuthorization();
 
-        app.MapGet("/api/message-attachments/{id:guid}",(Guid id,ClaimsPrincipal user,StudioInAppMessageStore messages)=>{
+        app.MapGet("/api/message-attachments/{id:guid}",(Guid id,ClaimsPrincipal user,StudioInAppMessageStore messages,StudioSystemMessages systemMessages)=>{
             StudioMessageAttachment? attachment=files.Get(id);if(attachment is null)return Results.NotFound();
             Guid? threadId=files.GetThreadId(attachment.MessageId);if(!threadId.HasValue)return Results.NotFound();
             try
             {
                 messages.AssertThreadAccess(threadId.Value,user);
+                systemMessages.AssertThreadAttachmentAccess(attachment.MessageId,threadId.Value,user);
                 string path=files.GetPhysicalPath(attachment);
                 return File.Exists(path)?Results.File(path,attachment.ContentType,attachment.FileName,enableRangeProcessing:true):Results.NotFound();
             }

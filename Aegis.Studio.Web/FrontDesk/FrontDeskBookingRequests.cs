@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Email;
 using Aegis.Pos.Core;
 using Aegis.Studio.Web.Pos;
 using Aegis.Studio.Domain.Bookings;
@@ -283,11 +284,12 @@ public static class FrontDeskBookingRequestEndpoints
         group.MapGet("/booking-requests",(ClaimsPrincipal user,StudioDatabase db)=>Allowed(user,db)?Results.Ok(new FrontDeskBookingRequestStore(db).GetAll()):Results.Forbid());
         group.MapGet("/intake-options",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration)=>
             Allowed(user,db)?Results.Ok(new{sources=BookingSources.Selectable,timeZone=configuration["Studio:TimeZoneId"]??"America/Jamaica"}):Results.Forbid());
-        group.MapGet("/intake",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration,string? received,DateOnly? from,DateOnly? to,string? source)=>
+        group.MapGet("/intake",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration,StudioSystemMessages messages,string? received,DateOnly? from,DateOnly? to,string? source)=>
         {
             if(!Allowed(user,db))return Results.Forbid();
             return Run(()=>Results.Ok(new FrontDeskIntakeStore(db).List(received,from,to,source,
-                TimeZoneInfo.FindSystemTimeZoneById(configuration["Studio:TimeZoneId"]??"America/Jamaica"),DateTimeOffset.UtcNow)));
+                TimeZoneInfo.FindSystemTimeZoneById(configuration["Studio:TimeZoneId"]??"America/Jamaica"),DateTimeOffset.UtcNow,
+                string.IsNullOrEmpty(source)||source=="Email"?messages.List(user).ToArray():[])));
         });
         // Contact matches are suggestions only; they never establish ownership.
         group.MapGet("/gallery-access-requests/unresolved",(ClaimsPrincipal user,StudioDatabase db)=>
@@ -462,7 +464,25 @@ public static class FrontDeskBookingRequestEndpoints
         group.MapGet("/enquiries",(ClaimsPrincipal user,StudioDatabase db)=>
         {
             if(!Allowed(user,db))return Results.Forbid();
-            using var connection=db.OpenConnection();using var command=new NpgsqlCommand("select id,workspace_id,subject,contact_name,contact_address,channel,created_at_utc from studio_conversations where job_id is null and not is_closed order by created_at_utc desc",connection);using var reader=command.ExecuteReader();var result=new List<object>();while(reader.Read())result.Add(new{id=reader.GetGuid(0),workspaceId=reader.GetGuid(1),subject=reader.GetString(2),contactName=reader.GetString(3),contactAddress=reader.GetString(4),channel=reader.GetString(5),createdAtUtc=reader.GetFieldValue<DateTimeOffset>(6)});return Results.Ok(result);
+            using var connection=db.OpenConnection();
+            using var command=new NpgsqlCommand("""
+                select c.id,c.workspace_id,c.subject,c.contact_name,c.contact_address,c.channel,c.created_at_utc
+                from studio_conversations c
+                where c.job_id is null and not c.is_closed and (
+                    c.channel<>'Email' or not exists (
+                        select 1 from studio_inbound_email_messages e join studio_system_message_classifications s on s.message_id=e.id
+                        where e.thread_id=c.id and s.classification is not null)
+                    or exists (
+                        select 1 from studio_inbound_email_messages e left join studio_system_message_classifications s on s.message_id=e.id
+                        where e.thread_id=c.id and s.classification is null))
+                order by c.created_at_utc desc
+                """,connection);
+            using var reader=command.ExecuteReader();
+            var result=new List<object>();
+            while(reader.Read())
+                result.Add(new{id=reader.GetGuid(0),workspaceId=reader.GetGuid(1),subject=reader.GetString(2),contactName=reader.GetString(3),
+                    contactAddress=reader.GetString(4),channel=reader.GetString(5),createdAtUtc=reader.GetFieldValue<DateTimeOffset>(6)});
+            return Results.Ok(result);
         });
         group.MapPost("/booking-requests",(PendingBookingRequest request,ClaimsPrincipal user,StudioDatabase db,ILogger<FrontDeskBookingRequestStore> logger,HttpContext context)=>
         {

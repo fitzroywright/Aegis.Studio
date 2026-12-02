@@ -21,4 +21,5 @@ public sealed record InboundEmailAttachment(
     string FileName,
     string ContentType,
     byte[] Content,
-    bool IsInline = false);
+    bool IsInline = false,
+    bool IsOriginalMessage = false);

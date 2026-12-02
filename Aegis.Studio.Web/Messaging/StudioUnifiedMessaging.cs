@@ -259,7 +259,7 @@ public sealed class StudioUnifiedMessaging
         if (scope == "Job" && !jobAccess.HasPermission(user, id!.Value, "ReplyRequester")) throw new UnauthorizedAccessException();
     }
     internal static string LastInboundMessageId(NpgsqlConnection c, NpgsqlTransaction tx, Guid threadId)
-    { using var q = new NpgsqlCommand("select internet_message_id from studio_inapp_messages where thread_id=$1 and internet_message_id is not null order by created_at_utc desc limit 1", c, tx); Add(q, threadId); return q.ExecuteScalar() as string ?? ""; }
+    { using var q = new NpgsqlCommand("select m.internet_message_id from studio_inapp_messages m where m.thread_id=$1 and m.internet_message_id is not null and not exists (select 1 from studio_system_message_classifications s where s.inapp_message_id=m.id and s.classification is not null) order by m.created_at_utc desc limit 1", c, tx); Add(q, threadId); return q.ExecuteScalar() as string ?? ""; }
     internal static void Ledger(NpgsqlConnection c, NpgsqlTransaction tx, Guid messageId, string recipient, string transport, string status, Guid? destinationId, string? detail)
     { using var q = new NpgsqlCommand("insert into studio_message_deliveries(message_id,recipient,transport,status,destination_id,detail) values($1,$2,$3,$4,$5,$6) on conflict(message_id,recipient,transport) do update set status=excluded.status,detail=excluded.detail", c, tx); Add(q, messageId, recipient, transport, status, destinationId, detail); q.ExecuteNonQuery(); }
     internal static void LockRequest(NpgsqlConnection c, NpgsqlTransaction tx, string key)

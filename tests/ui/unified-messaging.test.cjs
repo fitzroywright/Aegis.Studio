@@ -121,3 +121,28 @@ test('Opening a specific inbox message preserves its job filter and selects that
   assert(w.document.querySelector('#messageConversationPane .studio-chat-message[data-message-id="message-1"]'));
  }finally{f.dom.window.close();}
 });
+
+test('System Message opens its complete original in the Unified Inbox reading pane',async()=>{
+ const {dom,w}=fixture();try{
+  const base=w.json;
+  w.json=async(url,options)=>{
+   if(url.startsWith('/api/messages/inbox'))return {total:1,items:[{isSystemMessage:true,thread:{id:'thread-1',kind:'Thread'},
+    message:{id:'message-1',senderUserName:'service@example.test',subject:'Verification message',body:'',createdAtUtc:'2026-10-11T16:00:00Z'}}]};
+   if(url.endsWith('/message-1/original'))return {summary:{kind:'Thread',threadId:'thread-1',classification:{subtype:'Verification'}},canManage:false,
+    message:{id:'message-1',subject:'Your code',senderUserName:'service@example.test',body:'  Verify 123456\n<original>  ',createdAtUtc:'2026-10-11T16:00:00Z'},
+    headers:{'X-Provider':'<header>'},files:[{fileName:'original-message.eml',url:'/api/message-attachments/original'}]};
+   return base(url,options);
+  };
+  await w.showStudioMessages();
+  const row=w.document.querySelector('[data-inbox-message]');
+  assert.equal(row.querySelector('.studio-system-message-tag').textContent,'System Message');
+  assert.doesNotMatch(row.textContent,/123456/);
+  row.click();
+  await new Promise(resolve=>setImmediate(resolve));
+  const pane=w.document.getElementById('messageConversationPane');
+  assert.equal(pane.querySelector('.studio-chat-body').textContent,'  Verify 123456\n<original>  ');
+  assert.match(pane.querySelector('details').textContent,/X-Provider: <header>/);
+  assert.equal(pane.querySelector('a').getAttribute('href'),'/api/message-attachments/original');
+  assert.equal(pane.querySelector('[data-email-classification]'),null);
+ }finally{dom.window.close();}
+});

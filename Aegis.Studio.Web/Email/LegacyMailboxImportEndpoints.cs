@@ -163,6 +163,12 @@ public sealed class LegacyMailboxImporter
                         }
                     }
                 }
+                if (SystemMessageClassifier.Classify(inbound) is not null)
+                {
+                    using var original = new MemoryStream();
+                    await message.WriteToAsync(original, cancellationToken);
+                    files.Add(new("original-message.eml","message/rfc822",original.ToArray(),IsOriginalMessage:true));
+                }
                 inbound=inbound with {Attachments=files};
                 var result=await intake.ReceiveAsync(inbound,cancellationToken,new(true,workspace.Id,workspace.Name,userName,null),user:user);
                 if(!result.Routed)failed++;else if(result.WasDuplicate)duplicates++;else imported++;

@@ -151,6 +151,11 @@ public sealed class StudioInAppMessageStore
         string normalized = scopeType.Equals("Workspace", StringComparison.OrdinalIgnoreCase) ? "Workspace" : scopeType.Equals("Job", StringComparison.OrdinalIgnoreCase) ? "Job" : throw new InvalidOperationException("Scope must be Workspace or Job.");
         EnsureScopeAccess(user, normalized, scopeId);
         string title = normalized == "Workspace" ? studio.GetWorkspaces().FirstOrDefault(x => x.Id == scopeId)?.Name ?? "Workspace team" : studio.GetJob(scopeId)?.Title ?? "Job team";
+        return GetOrCreateScoped(normalized, scopeId, title, current);
+    }
+
+    internal StudioMessageThread GetOrCreateScoped(string normalized, Guid scopeId, string title, string current)
+    {
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand find = connection.CreateCommand();
         find.CommandText = "select id,title,created_by,created_at_utc from studio_message_threads where scope_type=$1 and scope_id=$2";
@@ -173,11 +178,16 @@ public sealed class StudioInAppMessageStore
         AssertThreadAccess(threadId, user);
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();
-        command.CommandText = "select id,thread_id,sender_user_name,body,created_at_utc,subject,recipient_addresses,internet_message_id from studio_inapp_messages where thread_id=$1 order by created_at_utc desc limit $2";
+        command.CommandText = """
+            select m.id,m.thread_id,m.sender_user_name,m.body,m.created_at_utc,m.subject,m.recipient_addresses,m.internet_message_id,
+                   s.classification is not null
+            from studio_inapp_messages m left join studio_system_message_classifications s on s.inapp_message_id=m.id
+            where m.thread_id=$1 order by m.created_at_utc desc limit $2
+            """;
         command.Parameters.AddWithValue(threadId); command.Parameters.AddWithValue(Math.Clamp(count, 1, 500));
         using NpgsqlDataReader reader = command.ExecuteReader();
         List<StudioInAppMessage> values = [];
-        while (reader.Read()) values.Add(new StudioInAppMessage(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4), reader.GetString(5), reader.GetFieldValue<string[]>(6), reader.IsDBNull(7) ? null : reader.GetString(7)));
+        while (reader.Read()) values.Add(new StudioInAppMessage(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4), reader.GetString(5), reader.GetFieldValue<string[]>(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetBoolean(8)));
         values.Reverse();
         return values;
     }
@@ -405,7 +415,7 @@ public static class StudioInAppMessagingEndpoints
 
 public sealed record StudioMessageThread(Guid Id, string ScopeType, Guid? ScopeId, string Title, string CreatedBy, DateTimeOffset CreatedAtUtc);
 public sealed record StudioMessageThreadSummary(Guid Id, string ScopeType, Guid? ScopeId, string Title, string CreatedBy, DateTimeOffset CreatedAtUtc, DateTimeOffset? LastMessageAtUtc, long UnreadCount);
-public sealed record StudioInAppMessage(Guid Id, Guid ThreadId, string SenderUserName, string Body, DateTimeOffset CreatedAtUtc, string Subject = "", string[]? RecipientAddresses = null, string? InternetMessageId = null);
+public sealed record StudioInAppMessage(Guid Id, Guid ThreadId, string SenderUserName, string Body, DateTimeOffset CreatedAtUtc, string Subject = "", string[]? RecipientAddresses = null, string? InternetMessageId = null, bool IsSystemMessage = false);
 public sealed record StudioMessageUser(string UserName, string DisplayName);
 public sealed record StartDirectMessageRequest(string UserName);
 public sealed record SendStudioMessageRequest(string Body);

@@ -1,11 +1,12 @@
 using System.Text.Json;
 using Aegis.Studio.Domain.Bookings;
+using Aegis.Studio.Web.Email;
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
 
 namespace Aegis.Studio.Web.FrontDesk;
 
-public sealed record FrontDeskIntake(Guid ConversationId, Guid? JobId, DateTimeOffset? ReceivedAtUtc, string Source);
+public sealed record FrontDeskIntake(Guid? ConversationId, Guid? JobId, DateTimeOffset? ReceivedAtUtc, string Source, StudioSystemMessage? SystemMessage = null);
 public sealed record FrontDeskReceivedRange(DateOnly? From, DateOnly? To)
 {
     public bool Includes(DateTimeOffset? timestamp, TimeZoneInfo zone) => timestamp.HasValue
@@ -54,7 +55,7 @@ public sealed class FrontDeskIntakeStore(StudioDatabase database)
         return BookingSources.Normalize(channel);
     }
 
-    public IReadOnlyList<FrontDeskIntake> List(string? received, DateOnly? from, DateOnly? to, string? source, TimeZoneInfo zone, DateTimeOffset now)
+    public IReadOnlyList<FrontDeskIntake> List(string? received, DateOnly? from, DateOnly? to, string? source, TimeZoneInfo zone, DateTimeOffset now, StudioSystemMessage[]? systemMessages = null)
     {
         var range = FrontDeskReceivedRange.Resolve(received, from, to, now, zone);
         if (!string.IsNullOrEmpty(source)) BookingSources.RequireSelectable(source);
@@ -81,6 +82,9 @@ public sealed class FrontDeskIntakeStore(StudioDatabase database)
             if ((range.From.HasValue || range.To.HasValue) && !range.Includes(entry.ReceivedAtUtc, zone)) continue;
             result.Add(entry);
         }
+        if (string.IsNullOrEmpty(source) || source == "Email")
+            result.AddRange((systemMessages ?? []).Where(message => range.Includes(message.ReceivedAtUtc, zone))
+                .Select(message => new FrontDeskIntake(null,null,message.ReceivedAtUtc,"Email",message)));
         return result.OrderBy(x => x.ReceivedAtUtc is null).ThenByDescending(x => x.ReceivedAtUtc).ThenBy(x => x.ConversationId).ToArray();
     }
 }

@@ -236,6 +236,9 @@ builder.Services.AddHttpClient("StudioOutboundOAuth", client => client.Timeout =
 builder.Services.AddSingleton<StudioDelegatedGraphSession>();
 builder.Services.AddAntiforgery();
 builder.Services.AddSingleton<StudioEmailIntake>();
+builder.Services.AddSingleton<StudioSystemMessages>();
+builder.Services.AddHostedService<SystemMessageBackfillWorker>();
+builder.Services.AddHttpClient<StudioGraphOriginalMessage>();
 builder.Services.AddSingleton<StudioInquiryAssociations>();
 builder.Services.AddHttpClient<global::Common.Messaging.IEmailRecipientDirectory,global::Common.Messaging.Channels.MicrosoftGraph.MicrosoftGraphRecipientDirectory>();
 builder.Services.AddSingleton<StudioRecipientResolver>();

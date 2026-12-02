@@ -41,6 +41,8 @@
     let threadRevision = 0;
     const modeLabel = value => ({InternalOnly:'Studio only',ExternalOnly:'Email only',Combined:'Studio + email'})[value]||value;
     const deliveryLabel = value => ({ProviderAccepted:'Accepted by provider',Attention:'Needs attention',Pending:'Queued',Retry:'Retry scheduled',Sending:'Sending',Delivered:'Delivered',Excluded:'Router copy excluded'})[value]||value;
+    const subtypeLabel = value => ({DeliveryFailure:'Delivery failure',AutomaticReply:'Automatic reply',Verification:'Verification',SecurityAlert:'Security alert',Notification:'System notification'})[value]||value;
+    const systemTag = '<small class="studio-system-message-tag">System Message</small>';
     const inboxDate = value => value ? new Date(value).toLocaleString() : '—';
     const inboxSubject = message => String(message.subject || message.title || String(message.body || '').split('\n')[0] || '(No subject)').slice(0,110);
     const inboxJob = thread => thread.scopeType === 'Job' ? (thread.title || thread.scopeId || 'Job') : '—';
@@ -143,7 +145,7 @@
         document.getElementById('studioInboxPrevious').disabled=inboxOffset===0;
         document.getElementById('studioInboxNext').disabled=inboxOffset+rows.length>=inboxTotal;
         const groups=[{title:'Messages',items:rows}];
-        const markup=groups.map(group=>'<section class="studio-inbox-group"><div class="studio-inbox-group-heading"><span>⌄</span> '+esc(group.title)+': '+group.items.length+' item(s)</div>'+group.items.map(({thread,message,isUnread})=>'<div role="listitem" tabindex="0" data-inbox-thread="'+esc(thread.id)+'" data-inbox-message="'+esc(message.id)+'" class="studio-inbox-message-row '+(isUnread?'is-unread ':'')+(inboxSelection===message.id?'selected':'')+'"><div class="studio-inbox-message-top"><strong class="studio-inbox-message-sender">'+esc(message.senderUserName||'Unknown')+'</strong><strong class="studio-inbox-message-subject">'+esc(inboxSubject(message))+'</strong><time>'+esc(inboxDate(message.createdAtUtc))+'</time></div><div class="studio-inbox-message-bottom"><span class="studio-inbox-message-job">'+esc(inboxJob(thread))+'</span><span class="studio-inbox-message-preview">'+esc(inboxMessagePreview(message))+'</span><span class="studio-inbox-message-recipient">To: '+esc(inboxRecipient(message,thread))+'</span></div></div>').join('')+'</section>').join('') || '<div class="studio-inbox-loading">No messages.</div>';
+        const markup=groups.map(group=>'<section class="studio-inbox-group"><div class="studio-inbox-group-heading"><span>⌄</span> '+esc(group.title)+': '+group.items.length+' item(s)</div>'+group.items.map(({thread,message,isUnread,isSystemMessage})=>'<div role="listitem" tabindex="0" data-inbox-thread="'+esc(thread.id)+'" data-inbox-message="'+esc(message.id)+'" class="studio-inbox-message-row '+(isUnread?'is-unread ':'')+(inboxSelection===message.id?'selected':'')+'"><div class="studio-inbox-message-top"><strong class="studio-inbox-message-sender">'+esc(message.senderUserName||'Unknown')+'</strong><strong class="studio-inbox-message-subject">'+(isSystemMessage?systemTag+' ':'')+esc(inboxSubject(message))+'</strong><time>'+esc(inboxDate(message.createdAtUtc))+'</time></div><div class="studio-inbox-message-bottom"><span class="studio-inbox-message-job">'+esc(inboxJob(thread))+'</span><span class="studio-inbox-message-preview">'+esc(inboxMessagePreview(message))+'</span><span class="studio-inbox-message-recipient">To: '+esc(inboxRecipient(message,thread))+'</span></div></div>').join('')+'</section>').join('') || '<div class="studio-inbox-loading">No messages.</div>';
         const group=body.querySelector('.studio-inbox-group');
         if(group&&rows.length){
             const top=body.scrollTop,left=body.scrollLeft,template=document.createElement('template');template.innerHTML=markup;
@@ -161,18 +163,93 @@
             body.scrollTop=top;body.scrollLeft=left;
         }else body.innerHTML=rows.length?markup:'<div class="studio-inbox-loading">No messages match the selected filters.</div>';
         body.querySelectorAll('[data-inbox-message]').forEach(row=>{
-            const open=async()=>{inboxSelection=row.dataset.inboxMessage;renderInbox(true);const selected=inboxRows.find(item=>item.message.id===inboxSelection);
-                if(selected?.thread.kind==='Conversation'){
-                    const opened=await openLegacyConversation(selected.thread.id);
-                    if(opened)void loadInbox(true);
-                }else await openThread(row.dataset.inboxThread);
-                const msg=document.querySelector('#studioMessageHistory .studio-chat-message[data-message-id="'+CSS.escape(inboxSelection)+'"]');msg?.scrollIntoView({block:'nearest'});};
+            const open=async()=>{
+                const selected=inboxRows.find(item=>item.message.id===row.dataset.inboxMessage);
+                if(selected)await selectInboxMessage(selected.thread.id,selected.message.id,selected.isSystemMessage?'SystemMessage':selected.thread.kind);
+            };
             row.onclick=open;row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();void open();}};
         });
     }
 
     window.showStudioMessages = showMessages;
-    window.StudioMessages={invalidate(){++inboxRevision;++threadRevision;++attentionRevision;}};
+    window.StudioMessages={subtypeLabel,manageClassification,invalidate(){++inboxRevision;++threadRevision;++attentionRevision;}};
+
+    async function manageClassification(id, onSaved) {
+        const url='/api/messages/email/'+encodeURIComponent(id)+'/classification';
+        const {canManage,message,assignees,subtypes}=await json(url);
+        if(!canManage)throw new Error('You do not have permission to manage this message.');
+        const options=subtypes.map(value=>`<option value="${esc(value)}" ${message?.classification.subtype===value?'selected':''}>${esc(subtypeLabel(value))}</option>`).join('');
+        const staff=assignees.map(person=>`<option value="${esc(person.userName)}" ${message?.assignedTo===person.userName?'selected':''}>${esc(person.displayName)}</option>`).join('');
+        const dialog=studioDialog('Email classification',`<form class="studio-compact-form">
+            <label>Classification<select name="subtype"><option value="">Ordinary email</option>${options}</select></label>
+            <label>Assign to<select name="assignedTo"><option value="">Unassigned</option>${staff}</select></label>
+            <label><input type="checkbox" name="resolved" ${message?.resolvedAtUtc?'checked':''}> Resolved</label>
+            <p role="alert"></p>${studioDialogActions('Save')}</form>`,{size:'form'});
+        const form=dialog.querySelector('form'),{subtype,assignedTo,resolved}=form.elements;
+        const sync=()=>{assignedTo.disabled=['','AutomaticReply','Verification'].includes(subtype.value);resolved.disabled=!subtype.value;};
+        subtype.onchange=sync;sync();
+        form.onsubmit=async event=>{
+            event.preventDefault();
+            const save=form.querySelector('[type=submit]');
+            save.disabled=true;
+            try {
+                await json(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+                    subtype:subtype.value||null,assignedTo:assignedTo.disabled?null:assignedTo.value||null,resolved:!resolved.disabled&&resolved.checked
+                })});
+            }catch(error){form.querySelector('[role=alert]').textContent=error.message;save.disabled=false;return;}
+            dialog.close();
+            await onSaved?.();
+        };
+    }
+
+    function bindEmailClassification(pane, onSaved) {
+        pane.querySelectorAll('[data-email-classification]').forEach(button=>button.onclick=()=>manageClassification(button.dataset.emailClassification,onSaved)
+            .catch(error=>{const status=button.nextElementSibling;if(status)status.textContent=error.message;}));
+    }
+
+    async function openSystemMessage(id) {
+        const revision=++threadRevision;selectedThread=null;
+        const pane=document.getElementById('messageConversationPane');
+        const original=await json('/api/messages/email/'+encodeURIComponent(id)+'/original');
+        if(!pane||pane!==document.getElementById('messageConversationPane')||revision!==threadRevision)return;
+        const {summary,message,headers,files,canManage}=original;
+        setConversationContext('System Message','Email',message.senderUserName,'');
+        pane.innerHTML=`<div class="message-conversation-header"><div><h2>System Message</h2><p>${esc(subtypeLabel(summary.classification.subtype))}</p></div></div>
+            <div class="studio-message-history">${renderMessage({...message,originalHeaders:headers,canClassify:canManage},files.map(file=>({...file,messageId:id})))}</div>`;
+        bindEmailClassification(pane,async()=>{
+            await loadInbox(false);
+            if(!pane.isConnected||revision!==threadRevision)return;
+            const row=inboxRows.find(item=>item.message.id===id);
+            if(row?.isSystemMessage)await openSystemMessage(id);
+            else if(summary.kind==='Conversation')await openLegacyConversation(summary.threadId);
+            else await openThread(summary.threadId);
+        });
+        if(summary.kind==='Conversation'){
+            await json('/api/messages/conversations/'+summary.threadId+'/messages/'+id+'/displayed',{method:'POST'}).catch(()=>null);
+        }else await json('/api/messages/threads/'+summary.threadId+'/read',{method:'POST'}).catch(()=>null);
+        void loadInbox(false);
+    }
+
+    async function selectInboxMessage(threadId,messageId,kind) {
+        inboxSelection=messageId;
+        renderInbox(true);
+        try{
+            if(kind==='SystemMessage')await openSystemMessage(messageId);
+            else if(kind==='Conversation'){if(await openLegacyConversation(threadId))void loadInbox(false);}
+            else await openThread(threadId);
+        }catch(error){
+            if(inboxSelection!==messageId) return;
+            const pane=document.getElementById('messageConversationPane');
+            if(pane)pane.innerHTML='<p role="alert">'+esc(error.message)+'</p>';
+        }
+        if(inboxSelection!==messageId)return;
+        const row=[...document.querySelectorAll('#studioInboxRows [data-inbox-message]')]
+            .find(element=>element.dataset.inboxMessage===messageId);
+        row?.scrollIntoView?.({block:'nearest'});
+        const message=[...document.querySelectorAll('#messageConversationPane .studio-chat-message')]
+            .find(element=>element.dataset.messageId===messageId);
+        message?.scrollIntoView?.({block:'nearest'});
+    }
 
     async function loadThreads() {
         const threads = await json('/api/messages/threads');
@@ -279,6 +356,7 @@
         pane.innerHTML=`<div class="message-conversation-header"><div><h2>${esc(conversation.subject)}</h2><p>${esc(conversation.contactName)} · ${esc(conversation.contactAddress)}</p></div></div><div class="studio-message-history">${conversation.messages.map(m=>renderMessage({id:m.id,senderUserName:m.author,body:m.body,externalMessageId:m.externalMessageId,createdAtUtc:m.createdAt},[])).join('')}${files.length?`<div class="studio-message-files">${files.map(f=>`<a href="/api/attachments/${esc(f.id)}" target="_blank" rel="noopener">${esc(f.fileName)}<small data-intake-file="${esc(f.fileName)}"></small></a>`).join('')}</div>`:''}</div>
             <form id="legacyMessageComposer" class="studio-message-composer"><div><textarea name="body" maxlength="10000" placeholder="Write a reply…" required></textarea><p id="legacySendFeedback" role="status"></p></div><div class="studio-compose-actions"><span class="studio-send-split" role="group" aria-label="Send reply or add internal note"><button class="primary" type="submit">Send</button><select name="replyMode" aria-label="Reply sender or internal note">${replyChoices.map(identity=>`<option value="${esc(identity.type)}" ${identity.type===defaultSender?'selected':''}>${esc(identity.label)}</option>`).join('')}<option value="Internal">Internal note</option></select></span></div></form>`;
         StudioMessageCard.bindEditors(pane);
+        bindEmailClassification(pane,()=>selectInboxMessage(id,inboxSelection||'', 'Conversation'));
         await window.StudioInquiryAssociation?.mount(pane,id,conversation,()=>openLegacyConversation(id));
         const deliveryHost=document.createElement('div');deliveryHost.className='studio-delivery-details';pane.querySelector('.studio-message-history')?.append(deliveryHost);
         const refreshDeliveries=async()=>{if(!deliveryHost.isConnected)return;try{
@@ -335,7 +413,7 @@
         const pane = document.getElementById('messageConversationPane');
         if (!pane || pane!==targetPane || revision!==threadRevision) return;
         selectedRecipients=recipients;sendRequestId=null;
-        selectedSubject=[...messages].reverse().find(m=>m.subject)?.subject||thread?.title||'Studio message';
+        selectedSubject=[...messages].reverse().find(m=>m.subject&&!m.isSystemMessage)?.subject||thread?.title||'Studio message';
         setConversationContext(thread?.title||selectedSubject,thread?.scopeType,identity?.emailAddress||identity?.displayName,recipients.map(r=>r.displayName).join(', '),deliveries);
         pane.innerHTML = `
             <div class="message-conversation-header"><div><h2>${esc(thread?.title || 'Messages')}</h2><p>${esc(thread?.scopeType || '')} · From: ${esc(identity?.emailAddress||identity?.displayName||'Studio')} · To: ${esc(recipients.map(r=>r.displayName).join(', ')||'Internal team')}</p></div></div>
@@ -351,6 +429,7 @@
                 <button class="action" id="studioWhatsAppSend" type="button" title="Send this message to the photographer via WhatsApp">WhatsApp</button><button class="primary" type="submit">Send</button></div>
             </form>`;
         StudioMessageCard.bindEditors(pane);
+        bindEmailClassification(pane,()=>openThread(id));
         document.getElementById('studioMessageComposer').onsubmit = sendMessage;
         document.getElementById('studioWhatsAppSend').onclick = sendWhatsApp;
         pane.querySelectorAll('[data-retry-routing]').forEach(button=>button.onclick=()=>retryRouting(button.dataset.retryRouting));
@@ -368,11 +447,16 @@
 
     function renderMessage(message, attachments = [], deliveries = []) {
         const files=(attachments||[]).filter(file=>file.messageId===message.id);
+        const isOriginal=Boolean(message.originalHeaders);
+        const headers=Object.entries(message.originalHeaders||{});
+        const canClassify=message.canClassify??Boolean(message.internetMessageId||message.externalMessageId);
         return `<article class="studio-chat-message" data-message-id="${esc(message.id)}">
             <div class="studio-chat-meta"><strong>${esc(message.senderUserName)}</strong><span>${new Date(message.createdAtUtc).toLocaleString()}</span></div>
-            ${message.subject?`<strong>${esc(message.subject)}</strong>`:''}
-            ${StudioEmailBody.render(message, renderMentions)}
-            ${files.length?`<div class="studio-message-files">${files.map(file=>`<a href="/api/message-attachments/${file.id}" target="_blank" rel="noopener"><strong>${esc(file.fileName)}</strong><small>${formatBytes(file.size)}</small></a>`).join('')}</div>`:''}
+            ${message.subject?`<strong>${esc(message.subject)}</strong>`:''}${message.isSystemMessage&&!isOriginal?systemTag:''}
+            ${isOriginal?`<div class="studio-chat-body">${esc(message.body)}</div>`:StudioEmailBody.render(message, renderMentions)}
+            ${headers.length?`<details class="studio-delivery-details"><summary>Original headers</summary><div class="studio-chat-body">${esc(headers.map(([name,value])=>name+': '+value).join('\n'))}</div></details>`:''}
+            ${canClassify?`<button type="button" class="st-link" data-email-classification="${esc(message.id)}">Email classification</button><span role="status"></span>`:''}
+            ${files.length?`<div class="studio-message-files">${files.map(file=>`<a href="${esc(file.url||'/api/message-attachments/'+file.id)}" target="_blank" rel="noopener"><strong>${esc(file.fileName)}</strong>${file.size==null?'':`<small>${formatBytes(file.size)}</small>`}</a>`).join('')}</div>`:''}
             ${deliveries.filter(d=>d.messageId===message.id).length?`<details class="studio-delivery-details"><summary>Delivery · ${esc([...new Set(deliveries.filter(d=>d.messageId===message.id).map(d=>deliveryLabel(d.status)))].join(', '))}</summary>${deliveries.filter(d=>d.messageId===message.id).map(d=>`<div><span>${esc(d.transport)} · ${esc(d.recipient)} · ${esc(deliveryLabel(d.status))} ${esc(d.detail||'')}${d.providerAcceptedAtUtc?' · Accepted '+esc(new Date(d.providerAcceptedAtUtc).toLocaleString()):''}${d.threadingVerificationStatus?' · Threading '+esc(d.threadingVerificationStatus):''}${d.deliveryId?' · Delivery '+esc(d.deliveryId):''}</span>${d.transport==='Routing'&&d.status==='Attention'&&d.recipient!=='Attachments'?`<button class="st-link" data-retry-routing="${esc(message.id)}">Resolve again</button>`:''}${d.deliveryId&&['Failed','Attention'].includes(d.status)?`<button class="st-link" data-retry-delivery="${esc(d.deliveryId)}" data-uncertain="${String(d.status==='Attention'&&String(d.detail).startsWith('ProviderOutcomeUncertain'))}">Retry</button>`:''}</div>`).join('')}</details>`:''}
         </article>`;
     }
@@ -619,6 +703,7 @@
         const history = document.getElementById('studioMessageHistory');
         if (history && history===targetHistory && currentThread===selectedThread && revision===threadRevision) {
             history.innerHTML = messages.map(message=>renderMessage(message,threadAttachments,deliveries)).join('');
+            bindEmailClassification(history,()=>openThread(currentThread));
             history.querySelectorAll('[data-retry-routing]').forEach(button=>button.onclick=()=>retryRouting(button.dataset.retryRouting));
             history.querySelectorAll('[data-retry-delivery]').forEach(button=>button.onclick=()=>retryDelivery(button.dataset.retryDelivery,button.dataset.uncertain==='true'));
             history.scrollTop = history.scrollHeight;
@@ -731,22 +816,14 @@
     window.openStudioInboxMessage = async function(threadId,messageId,jobId,kind) {
         if(!threadId || !messageId) throw new Error('Message reference is unavailable.');
         await window.studioNavigate('messages');
-        if(jobId) {
-            inboxFilter=jobId;
+        if(jobId||kind==='SystemMessage') {
+            inboxFilter=jobId||'';
+            if(kind==='SystemMessage'){inboxQuery='';document.getElementById('studioInboxSearch').value='';document.getElementById('studioInboxReadFilter').value='';}
             inboxUnreadOnly=false;
             inboxOffset=0;
             await loadInbox(true);
         }
-        inboxSelection=messageId;
-        renderInbox(true);
-        if(kind==='Conversation') await openLegacyConversation(threadId);
-        else await openThread(threadId);
-        const row=[...document.querySelectorAll('#studioInboxRows [data-inbox-message]')]
-            .find(element=>element.dataset.inboxMessage===messageId);
-        row?.scrollIntoView?.({block:'nearest'});
-        const message=[...document.querySelectorAll('#messageConversationPane .studio-chat-message')]
-            .find(element=>element.dataset.messageId===messageId);
-        message?.scrollIntoView?.({block:'nearest'});
+        await selectInboxMessage(threadId,messageId,kind);
     };
 
     window.openStudioJobMessages = async function(jobId) {
