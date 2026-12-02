@@ -59,19 +59,22 @@
     if(!current())return;if(reset)page=1;
     const base=jobs.filter(j=>(options.dashboardQueue!=='unassigned'||!owner(j))&&(view==='all'||(view==='led'?isLead(j):isInvolved(j)))&&belongs(j,workspace)&&(stage ? status(j)===stage : !StudioSubjectPicker.isClosed({...j,stage:status(j)})));
     StudioPage.queryAll(host,'[data-sj-view]').forEach(button=>{const selected=button.dataset.sjView===view;button.classList.toggle('active',selected);button.setAttribute('aria-pressed',String(selected));});
-    StudioCalendarLayouts.bind(host,{onLayout:value=>{layout=value;apply();}});
+    StudioCalendarLayouts.bind(host,{onLayout:value=>{
+     layout=value;
+     if(layout!=='jobs')calendarEnabled=true;
+     apply();
+    }});
    StudioPage.queryAll(host,'[data-sj-calendar-view]').forEach(button=>{const selected=calendarEnabled&&button.dataset.sjCalendarView===calendarView;button.classList.toggle('active',selected);button.setAttribute('aria-pressed',String(selected));});
     const isoDate=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
     find('[data-sj-calendar-date]').value=isoDate(calendarDate);
-    calendarEnabled=true;
     const selectedDate=new Date(calendarDate.getFullYear(),calendarDate.getMonth(),calendarDate.getDate());
     const today=new Date();today.setHours(0,0,0,0);
     let selectedDateLabel;
     if(calendarView==='month')selectedDateLabel=selectedDate.toLocaleDateString([],{month:'long',year:'numeric'});
     else if(calendarView==='week'){const start=new Date(selectedDate);start.setDate(start.getDate()-((start.getDay()+6)%7));const end=new Date(start);end.setDate(end.getDate()+6);selectedDateLabel=start.toLocaleDateString([],{month:'short',day:'numeric'})+' – '+end.toLocaleDateString([],{month:'short',day:'numeric'});}
     else selectedDateLabel=+selectedDate===+today?'Today':selectedDate.toLocaleDateString([],{month:'short',day:'numeric'});
-    find('[data-sj-calendar-today]').textContent=selectedDateLabel;
-    find('[data-sj-calendar-today]').title=+selectedDate===+today?'Today':'Return to today';
+    find('[data-sj-calendar-today]').textContent=calendarEnabled?selectedDateLabel:'All dates';
+    find('[data-sj-calendar-today]').title=calendarEnabled&&+selectedDate===+today?'Today':'Return to today';
     const inCalendar=job=>{if(!calendarEnabled)return true;const event=date(job.eventDate);if(!event)return false;const start=new Date(calendarDate.getFullYear(),calendarDate.getMonth(),calendarDate.getDate());const end=new Date(start);if(calendarView==='month'){start.setDate(1);end.setMonth(end.getMonth()+1,1);}else if(calendarView==='week'){start.setDate(start.getDate()-((start.getDay()+6)%7));end.setTime(start.getTime());end.setDate(end.getDate()+7);}else end.setDate(end.getDate()+1);return event>=start&&event<end;};
     const filtered=base.filter(j=>inCalendar(j)&&(!stage||status(j)===stage)&&[j.title,j.clientName,j.reference,j.jobNumber,workspacesById.get(String(j.workspaceId))?.name,ownerLabel(j)].join(' ').toLowerCase().includes(term.toLowerCase().trim()));
     filtered.sort((a,b)=>{const ad=date(a.eventDate),bd=date(b.eventDate);return !ad&&!bd?String(a.id).localeCompare(String(b.id)):!ad?1:!bd?-1:(+ad-+bd)*(sort==='date-asc'?1:-1)||String(a.id).localeCompare(String(b.id));});
@@ -101,7 +104,14 @@
    find('[data-sj-status]').onchange=e=>{stage=e.target.value;apply();};
    
    find('[data-sj-sort]').onchange=e=>{sort=e.target.value;apply();};
-   StudioPage.queryAll(host,'[data-sj-view]').forEach(button=>button.onclick=()=>{view=button.dataset.sjView;apply();});
+   StudioPage.queryAll(host,'[data-sj-view]').forEach(button=>button.onclick=()=>{
+    view=button.dataset.sjView;
+    if(view==='all'){
+     layout='jobs';
+     calendarEnabled=false;
+    }
+    apply();
+   });
    find('[data-sj-prev]').onclick=()=>{page--;apply(false);find('.sj-table-scroll').scrollTop=0;};find('[data-sj-next]').onclick=()=>{page++;apply(false);find('.sj-table-scroll').scrollTop=0;};
    const handleJobClick=e=>{if(!current())return;const number=e.target.closest('[data-sj-page-number]');if(number){page=Number(number.dataset.sjPageNumber);apply(false);find('.sj-table-scroll').scrollTop=0;return;}const row=e.target.closest('[data-sj-job]');if(row){void open(row.dataset.sjJob);return;}};
    host.onclick=handleJobClick;
