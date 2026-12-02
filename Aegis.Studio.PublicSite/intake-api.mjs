@@ -1,3 +1,5 @@
+import { assetIdPattern, bookingCatalogView } from './booking-promotion.mjs';
+import { BookingPromotionAssets } from './booking-promotion-assets.mjs';
 import { randomUUID, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { readRosterFile } from './roster-file.mjs';
@@ -15,6 +17,11 @@ const equal=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.len
 export function createIntakeApi(env,readBody,json) {
   const store=new IntakeStore(env.INTAKE_DB_PATH || './data/intake.sqlite');
   const mediaStorage=new GalleryObjectStorage(env,store);
+  const bookingMedia=new BookingPromotionAssets(env,store,mediaStorage);
+  const bookingAssetRoute=new RegExp(`^/api/v1/(admin/)?booking/assets/(${assetIdPattern})/(${assetIdPattern})/(main|thumbnail)$`);
+  const pruneBookingMedia=()=>bookingMedia.prune().catch(error=>console.error('Booking advertising retention failed',error.name));
+  const bookingRetentionTimer=setInterval(pruneBookingMedia,60*60*1000);
+  bookingRetentionTimer.unref();
   // Retain a tombstone even after the temporary media bytes have been removed.
   store.db.exec("CREATE TABLE IF NOT EXISTS gallery_media_retention(gallery_id TEXT NOT NULL,photo_id TEXT NOT NULL,uploaded_at_utc TEXT NOT NULL,deleted_at_utc TEXT,delete_reason TEXT,PRIMARY KEY(gallery_id,photo_id))");
   let cleanupRunning=false;
@@ -107,7 +114,7 @@ export function createIntakeApi(env,readBody,json) {
     try{const path=join(dir,'upload');await writeFile(path,bytes,{mode:0o600});await run(env.MALWARE_SCANNER_PATH,['--no-summary',path],{timeout:30000,maxBuffer:4096});return {state:'Clean',type};}
     catch{return {state:'Quarantined',type};}finally{await rm(dir,{recursive:true,force:true});}
   }
-  return {store,workdayStore,mediaStorage,async handle(req,res,url){
+  return {store,workdayStore,mediaStorage,stopTimers(){clearInterval(bookingRetentionTimer);clearInterval(retentionTimer);},async handle(req,res,url){
     const route=url.pathname, method=req.method;
     if(route==='/api/v1/auth/login'&&method==='POST'){
       const p=await input(req,8192);
@@ -333,10 +340,23 @@ export function createIntakeApi(env,readBody,json) {
       if(clientId&&!/^[0-9a-f-]{36}$/i.test(clientId))fail(400,'invalid_client_id','A Studio client UUID is required.');
       json(res,200,{items:store.clientLinkProofs(clientId)});return true;
     }
+    const bookingAsset=bookingAssetRoute.exec(route);
+    if(bookingAsset){
+      const [,admin,id,version,variant]=bookingAsset;
+      if(admin&&method==='PUT'){
+        authenticate(req,'booking:catalog:publish');
+        await bookingMedia.upload(req,readBody,id,version,variant);
+        res.writeHead(204,{'Cache-Control':'no-store'}).end();return true;
+      }
+      if(!admin&&['GET','HEAD'].includes(method)){
+        await bookingMedia.serve(req,res,id,version,variant);return true;
+      }
+    }
     if(route==='/api/v1/admin/booking/catalog'&&method==='PUT'){
-      const owner=authenticate(req,'booking:catalog:publish'),p=await input(req,1_000_000),key=String(req.headers['idempotency-key']||'');
+      const owner=authenticate(req,'booking:catalog:publish'),p=await input(req,20*1024*1024),key=String(req.headers['idempotency-key']||'');
       if(!/^[A-Za-z0-9._-]{1,90}$/.test(key))fail(400,'idempotency_required','Provide an Idempotency-Key for the catalog publication.');
-      json(res,200,store.replay(owner,`catalog-${key}`,p,()=>store.publishBookingCatalog(p)));return true;
+      const catalog=store.replay(owner,`catalog-${key}`,p,()=>store.publishBookingCatalog(p));
+      json(res,200,bookingCatalogView(catalog,Date.parse(catalog.publishedAt)));return true;
     }
     if(route==='/api/v1/admin/booking/availability'&&method==='PUT'){
       const owner=authenticate(req,'booking:availability:publish'),p=await input(req,3_000_000),key=String(req.headers['idempotency-key']||'');
@@ -344,7 +364,8 @@ export function createIntakeApi(env,readBody,json) {
       json(res,200,store.replay(owner,`availability-${key}`,p,()=>store.publishBookingAvailability(p,true)));return true;
     }
     if(route==='/api/v1/booking/catalog'&&method==='GET'){
-      const catalog=store.getBookingCatalog();json(res,200,catalog,{'Cache-Control':'public, max-age=30'});return true;
+      const catalog=bookingCatalogView(store.getBookingCatalog(),store.now().getTime());
+      json(res,200,catalog,{'Cache-Control':'no-store','Access-Control-Allow-Origin':'*'});return true;
     }
     if(route==='/api/v1/booking/availability'&&method==='GET'){
       json(res,200,store.getBookingAvailability({from:url.searchParams.get('from'),to:url.searchParams.get('to'),locationCode:url.searchParams.get('locationCode'),sessionTypeId:url.searchParams.get('sessionTypeId')||''}),{'Cache-Control':'public, max-age=15'});return true;

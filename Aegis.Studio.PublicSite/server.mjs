@@ -70,7 +70,7 @@ export function createServer(env = process.env) {
         json(res,200,{service:'Bryan\'s Studio API',status:'available'});return;
       }
       if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(await readFile(new URL('index.html', ROOT))); return; }
-      if (req.method === 'GET' && ['/styles.css', '/app.js', '/roster-editor.js', '/workday-web.js'].includes(url.pathname)) {
+      if (req.method === 'GET' && ['/styles.css', '/app.js', '/roster-editor.js', '/booking-session-card.js', '/workday-web.js'].includes(url.pathname)) {
         const type = url.pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=300' }); res.end(await readFile(new URL(url.pathname.slice(1), ROOT))); return;
       }
@@ -154,7 +154,7 @@ export function createServer(env = process.env) {
       else res.end();
     }
   });
-  server.on('close',()=>{intake.workdayStore.close();intake.store.close();});
+  server.on('close',()=>{intake.stopTimers();intake.workdayStore.close();intake.store.close();});
   return server;
 }
 

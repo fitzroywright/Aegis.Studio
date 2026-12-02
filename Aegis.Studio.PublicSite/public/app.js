@@ -27,7 +27,7 @@ const state = { user: null, page: null, selected: new Set(), selectionKey: crypt
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }, credentials: 'same-origin' });
   const contentType = response.headers.get('content-type') || '';
-  if (!response.ok) { let message = `Request failed (${response.status}).`; if (contentType.includes('json')) message = (await response.json()).message || message; throw new Error(message); }
+  if (!response.ok) { let message = `Request failed (${response.status}).`; const details=contentType.includes('json')?await response.json():{}; throw Object.assign(new Error(details.message||message),{code:details.code}); }
   return contentType.includes('json') ? response.json() : response;
 }
 function showAuth(user) {
@@ -98,29 +98,78 @@ const publicRoster=StudioRosterEditor.open(rosterHost,{...draftData,readFile:asy
  if(!draftReceipt){draftReceipt={id:result.id,accessToken:result.accessToken};sessionStorage.setItem('roster-draft',JSON.stringify(draftReceipt));}return result;
 }});
 const sessionSelect=bookingForm.elements.sessionTypeId,locationSelect=bookingForm.elements.locationCode,dateSelect=bookingForm.elements.bookingDate,slotSelect=bookingForm.elements.slotId;
-let bookingCatalog=null,sessionById=new Map();
-const money=minor=>new Intl.NumberFormat('en-JM',{style:'currency',currency:'JMD',maximumFractionDigits:2}).format(minor/100);
+let bookingCatalog=null,sessionById=new Map(),catalogTimer,catalogLoading=false,slotRequest=0;
+const {money,render:renderBookingCard}=window.StudioBookingSessionCard;
+const displayPrice=session=>session.effectivePriceMinor??session.priceMinor;
+const legacyLocations=[{code:'BK',name:'Kings Plaza'},{code:'BE',name:'East Queen Street'}];
+function paintBookingCatalog(){
+ const items=bookingCatalog.sessionTypes.filter(session=>session.active);
+ const locations=(bookingCatalog.locations??legacyLocations).filter(location=>items.some(session=>session.locations.includes(location.code)));
+ const locationName=code=>locations.find(location=>location.code===code)?.name;
+ const selectedLocation=locationSelect.value,selectedSession=sessionSelect.value;
+ locationSelect.replaceChildren(new Option('Choose a location',''),...locations.map(({code,name})=>new Option(name,code)));
+ locationSelect.value=locations.some(x=>x.code===selectedLocation)?selectedLocation:'';
+ renderSessionChoices();
+ if(sessionById.has(selectedSession))sessionSelect.value=selectedSession;
+ const book=session=>{
+  kindSelect.value='Booking';kindSelect.onchange();
+  if(!session.locations.includes(locationSelect.value))locationSelect.value=session.locations.length===1?session.locations[0]:'';
+  renderSessionChoices();
+  sessionSelect.value=session.id;
+  void refreshBookingSlots();
+  (locationSelect.value?dateSelect:locationSelect).focus();
+ };
+ const cards=$('booking-cards');
+ cards.hidden=items.length===0;
+ cards.replaceChildren(...items.map(session=>renderBookingCard(session,{locationName,book})));
+}
+
 function renderSessionChoices(){
- const location=locationSelect.value,items=(bookingCatalog?.sessionTypes||[]).filter(x=>x.active&&(!location||x.locations.includes(location)));
+ const selected=sessionSelect.value,location=locationSelect.value,items=(bookingCatalog?.sessionTypes||[]).filter(x=>x.active&&(!location||x.locations.includes(location)));
  sessionSelect.replaceChildren(new Option(items.length?'Choose a session':'No sessions published for this location',''));
- for(const item of items)sessionSelect.add(new Option(`${item.name} · ${money(item.priceMinor)}`,item.id));
+ for(const item of items)sessionSelect.add(new Option(`${item.name} · ${money(displayPrice(item))}`,item.id));
+ if(items.some(item=>item.id===selected))sessionSelect.value=selected;
  sessionById=new Map(items.map(x=>[x.id,x]));$('booking-price-note').textContent='';
 }
 async function refreshBookingSlots(){
+ const request=++slotRequest;
  slotSelect.replaceChildren(new Option('Loading Studio availability…',''));
  const session=sessionById.get(sessionSelect.value),day=dateSelect.value,location=locationSelect.value;
- if(!session||!day||!location){slotSelect.replaceChildren(new Option('Choose a location, session and date first',''));$('booking-price-note').textContent=session?`Session price ${money(session.priceMinor)} · deposit ${money(session.depositMinor)}.`:'';return;}
+ if(!session||!day||!location){slotSelect.replaceChildren(new Option('Choose a location, session and date first',''));$('booking-price-note').textContent=session?`Session price ${money(displayPrice(session))} · deposit ${money(session.depositMinor)}.`:'';return;}
  try{
   const query=new URLSearchParams({from:day,to:day,locationCode:location,sessionTypeId:session.id});const result=await api('/api/v1/booking/availability?'+query);
+  if(request!==slotRequest)return;
   if(result.catalogRevision!==bookingCatalog.revision)throw new Error('Studio availability changed. Reload the booking page.');
   slotSelect.replaceChildren(new Option(result.slots.length?'Choose an available time':'No times are published for this date',''));
   for(const slot of result.slots){const start=new Date(slot.startsAt),label=new Intl.DateTimeFormat('en-JM',{timeZone:'America/Jamaica',hour:'numeric',minute:'2-digit'}).format(start);const option=new Option(label,slot.id);option.dataset.startsAt=slot.startsAt;option.dataset.endsAt=slot.endsAt;slotSelect.add(option);}
-  $('booking-price-note').textContent=`Session price ${money(session.priceMinor)} · deposit ${money(session.depositMinor)}.`;
- }catch(error){slotSelect.replaceChildren(new Option('Availability could not be loaded',''));$('booking-catalog-note').textContent=error.message;}
+  $('booking-price-note').textContent=`Session price ${money(displayPrice(session))} · deposit ${money(session.depositMinor)}.`;
+ }catch(error){if(request!==slotRequest)return;slotSelect.replaceChildren(new Option('Availability could not be loaded',''));$('booking-catalog-note').textContent=error.message;}
 }
 async function loadBookingCatalog(){
- try{bookingCatalog=await api('/api/v1/booking/catalog');renderSessionChoices();$('booking-catalog-note').textContent=bookingCatalog.revision?'Session types and prices are published by Studio. Availability is confirmed by Studio.':'Studio has not published bookable sessions yet.';}
- catch(error){$('booking-catalog-note').textContent='Studio session information is temporarily unavailable. '+error.message;sessionSelect.replaceChildren(new Option('Sessions unavailable',''));}
+ if(catalogLoading)return;
+ catalogLoading=true;
+ clearTimeout(catalogTimer);
+ try{
+  const previous=bookingCatalog;
+  bookingCatalog=await api('/api/v1/booking/catalog');
+  if(JSON.stringify(previous)!==JSON.stringify(bookingCatalog)){
+   paintBookingCatalog();
+   if(previous && previous.revision!==bookingCatalog.revision)await refreshBookingSlots();
+   else if(sessionById.has(sessionSelect.value)){
+    const session=sessionById.get(sessionSelect.value);
+    $('booking-price-note').textContent=`Session price ${money(displayPrice(session))} · deposit ${money(session.depositMinor)}.`;
+   }
+  }
+  $('booking-catalog-note').textContent=bookingCatalog.revision?'Availability is confirmed by Studio.':'Studio has not published bookable sessions yet.';
+  const change=Date.parse(bookingCatalog.nextPromotionChangeAt);
+  catalogTimer=setTimeout(loadBookingCatalog,Number.isFinite(change)?Math.min(60000,Math.max(100,change-Date.now()+100)):60000);
+ }catch(error){
+  bookingCatalog=null;
+  $('booking-cards').replaceChildren();$('booking-cards').hidden=true;
+  $('booking-catalog-note').textContent='Studio session information is temporarily unavailable. '+error.message;
+  sessionById.clear();sessionSelect.replaceChildren(new Option('Sessions unavailable',''));
+  catalogTimer=setTimeout(loadBookingCatalog,30000);
+ }finally{catalogLoading=false;}
 }
 const jamaicaToday=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());dateSelect.min=jamaicaToday;
 kindSelect.onchange=()=>{const booking=kindSelect.value==='Booking';for(const name of ['clientEmail','locationCode','sessionTypeId','bookingDate','slotId'])if(bookingForm.elements[name])bookingForm.elements[name].required=booking;};
@@ -132,12 +181,13 @@ $('booking-form').addEventListener('submit',async event=>{
  try{
   const f=Object.fromEntries(new FormData(form)),session=sessionById.get(f.sessionTypeId),slot=slotSelect.selectedOptions[0],payload={kind:f.intakeKind,clientName:f.clientName,clientEmail:f.clientEmail||'',clientPhone:f.clientPhone||'',sessionTypeId:f.sessionTypeId||'',sessionType:session?.name||'',catalogRevision:bookingCatalog?.revision||0,slotId:f.slotId||'',locationCode:f.locationCode||'',notes:f.notes||'',timeZone:'America/Jamaica',roster:publicRoster.getRows()};
   if(f.intakeKind==='Booking'&&(!slot?.dataset.startsAt||!slot.dataset.endsAt))throw new Error('Choose a time that Studio has published as available.');
+  if(f.intakeKind==='Booking'&&session)payload.expectedPriceMinor=displayPrice(session);
   const encoded=JSON.stringify(payload);let draft=JSON.parse(sessionStorage.getItem('intake-submit')||'null');if(!draft||draft.body!==encoded){draft={key:crypto.randomUUID(),body:encoded};sessionStorage.setItem('intake-submit',JSON.stringify(draft));}
   const receipt=await api('/api/bookings',{method:'POST',headers:{'Idempotency-Key':draft.key,'X-CSRF-Token':intakeCsrf},body:draft.body});
   sessionStorage.setItem('intake-receipt',JSON.stringify(receipt));sessionStorage.removeItem('intake-submit');
   $('booking-result').hidden=false;$('booking-result').textContent=`Received — awaiting review.\nReference: ${receipt.intakeReference}\n${receipt.requiredDepositMinor?`Published deposit: ${money(receipt.requiredDepositMinor)} JMD.\n`:''}Saved on the website; awaiting Studio import. This does not confirm payment or final booking confirmation.`;
   $('track-form').hidden=false;
- }catch(e){$('booking-result').hidden=false;$('booking-result').textContent=e.message;}finally{button.disabled=false;}
+ }catch(e){if(e.code==='booking_price_changed'||e.code==='catalog_changed')await loadBookingCatalog();$('booking-result').hidden=false;$('booking-result').textContent=e.message;}finally{button.disabled=false;}
 });
 $('track-form').addEventListener('submit', async event => { event.preventDefault(); const reference = new FormData(event.currentTarget).get('reference').trim(); try { const result = await api(`/api/bookings/${encodeURIComponent(reference)}`,{headers:{'X-Intake-Token':JSON.parse(sessionStorage.getItem('intake-receipt')||'{}').accessToken||''}}); $('track-result').textContent = `Receipt: ${result.receiptStatus} · Studio: ${result.importStatus} · Review: ${result.reviewStatus||'Awaiting review'}`; } catch (error) { $('track-result').textContent = error.message; } });
 $('submit-selections').addEventListener('click', async () => { const button = $('submit-selections'); button.disabled = true; try { const result = await api(`/api/galleries/${state.user.galleryReference}/selections/submit`, { method: 'POST', headers: { 'Idempotency-Key': state.selectionKey }, body: '{}' }); $('selection-result').textContent = `${result.versionIds.length} favourite(s) saved; awaiting Studio import.`; state.selectionKey = crypto.randomUUID(); } catch (error) { $('selection-result').textContent = error.message; } finally { button.disabled = false; } });

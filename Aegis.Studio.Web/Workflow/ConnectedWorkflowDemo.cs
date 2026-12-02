@@ -38,7 +38,9 @@ internal static class ConnectedWorkflowDemo
             "studio_global_operational_role_members","studio_global_operational_role_permissions",
             "studio_directory_group_roles","studio_security_roles","studio_demo_seed_runs",
             // Job roles are configurable application data required before worker seeding.
-            "studio_worker_types"
+            "studio_worker_types",
+            // Retain the outbound catalog's revision counter across dataset resets.
+            "studio_public_booking_catalog_state"
         };
         string schema;
         using(var current=new NpgsqlCommand("select current_schema()",c,tx))schema=(string)current.ExecuteScalar()!;
@@ -72,6 +74,11 @@ internal static class ConnectedWorkflowDemo
                         "Factory reset blocked by protected dependency: "+child+" -> "+parent);
             }
         }
+
+        // A cleared catalog must still reach the external site as a newer revision.
+        using (var catalog = new NpgsqlCommand("select to_regclass('studio_public_booking_catalog_state') is not null",c,tx))
+            if ((bool)catalog.ExecuteScalar()!)
+                Exec(c,tx,"update studio_public_booking_catalog_state set revision=revision+1 where id=1");
 
         // Workspace memberships and seed-run markers are business/demo records.
         // Never truncate the system workspace itself: its immutable identity is

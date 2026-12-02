@@ -8,25 +8,31 @@ internal static class StudioImageProcessor
 {
     public const long MaxPixels = 60_000_000;
 
-    public static SKBitmap DecodeOriented(Stream source, long maxPixels = MaxPixels)
+    public static SKBitmap DecodeOriented(Stream source, long maxPixels = MaxPixels, SKEncodedImageFormat? expectedFormat = null)
     {
         using var codec = SKCodec.Create(source) ?? throw new StudioUnsupportedImageException("Unsupported image format.");
+        if (expectedFormat.HasValue && (codec.EncodedFormat != expectedFormat || codec.FrameCount > 1))
+            throw new StudioUnsupportedImageException("Upload a still image matching the declared media type.");
         SKImageInfo info = codec.Info;
         if (info.Width <= 0 || info.Height <= 0)
             throw new StudioUnsupportedImageException("Unsupported image dimensions.");
         if ((long)info.Width * info.Height > maxPixels)
             throw new StudioUnsupportedImageException("Image exceeds the supported pixel limit.");
 
-        using SKBitmap decoded = SKBitmap.Decode(codec) ?? throw new StudioUnsupportedImageException("Unable to decode image.");
+        using SKBitmap decoded = expectedFormat.HasValue
+            ? new SKBitmap(new SKImageInfo(info.Width, info.Height, SKColorType.Bgra8888, SKAlphaType.Premul))
+            : SKBitmap.Decode(codec) ?? throw new StudioUnsupportedImageException("Unable to decode image.");
+        if (expectedFormat.HasValue && codec.GetPixels(decoded.Info, decoded.GetPixels()) != SKCodecResult.Success)
+            throw new StudioUnsupportedImageException("Unable to decode image.");
         return ApplyOrientation(decoded, codec.EncodedOrigin);
     }
 
-    public static SKBitmap ResizeMax(SKBitmap source, int edge)
+    public static SKBitmap ResizeMax(SKBitmap source, int edge, SKColor? background = null)
     {
         double scale = Math.Min(1d, Math.Min((double)edge / source.Width, (double)edge / source.Height));
         int width = Math.Max(1, (int)Math.Round(source.Width * scale));
         int height = Math.Max(1, (int)Math.Round(source.Height * scale));
-        return Draw(source, width, height, new SKRect(0, 0, width, height));
+        return Draw(source, width, height, new SKRect(0, 0, width, height), background);
     }
 
     public static SKBitmap ResizeCrop(SKBitmap source, int width, int height)
@@ -47,11 +53,11 @@ internal static class StudioImageProcessor
         return data.ToArray();
     }
 
-    private static SKBitmap Draw(SKBitmap source, int width, int height, SKRect destination)
+    private static SKBitmap Draw(SKBitmap source, int width, int height, SKRect destination, SKColor? background = null)
     {
         var output = new SKBitmap(width, height, source.ColorType, source.AlphaType);
         using var canvas = new SKCanvas(output);
-        canvas.Clear(SKColors.Black);
+        canvas.Clear(background ?? SKColors.Black);
         canvas.DrawBitmap(source, destination, new SKSamplingOptions(SKFilterMode.Linear));
         canvas.Flush();
         return output;

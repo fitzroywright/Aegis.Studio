@@ -1,3 +1,4 @@
+import { activePromotion, normalizePromotion } from './booking-promotion.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -7,6 +8,8 @@ export class IntakeError extends Error {
   constructor(status, code, message, fields = {}) { super(message); Object.assign(this, { status, code, fields }); }
 }
 export const fail = (status, code, message, fields) => { throw new IntakeError(status, code, message, fields); };
+const defaultBookingLocations = [{code:'BK',name:'Kings Plaza'},{code:'BE',name:'East Queen Street'}];
+const bookingLocationCode = /^(?:BK|BE|LOC-[A-F0-9]{10})$/;
 const fingerprint = x => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export function validateRoster(rows = []) {
   if (!Array.isArray(rows) || rows.length > 5000) fail(400, 'invalid_roster', 'Supply at most 5000 subjects.');
@@ -52,7 +55,12 @@ export class IntakeStore {
       CREATE TABLE IF NOT EXISTS selections(gallery_id TEXT,id TEXT,selected INTEGER,PRIMARY KEY(gallery_id,id));
       CREATE TABLE IF NOT EXISTS gallery_selection_submissions(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,payload TEXT NOT NULL,acknowledged_at TEXT);
       CREATE TABLE IF NOT EXISTS payment_events(id TEXT PRIMARY KEY,intake_id TEXT NOT NULL,hash TEXT NOT NULL,payload TEXT NOT NULL);`);
-    this.db.exec(`CREATE TABLE IF NOT EXISTS booking_catalog(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,published_at TEXT NOT NULL);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS booking_promotion_assets (
+      id TEXT NOT NULL, version TEXT NOT NULL, variant TEXT NOT NULL, content_type TEXT NOT NULL,
+      content_hash TEXT NOT NULL, byte_length INTEGER NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL,
+      local_bytes BLOB, PRIMARY KEY(id,version,variant));
+      CREATE INDEX IF NOT EXISTS booking_promotion_asset_retention ON booking_promotion_assets(updated_at);
+      CREATE TABLE IF NOT EXISTS booking_catalog(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,published_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS booking_slots(slot_id TEXT PRIMARY KEY,location_code TEXT NOT NULL,session_type_id TEXT NOT NULL,starts_at TEXT NOT NULL,ends_at TEXT NOT NULL,catalog_revision INTEGER NOT NULL,published_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS booking_slot_reservations(slot_id TEXT PRIMARY KEY REFERENCES booking_slots(slot_id),intake_id TEXT NOT NULL UNIQUE REFERENCES intakes(id),reserved_at TEXT NOT NULL);`);
     // Existing installations used a NOT NULL client_id. Rebuild the small request
@@ -95,6 +103,21 @@ export class IntakeStore {
   }
   publishBookingCatalog(input) {
     if(!input||!Array.isArray(input.sessionTypes)||input.sessionTypes.length>200)fail(400,'invalid_catalog','Publish between 1 and 200 Studio session types.');
+    const current=this.getBookingCatalog(), studioRevision=input.studioRevision;
+    if(studioRevision != null && (!Number.isSafeInteger(studioRevision) || studioRevision < 0))
+      fail(400,'invalid_catalog','Studio revision must be a nonnegative integer.');
+    if(studioRevision != null && current.studioRevision != null && studioRevision < current.studioRevision)
+      fail(409,'stale_studio_revision','This Studio catalog revision has already been published or superseded.');
+    const locationInput=input.locations ?? defaultBookingLocations;
+    const codes=new Set();
+    if(!Array.isArray(locationInput)||locationInput.length>1000)fail(400,'invalid_catalog','Invalid Studio location list.');
+    const locations=locationInput.map(location=>{
+      if(typeof location?.code!=='string'||!bookingLocationCode.test(location.code)||codes.has(location.code)||
+        typeof location.name!=='string'||!location.name.trim()||location.name.length>100)
+        fail(400,'invalid_catalog','Use distinct Studio location codes with names.');
+      codes.add(location.code);
+      return {code:location.code,name:location.name.trim()};
+    });
     const ids=new Set(),names=new Set();
     const sessionTypes=input.sessionTypes.map((x,i)=>{
       if(!x||typeof x.id!=='string'||!/^[A-Za-z0-9._-]{1,100}$/.test(x.id)||ids.has(x.id))fail(400,'invalid_catalog','Session type IDs must be unique, stable identifiers.',{[`sessionTypes.${i}.id`]:'Invalid or duplicate ID.'});
@@ -103,21 +126,30 @@ export class IntakeStore {
       names.add(x.name.trim().toLowerCase());
       for(const field of ['durationMinutes','setupBufferMinutes','cleanupBufferMinutes','priceMinor','depositMinor'])if(!Number.isSafeInteger(x[field])||x[field]<0)fail(400,'invalid_catalog',`Invalid ${field}.`,{[`sessionTypes.${i}.${field}`]:'A nonnegative integer is required.'});
       if(x.durationMinutes<15||x.durationMinutes>1440||x.setupBufferMinutes>480||x.cleanupBufferMinutes>480||x.depositMinor>x.priceMinor||x.currency!=='JMD')fail(400,'invalid_catalog','Session duration, deposit or currency is invalid.',{[`sessionTypes.${i}`]:'Use JMD and a deposit no greater than the price.'});
-      if(!Array.isArray(x.locations)||!x.locations.length||x.locations.some(v=>!['BK','BE'].includes(v))||new Set(x.locations).size!==x.locations.length)fail(400,'invalid_catalog','Choose one or more supported Studio locations.',{[`sessionTypes.${i}.locations`]:'Use BK and/or BE.'});
+      if(!Array.isArray(x.locations)||!x.locations.length||x.locations.some(v=>!codes.has(v))||new Set(x.locations).size!==x.locations.length)fail(400,'invalid_catalog','Choose one or more supported Studio locations.',{[`sessionTypes.${i}.locations`]:'Use configured location codes.'});
       const requirements=x.resourceRequirements||{};
       if(!requirements||typeof requirements!=='object'||Array.isArray(requirements)||Object.entries(requirements).some(([k,v])=>!/^[A-Za-z0-9._-]{1,80}$/.test(k)||!Number.isInteger(v)||v<0||v>20))fail(400,'invalid_catalog','Resource requirements must map resource types to integer counts.');
-      return {id:x.id,name:x.name.trim(),description:String(x.description||'').trim().slice(0,1000),durationMinutes:x.durationMinutes,setupBufferMinutes:x.setupBufferMinutes,cleanupBufferMinutes:x.cleanupBufferMinutes,priceMinor:x.priceMinor,depositMinor:x.depositMinor,currency:'JMD',locations:[...x.locations],resourceRequirements:requirements,active:x.active!==false};
+      return {id:x.id,name:x.name.trim(),description:String(x.description||'').trim().slice(0,1000),durationMinutes:x.durationMinutes,setupBufferMinutes:x.setupBufferMinutes,cleanupBufferMinutes:x.cleanupBufferMinutes,priceMinor:x.priceMinor,depositMinor:x.depositMinor,currency:'JMD',locations:[...x.locations],resourceRequirements:requirements,active:x.active!==false,...(x.promotion!=null?{promotion:normalizePromotion(x.promotion,x,this.db,fail)}:{})};
     });
-    const current=this.getBookingCatalog(),revision=current.revision+1,payload=JSON.stringify({sessionTypes}),publishedAt=this.now().toISOString();
+    const revision=current.revision+1,publishedAt=this.now().toISOString();
+    const contents={sessionTypes,...(input.locations!=null?{locations}:{}),
+      ...(studioRevision!=null||current.studioRevision!=null?{studioRevision:studioRevision??current.studioRevision}:{})};
+    if(studioRevision != null && studioRevision===current.studioRevision){
+      const previous={sessionTypes:current.sessionTypes,...(current.locations?{locations:current.locations}:{}),studioRevision:current.studioRevision};
+      if(fingerprint(contents)!==fingerprint(previous))
+        fail(409,'studio_revision_conflict','This Studio revision is already published with different content.');
+      return current;
+    }
+    const payload=JSON.stringify(contents);
     this.db.prepare('INSERT INTO booking_catalog(id,revision,payload,published_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,payload=excluded.payload,published_at=excluded.published_at').run(revision,payload,publishedAt);
-    return {revision,sessionTypes,publishedAt};
+    return {revision,...contents,publishedAt};
   }
   publishBookingAvailability(input, alreadyInTransaction=false) {
     if(!input||!Array.isArray(input.slots)||input.slots.length>20000)fail(400,'invalid_availability','Publish at most 20000 Studio availability slots.');
     const catalog=this.getBookingCatalog(),ids=new Set(),slots=input.slots.map((x,i)=>{
       if(!x||typeof x.id!=='string'||!/^[A-Za-z0-9._-]{1,100}$/.test(x.id)||ids.has(x.id))fail(400,'invalid_availability','Availability slot IDs must be unique and stable.');
       ids.add(x.id);const session=catalog.sessionTypes.find(s=>s.id===x.sessionTypeId&&s.active);
-      if(!session||x.catalogRevision!==catalog.revision||!session.locations.includes(x.locationCode)||!['BK','BE'].includes(x.locationCode)||!Number.isFinite(Date.parse(x.startsAt))||!Number.isFinite(Date.parse(x.endsAt))||Date.parse(x.endsAt)-Date.parse(x.startsAt)!==session.durationMinutes*60000)fail(400,'invalid_availability',`Slot ${i+1} does not match the current Studio session catalog.`);
+      if(!session||x.catalogRevision!==catalog.revision||!session.locations.includes(x.locationCode)||!Number.isFinite(Date.parse(x.startsAt))||!Number.isFinite(Date.parse(x.endsAt))||Date.parse(x.endsAt)-Date.parse(x.startsAt)!==session.durationMinutes*60000)fail(400,'invalid_availability',`Slot ${i+1} does not match the current Studio session catalog.`);
       if(Date.parse(x.startsAt)<=this.now().getTime())fail(400,'invalid_availability','Availability slots must start in the future.');
       return {id:x.id,locationCode:x.locationCode,sessionTypeId:session.id,startsAt:new Date(x.startsAt).toISOString(),endsAt:new Date(x.endsAt).toISOString(),catalogRevision:catalog.revision};
     });
@@ -132,9 +164,10 @@ export class IntakeStore {
     return alreadyInTransaction?save():this.transaction(save);
   }
   getBookingAvailability({from,to,locationCode,sessionTypeId}) {
+    const catalog=this.getBookingCatalog();
     const fromMs=Date.parse(`${from}T00:00:00Z`),toMs=Date.parse(`${to}T00:00:00Z`);
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(from||'')||!/^\d{4}-\d{2}-\d{2}$/.test(to||'')||!Number.isFinite(fromMs)||!Number.isFinite(toMs)||new Date(fromMs).toISOString().slice(0,10)!==from||new Date(toMs).toISOString().slice(0,10)!==to||toMs<fromMs||toMs-fromMs>92*86400000||!['BK','BE'].includes(locationCode))fail(400,'invalid_availability_query','Provide a valid date range of no more than 93 days and a Studio location.');
-    const catalog=this.getBookingCatalog();if(sessionTypeId&&!catalog.sessionTypes.some(x=>x.id===sessionTypeId&&x.active&&x.locations.includes(locationCode)))fail(400,'invalid_session','Choose an active session available at this location.');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(from||'')||!/^\d{4}-\d{2}-\d{2}$/.test(to||'')||!Number.isFinite(fromMs)||!Number.isFinite(toMs)||new Date(fromMs).toISOString().slice(0,10)!==from||new Date(toMs).toISOString().slice(0,10)!==to||toMs<fromMs||toMs-fromMs>92*86400000||!defaultBookingLocations.some(x=>x.code===locationCode)&&!catalog.locations?.some(x=>x.code===locationCode))fail(400,'invalid_availability_query','Provide a valid date range of no more than 93 days and a Studio location.');
+    if(sessionTypeId&&!catalog.sessionTypes.some(x=>x.id===sessionTypeId&&x.active&&x.locations.includes(locationCode)))fail(400,'invalid_session','Choose an active session available at this location.');
     return {catalogRevision:catalog.revision,slots:this.db.prepare(`SELECT s.slot_id AS id,s.location_code AS locationCode,s.session_type_id AS sessionTypeId,s.starts_at AS startsAt,s.ends_at AS endsAt,s.catalog_revision AS catalogRevision
       FROM booking_slots s LEFT JOIN booking_slot_reservations r ON r.slot_id=s.slot_id WHERE r.slot_id IS NULL AND s.catalog_revision=? AND s.starts_at>? AND substr(s.starts_at,1,10)>=? AND substr(s.starts_at,1,10)<=? AND s.location_code=? AND (?='' OR s.session_type_id=?) ORDER BY s.starts_at`).all(catalog.revision,this.now().toISOString(),from,to,locationCode,sessionTypeId||'',sessionTypeId||'')};
   }
@@ -188,7 +221,7 @@ export class IntakeStore {
     return this.replay(owner, key, input, () => {
       const kind = input.kind || 'Booking'; if (!['Inquiry','Booking'].includes(kind)) fail(400, 'invalid_kind', 'Choose Inquiry or Booking.');
       const p = { kind, source: method==='Form'?'Web site':clientApplication==='Workday Mobile'?'Workday Mobile':'API', submissionMethod: method, externalSource: owner };
-      const limits={clientName:200,clientEmail:320,clientPhone:80,sessionType:200,sessionTypeId:100,slotId:100,locationCode:2,startsAt:50,endsAt:50,timeZone:100,location:500,notes:4000,destination:200,externalReference:200};
+      const limits={clientName:200,clientEmail:320,clientPhone:80,sessionType:200,sessionTypeId:100,slotId:100,locationCode:14,startsAt:50,endsAt:50,timeZone:100,location:500,notes:4000,destination:200,externalReference:200};
       for (const name of ['clientName','clientEmail','clientPhone','sessionType','sessionTypeId','slotId','locationCode','startsAt','endsAt','timeZone','location','notes','destination','externalReference']) {
         if (input[name] !== undefined && (typeof input[name] !== 'string' || input[name].length > limits[name])) fail(400, 'invalid_field', 'Invalid text field.', { [name]: 'Invalid type or length.' });
         p[name] = input[name]?.trim() || '';
@@ -197,22 +230,31 @@ export class IntakeStore {
       if (!p.clientName) fail(400, 'invalid_field', 'Client name is required.', { clientName: 'Required.' });
       if (p.clientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.clientEmail)) fail(400, 'invalid_field', 'Valid email required.', { clientEmail: 'Invalid email.' });
       p.timeZone ||= 'America/Jamaica'; try { new Intl.DateTimeFormat('en', { timeZone: p.timeZone }); } catch { fail(400,'invalid_timezone','Use an IANA timezone.'); }
+      const now = this.now();
       if (kind === 'Booking') {
-        if (!p.sessionTypeId || !/^[1-9]\d*$/.test(p.catalogRevision)||!p.slotId||!['BK','BE'].includes(p.locationCode)||!p.clientEmail)fail(400,'invalid_booking','Choose a published Studio session and available time, and provide an email address.');
+        if (!p.sessionTypeId || !/^[1-9]\d*$/.test(p.catalogRevision)||!p.slotId||!bookingLocationCode.test(p.locationCode)||!p.clientEmail)fail(400,'invalid_booking','Choose a published Studio session and available time, and provide an email address.');
         const catalog=this.getBookingCatalog(),session=catalog.revision===Number(p.catalogRevision)&&catalog.sessionTypes.find(x=>x.id===p.sessionTypeId&&x.active);
         if(!session)fail(409,'catalog_changed','Studio session choices changed. Reload the booking form and try again.');
         if(!session.locations.includes(p.locationCode))fail(400,'invalid_booking_location','That Studio session is not available at the selected location.');
         const slot=this.db.prepare('SELECT * FROM booking_slots WHERE slot_id=?').get(p.slotId);
-        if(!slot||slot.catalog_revision!==catalog.revision||slot.location_code!==p.locationCode||slot.session_type_id!==session.id)fail(409,'slot_unavailable','That time is no longer available. Choose another time.');
+        if(!slot||Date.parse(slot.starts_at)<=now.getTime()||slot.catalog_revision!==catalog.revision||slot.location_code!==p.locationCode||slot.session_type_id!==session.id)fail(409,'slot_unavailable','That time is no longer available. Choose another time.');
         p.startsAt=slot.starts_at;p.endsAt=slot.ends_at;
-        p.sessionType=session.name;p.catalogRevision=catalog.revision;p.pricingSnapshot={sessionTypeId:session.id,sessionType:session.name,catalogRevision:catalog.revision,priceMinor:session.priceMinor,depositMinor:session.depositMinor,currency:session.currency,resourceRequirements:session.resourceRequirements,setupBufferMinutes:session.setupBufferMinutes,cleanupBufferMinutes:session.cleanupBufferMinutes};
+        p.location||=(catalog.locations??defaultBookingLocations).find(x=>x.code===p.locationCode)?.name || p.locationCode;
+        const priceMinor=activePromotion(session.promotion,now.getTime())?.priceMinor ?? session.priceMinor;
+        if(input.expectedPriceMinor!==undefined){
+          if(!Number.isSafeInteger(input.expectedPriceMinor)||input.expectedPriceMinor<0)
+            fail(400,'invalid_expected_price','Expected price must be in JMD minor units.');
+          if(input.expectedPriceMinor!==priceMinor)
+            fail(409,'booking_price_changed','The session price changed. Review the current price and submit again.');
+        }
+        p.sessionType=session.name;p.catalogRevision=catalog.revision;p.pricingSnapshot={sessionTypeId:session.id,sessionType:session.name,catalogRevision:catalog.revision,priceMinor,depositMinor:session.depositMinor,currency:session.currency,resourceRequirements:session.resourceRequirements,setupBufferMinutes:session.setupBufferMinutes,cleanupBufferMinutes:session.cleanupBufferMinutes};
       }
       if ((p.startsAt || p.endsAt) && (!/T.*(?:Z|[+-]\d\d:\d\d)$/.test(p.startsAt) || !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(p.endsAt) || !Number.isFinite(Date.parse(p.startsAt)) || !(Date.parse(p.endsAt) > Date.parse(p.startsAt)))) fail(400,'invalid_schedule','Use ISO timestamps with offsets and end after start.');
       // Reject financial claims rather than accidentally treating them as verification.
       if (['payment','payments','paid','paymentStatus','confirmed','requiredDeposit'].some(k => k in input)) fail(400,'untrusted_payment','Payment and confirmation fields are not accepted on intake.');
       p.roster = validateRoster(input.roster); p.attachments = []; p.paymentEvents = [];
-      const now = this.now(), year = Number(new Intl.DateTimeFormat('en', { timeZone: 'America/Jamaica', year: 'numeric' }).format(now));
-      const referencePrefix = kind === 'Booking' ? p.locationCode : 'W';
+      const year = Number(new Intl.DateTimeFormat('en', { timeZone: 'America/Jamaica', year: 'numeric' }).format(now));
+      const referencePrefix = kind === 'Booking' ? (['BK','BE'].includes(p.locationCode) ? p.locationCode : 'BR') : 'W';
       const next = this.db.prepare('INSERT INTO counters VALUES(?,?,1) ON CONFLICT(year,source) DO UPDATE SET value=value+1 RETURNING value').get(year,referencePrefix).value;
       if (next > 999999) fail(503,'reference_exhausted','Intake reference capacity exhausted. Contact staff.');
       p.id = randomUUID(); p.intakeReference = `${year}-${referencePrefix}-${String(next).padStart(6,'0')}`; p.createdAtUtc = now.toISOString(); p.revision = 1;

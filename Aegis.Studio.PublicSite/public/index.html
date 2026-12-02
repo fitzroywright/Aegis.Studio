@@ -5,7 +5,7 @@
   <meta name="theme-color" content="#f7f4ed"><title>Bryan’s Studios — More Than Photographs</title>
   <meta name="description" content="Portraits, weddings, families, generations. A Jamaican legacy since 1927. Book a session, revisit your private gallery, or sign in to WorkDay.">
   <link rel="icon" href="/assets/brand.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=20261028-workday-shoot-confirmation"><script src="/roster-editor.js" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=booking-promotions-v1"><script src="/roster-editor.js" defer></script><script src="/booking-session-card.js" defer></script>
 <script type="module" src="/app.js"></script><script type="module" src="/workday-web.js?v=20261028-shoot-confirmation"></script>
 </head>
 <body>
@@ -31,11 +31,12 @@
         <section class="legacy"><p class="eyebrow">ROOTED IN JAMAICA. REMEMBERED FOR GENERATIONS.</p><h2>Some moments pass.<br><em>Some stay with you.</em></h2><p>From a family’s newest chapter to the day you say “I do”,<br>we’re here to help you keep what matters.</p><a class="text-button" href="#booking">Begin your story <span aria-hidden="true">↗</span></a></section>
       </div>
       <section id="booking" data-page hidden class="booking-section section-grid">
-        <div class="section-intro"><p class="eyebrow">01 / BOOKING</p><h2>A moment today.<br><em>A memory forever.</em></h2><p>Tell us what you’re imagining. Our Front Desk team will review your request and get back to you with the next steps.</p><img class="section-photo" src="/assets/photography/family-portrait.webp" alt="Family portrait from our photography collection" width="800" height="960" loading="lazy"><p class="small-note">Every session starts with a conversation.</p></div>
+        <div class="section-intro"><p class="eyebrow">01 / BOOKING</p><h2>A moment today.<br><em>A memory forever.</em></h2><p>Tell us what you’re imagining. Our Front Desk team will review your request and get back to you with the next steps.</p></div>
+        <section id="booking-cards" class="booking-cards" aria-label="Available photography sessions" hidden></section>
         <div class="form-card"><div class="card-heading"><div><p class="eyebrow">YOUR SESSION</p><h3>Request a booking</h3></div><span class="step-chip">01 — 02</span></div>
           <form id="booking-form">
             <div class="field-row"><label>Your name<input name="clientName" autocomplete="name" placeholder="First and last name" maxlength="200" required></label><label>Email address<input name="clientEmail" autocomplete="email" type="email" placeholder="you@example.com" required></label></div>
-            <div class="field-row"><label>Studio location<select name="locationCode" required><option value="">Choose a location</option><option value="BK">Kings Plaza</option><option value="BE">East Queen Street</option></select></label><label>What are we photographing?<select name="sessionTypeId" required><option value="">Loading Studio sessions…</option></select></label><label>Preferred date<input name="bookingDate" type="date" required></label></div>
+            <div class="field-row"><label>Studio location<select name="locationCode" required><option value="">Choose a location</option></select></label><label>What are we photographing?<select name="sessionTypeId" required><option value="">Loading Studio sessions…</option></select></label><label>Preferred date<input name="bookingDate" type="date" required></label></div>
             <div class="field-row"><label>Available time<select name="slotId" required><option value="">Choose a session and date first</option></select></label><label>Phone <span class="optional">OPTIONAL</span><input name="clientPhone" autocomplete="tel" placeholder="(876) 555-0100"></label></div>
             <p id="booking-catalog-note" class="form-footnote" role="status"></p>
             <p id="booking-price-note" class="form-footnote"></p>

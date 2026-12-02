@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { S3ObjectStorage } from './s3-object-storage.mjs';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 export class GalleryObjectStorage {
   constructor(env,store){
@@ -13,22 +14,16 @@ export class GalleryObjectStorage {
     this.client=null;
   }
   key(galleryId,photoId,kind){return this.prefix+'/'+galleryId+'/'+kind+'/'+photoId;}
-  async sdk(){
-    if(!this.client){
-      const {S3Client}=await import('@aws-sdk/client-s3');
-      this.client=new S3Client({region:this.region,maxAttempts:3});
-    }
-    return this.client;
+  objects(){
+    return this.client ??= new S3ObjectStorage({region:this.region,bucket:this.bucket});
   }
   async storeObject(galleryId,photoId,representation,type,bytes){
     if(!this.s3)return null;
-    const {PutObjectCommand}=await import('@aws-sdk/client-s3');
     const key=this.key(galleryId,photoId,representation),contentHash=hash(bytes);
     const old=this.store.db.prepare('SELECT content_hash FROM gallery_media_objects WHERE gallery_id=? AND photo_id=? AND representation=?').get(galleryId,photoId,representation);
     if(old&&old.content_hash===contentHash)return {key,contentHash};
     if(old&&representation==='original')throw Object.assign(new Error('Original media version cannot change.'),{status:409});
-    await(await this.sdk()).send(new PutObjectCommand({Bucket:this.bucket,Key:key,Body:bytes,
-      ContentType:type,CacheControl:'private, no-store',ServerSideEncryption:'AES256'}));
+    await this.objects().put(key,type,bytes);
     return {key,contentHash};
   }
   remember(galleryId,photoId,representation,type,record){
@@ -40,15 +35,13 @@ export class GalleryObjectStorage {
     const row=this.store.db.prepare('SELECT object_key,content_type FROM gallery_media_objects WHERE gallery_id=? AND photo_id=? AND representation=?').get(galleryId,photoId,representation);
     if(!row)return null;
     if(!this.s3)throw Error('Private gallery object store is not enabled.');
-    const {GetObjectCommand}=await import('@aws-sdk/client-s3');
-    const response=await(await this.sdk()).send(new GetObjectCommand({Bucket:this.bucket,Key:row.object_key}));
+    const response=await this.objects().get(row.object_key);
     if(!response.Body)throw Error('Gallery object is missing.');
     return {type:row.content_type,stream:response.Body};
   }
   async delete(galleryId,photoId,representation){
     const row=this.store.db.prepare('SELECT object_key FROM gallery_media_objects WHERE gallery_id=? AND photo_id=? AND representation=?').get(galleryId,photoId,representation);
     if(!row||!this.s3)return;
-    const {DeleteObjectCommand}=await import('@aws-sdk/client-s3');
-    await(await this.sdk()).send(new DeleteObjectCommand({Bucket:this.bucket,Key:row.object_key}));
+    await this.objects().delete(row.object_key);
   }
 }

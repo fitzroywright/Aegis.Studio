@@ -13,13 +13,13 @@ using Npgsql;
 
 namespace Aegis.Studio.Web.Bookings;
 
-public sealed record PublicBookingSessionType(string Id,string Name,string Description,int DurationMinutes,int SetupBufferMinutes,int CleanupBufferMinutes,long PriceMinor,long DepositMinor,string Currency,IReadOnlyList<string> Locations,IReadOnlyDictionary<string,int> ResourceRequirements,bool IsActive,bool IsPublished,Guid? DefaultWorkspaceId=null,string? Category=null);
+public sealed record PublicBookingSessionType(string Id,string Name,string Description,int DurationMinutes,int SetupBufferMinutes,int CleanupBufferMinutes,long PriceMinor,long DepositMinor,string Currency,IReadOnlyList<string> Locations,IReadOnlyDictionary<string,int> ResourceRequirements,bool IsActive,bool IsPublished,Guid? DefaultWorkspaceId=null,string? Category=null,BookingPromotion? Promotion=null);
 public sealed record PublicBookingCatalog(long Revision,IReadOnlyList<PublicBookingSessionType> SessionTypes);
 public sealed record PublicBookingHours(string LocationCode,int DayOfWeek,string OpensAt,string ClosesAt,int SlotStepMinutes);
 public sealed record PublicBookingLocation(string Code,string Name);
 public sealed record PublicBookingPublicationRequest(bool IsPublished,long ExpectedRevision);
 
-public sealed class StudioPublicBookingCatalogStore(StudioDatabase database)
+public sealed partial class StudioPublicBookingCatalogStore(StudioDatabase database)
 {
     static readonly JsonSerializerOptions JsonOptions=new(JsonSerializerDefaults.Web);
     public void EnsureSchema()
@@ -27,6 +27,7 @@ public sealed class StudioPublicBookingCatalogStore(StudioDatabase database)
         using var c=database.OpenConnection();
         using var q=new NpgsqlCommand("create table if not exists studio_public_booking_catalog_state(id integer primary key check(id=1),revision bigint not null default 0); create table if not exists studio_public_booking_session_types(id text primary key,payload jsonb not null); create table if not exists studio_public_booking_locations(code text primary key,name text not null); create table if not exists studio_public_booking_hours(location_code text not null,day_of_week integer not null,opens_at time not null,payload jsonb not null,primary key(location_code,day_of_week,opens_at)); insert into studio_public_booking_catalog_state(id,revision) values(1,0) on conflict(id) do nothing",c);q.ExecuteNonQuery();
         using var seed=new NpgsqlCommand("insert into studio_public_booking_locations(code,name) values (\'BK\',\'Kings Plaza\'),(\'BE\',\'East Queen Street\') on conflict(code) do nothing",c);seed.ExecuteNonQuery();
+        EnsurePromotionSchema(c);
     }
     public IReadOnlyList<PublicBookingLocation> GetLocations()
     {
@@ -42,13 +43,26 @@ public sealed class StudioPublicBookingCatalogStore(StudioDatabase database)
     }
     public PublicBookingCatalog Get(bool publishedOnly=false)
     {
-        using var c=database.OpenConnection();long revision;
-        using(var q=new NpgsqlCommand("select revision from studio_public_booking_catalog_state where id=1",c))revision=(long)q.ExecuteScalar()!;
-        using var list=new NpgsqlCommand("select payload::text from studio_public_booking_session_types order by lower(payload->>'name')",c);
-        using var r=list.ExecuteReader();var rows=new List<PublicBookingSessionType>();
-        while(r.Read()){var item=JsonSerializer.Deserialize<PublicBookingSessionType>(r.GetString(0),JsonOptions)!;if(!publishedOnly||item.IsPublished&&item.IsActive)rows.Add(item);}
+        using var connection=database.OpenConnection();
+        using var query=new NpgsqlCommand("""
+            select state.revision,session.payload::text
+            from studio_public_booking_catalog_state state
+            left join studio_public_booking_session_types session on true
+            where state.id=1 order by lower(session.payload->>'name'),session.id
+            """,connection);
+        using var reader=query.ExecuteReader();
+        var rows=new List<PublicBookingSessionType>();
+        long revision=0;
+        while(reader.Read())
+        {
+            revision=reader.GetInt64(0);
+            if(reader.IsDBNull(1))continue;
+            var session=JsonSerializer.Deserialize<PublicBookingSessionType>(reader.GetString(1),JsonOptions)!;
+            if(!publishedOnly || session.IsPublished && session.IsActive)rows.Add(session);
+        }
         return new(revision,rows);
     }
+
     public PublicBookingCatalog Save(IReadOnlyList<PublicBookingSessionType> items,long? expectedRevision=null)
     {
         Validate(items);using var c=database.OpenConnection();using var tx=c.BeginTransaction();
@@ -58,11 +72,9 @@ public sealed class StudioPublicBookingCatalogStore(StudioDatabase database)
             verify.Parameters.AddWithValue(item.DefaultWorkspaceId!.Value);
             if(Convert.ToInt64(verify.ExecuteScalar())!=1)throw new ArgumentException("Default Workspace must be an enabled Studio workspace.");
         }
-        using(var lockRow=new NpgsqlCommand("select revision from studio_public_booking_catalog_state where id=1 for update",c,tx))
-        {
-            long current=(long)lockRow.ExecuteScalar()!;
-            if(expectedRevision is long expected&&current!=expected)throw new InvalidOperationException("Booking settings changed. Reload before saving.");
-        }
+        long current=LockRevision(c,tx);
+        if(expectedRevision is long expected&&current!=expected)throw new InvalidOperationException("Booking settings changed. Reload before saving.");
+        foreach (var item in items) ValidateMedia(c, tx, item);
         using(var clear=new NpgsqlCommand("delete from studio_public_booking_session_types",c,tx))clear.ExecuteNonQuery();
         foreach(var item in items){using var q=new NpgsqlCommand("insert into studio_public_booking_session_types(id,payload) values($1,$2::jsonb)",c,tx);q.Parameters.AddWithValue(item.Id);q.Parameters.AddWithValue(JsonSerializer.Serialize(item,JsonOptions));q.ExecuteNonQuery();}
         using(var bump=new NpgsqlCommand("update studio_public_booking_catalog_state set revision=revision+1 where id=1 returning revision",c,tx)){long revision=(long)bump.ExecuteScalar()!;tx.Commit();return new(revision,items);}
@@ -109,14 +121,16 @@ public sealed class StudioPublicBookingCatalogStore(StudioDatabase database)
     {
         if(items.Count>200)throw new ArgumentException("A maximum of 200 public session types is supported.");
         var ids=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var validLocations=GetLocations().Select(x=>x.Code).ToHashSet(StringComparer.Ordinal);
         foreach(var x in items)
         {
             string id=x.Id??"";
             if(!Regex.IsMatch(id,@"^[A-Za-z0-9._-]{1,100}$")||!ids.Add(id))throw new ArgumentException("Session type IDs must be unique stable values.");
             if(string.IsNullOrWhiteSpace(x.Name)||x.Name.Trim().Length>160||!names.Add(x.Name.Trim()))throw new ArgumentException("Session names must be unique and are limited to 160 characters.");
             if((x.Category?.Length??0)>80)throw new ArgumentException("Session categories are limited to 80 characters.");
-            if(x.Description?.Length>1000||x.DurationMinutes is <15 or >1440||x.SetupBufferMinutes is <0 or >480||x.CleanupBufferMinutes is <0 or >480||x.PriceMinor<0||x.DepositMinor<0||x.DepositMinor>x.PriceMinor||x.Currency!="JMD")throw new ArgumentException("Set a JMD price and deposit, a valid duration, and buffers of no more than eight hours.");
-            if(x.Locations is null||x.Locations.Count==0||x.Locations.Any(l=>!GetLocations().Any(loc=>loc.Code==l))||x.Locations.Distinct().Count()!=x.Locations.Count)throw new ArgumentException("Choose one or more configured locations.");
+            if(x.Description?.Length>1000||x.DurationMinutes is <15 or >1440||x.SetupBufferMinutes is <0 or >480||x.CleanupBufferMinutes is <0 or >480||x.PriceMinor is <0 or >9_007_199_254_740_991||x.DepositMinor<0||x.DepositMinor>x.PriceMinor||x.Currency!="JMD")throw new ArgumentException("Set a JMD price and deposit, a valid duration, and buffers of no more than eight hours.");
+            if(x.Locations is null||x.Locations.Count==0||x.Locations.Any(l=>!validLocations.Contains(l))||x.Locations.Distinct().Count()!=x.Locations.Count)throw new ArgumentException("Choose one or more configured locations.");
+            x.Promotion?.Validate(x.PriceMinor, x.DepositMinor);
             if(x.ResourceRequirements is null||x.ResourceRequirements.Any(p=>!Regex.IsMatch(p.Key,@"^[A-Za-z0-9._-]{1,80}$")||p.Value is <0 or >20))throw new ArgumentException("Resource rules must use active Studio resource types and whole-number counts.");
         }
     }
@@ -126,6 +140,9 @@ public static class StudioPublicBookingCatalogEndpoints
 {
     public static void MapStudioPublicBookingCatalog(this WebApplication app)
     {
+        app.MapGet("/booking-session-card.js", () => Results.Stream(
+            typeof(StudioPublicBookingCatalogEndpoints).Assembly.GetManifestResourceStream("Aegis.Studio.Web.Bookings.BookingSessionCard.js")!,
+            "text/javascript; charset=utf-8")).AllowAnonymous();
         var group=app.MapGroup("/api/admin/public-booking/session-types").RequireAuthorization(new AuthorizeAttribute{Roles="Administrator"});
         group.MapGet("/settings",(IConfiguration configuration)=>
         {
@@ -136,6 +153,7 @@ public static class StudioPublicBookingCatalogEndpoints
             return Results.Ok(new{bookingUrl,publishingEnabled=configuration.GetValue<bool>("PublicSite:BookingCatalogPublishingEnabled")});
         });
         group.MapGet("/",(StudioPublicBookingCatalogStore store)=>Results.Ok(store.Get()));
+        group.MapBookingPromotionMedia();
         group.MapGet("/workspaces",(StudioDatabase db)=>{using var c=db.OpenConnection();using var q=new NpgsqlCommand("select id,name from studio_workspaces where is_enabled order by sort_order,name",c);using var r=q.ExecuteReader();var items=new List<object>();while(r.Read())items.Add(new{id=r.GetGuid(0),name=r.GetString(1)});return Results.Ok(items);});
         group.MapPut("/",(PublicBookingSessionType[] items,HttpRequest request,StudioPublicBookingCatalogStore store)=>{try{return Results.Ok(store.Save(items,ExpectedRevision(request)));}catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}});
         group.MapPatch("/{id}/publication",(string id,PublicBookingPublicationRequest request,StudioPublicBookingCatalogStore store)=>
@@ -174,8 +192,18 @@ internal sealed class PublicBookingSiteClient : IDisposable
         http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",secret);
     }
 
+    internal string Origin => http.BaseAddress!.GetLeftPart(UriPartial.Authority);
+
     internal Task<JsonElement> PutCatalog(object data,string idempotencyKey,CancellationToken ct)
         => Put("/api/v1/admin/booking/catalog",data,idempotencyKey,ct);
+
+    internal async Task PutPromotionAsset(BookingPromotionAsset asset, string variant, string type, byte[] bytes, CancellationToken ct)
+    {
+        using var body = new ByteArrayContent(bytes);
+        body.Headers.ContentType = new(type);
+        using var response = await http.PutAsync($"/api/v1/admin/booking/assets/{asset.Id:D}/{asset.Version:D}/{variant}", body, ct);
+        response.EnsureSuccessStatusCode();
+    }
 
     internal Task<JsonElement> PutAvailability(object data,string idempotencyKey,CancellationToken ct)
         => Put("/api/v1/admin/booking/availability",data,idempotencyKey,ct);
@@ -185,12 +213,21 @@ internal sealed class PublicBookingSiteClient : IDisposable
         using var request=new HttpRequestMessage(HttpMethod.Put,path){Content=JsonContent.Create(data)};
         request.Headers.Add("Idempotency-Key",idempotencyKey);
         using var response=await http.SendAsync(request,ct);
+        if(path=="/api/v1/admin/booking/catalog" && response.StatusCode==System.Net.HttpStatusCode.Conflict &&
+            response.Content.Headers.ContentType?.MediaType=="application/json")
+        {
+            var error=await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);
+            if(error.TryGetProperty("code",out var code)&&code.GetString()=="promotion_asset_missing")
+                throw new BookingPromotionAssetMissingException();
+        }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);
     }
 
     public void Dispose()=>http.Dispose();
 }
+
+internal sealed class BookingPromotionAssetMissingException() : HttpRequestException("The public site is missing a staged booking asset.");
 
 public sealed class StudioPublicBookingCatalogPublisher(StudioPublicBookingCatalogStore store,StudioDatabase database,ScheduleStore schedule,IConfiguration configuration,ILogger<StudioPublicBookingCatalogPublisher> logger):BackgroundService
 {
@@ -199,16 +236,21 @@ public sealed class StudioPublicBookingCatalogPublisher(StudioPublicBookingCatal
         if(!configuration.GetValue<bool>("PublicSite:BookingCatalogPublishingEnabled"))return;
         long published=-1,apiRevision=0;
         var photographers=new PhotographerStore(database);
+        string? source=PublicSiteSyncStatus.Source(configuration);
         while(!ct.IsCancellationRequested)
         {
+            long? attemptedRevision=null;
             try
             {
                 var catalog=store.Get(true);
                 using var site=new PublicBookingSiteClient(configuration);
                 if(catalog.Revision!=published||apiRevision==0)
                 {
-                    var body=new{sessionTypes=catalog.SessionTypes.Select(x=>new{id=x.Id,name=x.Name,description=x.Description,durationMinutes=x.DurationMinutes,setupBufferMinutes=x.SetupBufferMinutes,cleanupBufferMinutes=x.CleanupBufferMinutes,priceMinor=x.PriceMinor,depositMinor=x.DepositMinor,currency=x.Currency,locations=x.Locations,resourceRequirements=x.ResourceRequirements,active=x.IsActive})};
-                    var result=await site.PutCatalog(body,$"studio-catalog-{catalog.Revision}",ct);apiRevision=result.GetProperty("revision").GetInt64();published=catalog.Revision;
+                    attemptedRevision=catalog.Revision;
+                    var result=await PublishCatalog(site,store,catalog,ct);
+                    apiRevision=result.GetProperty("revision").GetInt64();
+                    store.RecordCatalogSynchronization(catalog.Revision,source,true);
+                    published=catalog.Revision;
                 }
                 var slots=StudioPublicBookingAvailabilityBuilder.Build(catalog,store.GetHours(),schedule,photographers,apiRevision,DateTimeOffset.UtcNow);
                 var availability=new{slots};var hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(availability,new JsonSerializerOptions(JsonSerializerDefaults.Web)))).ToLowerInvariant();
@@ -216,10 +258,54 @@ public sealed class StudioPublicBookingCatalogPublisher(StudioPublicBookingCatal
                 PublicSiteSyncStatus.RecordSuccess(database,configuration,"Booking catalog and availability");
             }
             catch(OperationCanceledException)when(ct.IsCancellationRequested){break;}
-            catch(Exception ex){logger.LogError(ex,"Studio public booking catalog publication will retry.");}
+            catch(Exception ex)
+            {
+                logger.LogError(ex,"Studio public booking catalog or availability publication will retry.");
+                if (attemptedRevision is long revision)
+                {
+                    try { store.RecordCatalogSynchronization(revision,source,false); }
+                    catch (NpgsqlException statusError) { logger.LogWarning(statusError,"Booking synchronization status could not be recorded."); }
+                }
+            }
             try{await Task.Delay(TimeSpan.FromSeconds(60),ct);}catch(OperationCanceledException)when(ct.IsCancellationRequested){break;}
         }
     }
+    internal static async Task<JsonElement> PublishCatalog(PublicBookingSiteClient site, StudioPublicBookingCatalogStore store,
+        PublicBookingCatalog catalog, CancellationToken ct)
+    {
+        foreach (var session in catalog.SessionTypes)
+        {
+            if (session.Promotion is null) continue;
+            foreach (var (asset, _) in session.Promotion.Assets())
+            {
+                if (store.IsRecentlyStagedOnSite(asset, site.Origin)) continue;
+                var media = store.GetMedia(session.Id, asset.Id, asset.Version)
+                    ?? throw new InvalidOperationException("An approved booking asset is missing in Studio.");
+                await site.PutPromotionAsset(asset, "main", media.ContentType, media.Bytes, ct);
+                if (media.Thumbnail is not null)
+                    await site.PutPromotionAsset(asset, "thumbnail", media.ContentType, media.Thumbnail, ct);
+                store.RecordStagedOnSite(asset, site.Origin);
+            }
+        }
+
+        var sessionTypes = catalog.SessionTypes.Select(x => new
+        {
+            x.Id, x.Name, x.Description, x.DurationMinutes, x.SetupBufferMinutes, x.CleanupBufferMinutes,
+            x.PriceMinor, x.DepositMinor, x.Currency, x.Locations, x.ResourceRequirements, active=x.IsActive, x.Promotion
+        }).ToArray();
+        var locationCodes = sessionTypes.SelectMany(x => x.Locations).ToHashSet(StringComparer.Ordinal);
+        locationCodes.UnionWith(["BK", "BE"]);
+        var locations = store.GetLocations().Where(x => locationCodes.Contains(x.Code)).OrderBy(x => x.Code).ToArray();
+        var body = new { studioRevision = catalog.Revision, locations, sessionTypes };
+        var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(body))).ToLowerInvariant();
+        try { return await site.PutCatalog(body, $"studio-catalog-{catalog.Revision}-{hash[..48]}", ct); }
+        catch (BookingPromotionAssetMissingException)
+        {
+            store.ClearStagingReceipts(site.Origin);
+            throw;
+        }
+    }
+
 }
 
 public static class StudioPublicBookingAvailabilityBuilder

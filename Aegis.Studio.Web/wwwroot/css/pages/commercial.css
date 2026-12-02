@@ -80,6 +80,26 @@
 .booking-detail-form > footer { display:flex;align-items:center;gap:10px;flex-wrap:wrap; }
 .booking-detail-form > footer > small { flex:1;min-width:200px; }
 .booking-detail-form [role="alert"] { margin:0;font-size:12px; }
+.booking-promotion { border-top:1px solid var(--studio-grid-border,#dce4ec);margin-top:12px;padding-top:10px;color:var(--theme-text,#172d4a); }
+.booking-promotion summary { cursor:pointer;font-weight:650; }
+.booking-promotion [role="status"] { margin:6px 0;color:var(--theme-muted,#667383);font-size:11px; }
+.booking-promotion [role="status"]:empty { display:none; }
+.booking-promotion-fields,.booking-promotion-media { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,166px),1fr));gap:8px;margin:8px 0; }
+.booking-promotion-wide { grid-column:1/-1; }
+.booking-detail-form .booking-promotion-featured { flex-direction:row;align-items:center; }
+.booking-promotion-asset { min-width:0;display:grid;align-content:start;gap:6px;padding:8px;border:1px solid var(--studio-grid-border,#dce4ec);border-radius:5px; }
+.booking-promotion-asset img { width:100%;max-height:80px;object-fit:contain;object-position:left; }
+.booking-promotion-asset button { justify-self:start; }
+.booking-promotion :is(input[type="file"],audio) { width:100%;min-width:0; }
+.booking-promotion-preview { margin-top:8px; }
+.booking-promotion-preview .booking-session-card { margin-top:6px;border:1px solid var(--studio-grid-border,#dce4ec);border-radius:5px;background:var(--studio-card-bg,#fff);overflow:hidden; }
+.booking-promotion-preview .booking-card-cover { display:block;width:100%;max-height:200px;object-fit:cover; }
+.booking-promotion-preview .booking-card-body { display:grid;gap:6px;padding:10px;overflow-wrap:anywhere; }
+.booking-promotion-preview .booking-card-body :is(h3,p,ul) { margin:0; }
+.booking-promotion-preview .booking-card-featured { font-weight:650; }
+.booking-promotion-preview .booking-card-price { display:flex;gap:8px;flex-wrap:wrap; }
+.booking-promotion-preview .booking-card-samples { display:flex;gap:6px;flex-wrap:wrap; }
+.booking-promotion-preview .booking-card-samples img { width:56px;height:42px;object-fit:cover; }
 .booking-resources summary { cursor:pointer;font-size:11px;color:var(--theme-muted,#667383);margin-bottom:8px; }
 .booking-resources summary small { display:block;padding:7px;margin-top:5px;border:1px solid var(--studio-control-border,#cbd5df);border-radius:4px;color:var(--theme-text,#172d4a); }
 .booking-resource-row { display:inline-flex;align-items:end;gap:8px;margin:0 16px 8px 0;flex-wrap:wrap; }

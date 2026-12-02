@@ -12,11 +12,11 @@ function setup(t,url='https://studio.test/#studio=catalog'){
 }
 test('Booking Sessions shares Products and Services and retains unsaved edits across catalog tabs',async t=>{
  const {w,fixture}=setup(t);await w.showCommercialCatalog({tab:'booking-sessions'});assert.equal(w.document.querySelectorAll('h1').length,0);assert.equal(w.document.querySelector('.st-page').getAttribute('aria-label'),'Products and Services');const panel=w.document.querySelector('[data-catalog-panel="booking-sessions"]');assert.equal(panel.hidden,false);assert.equal(w.document.querySelector('[data-add]').hidden,false);
- const input=panel.querySelector('[data-field=name]');input.value='Wedding';input.dispatchEvent(new w.Event('input',{bubbles:true}));w.document.querySelector('[data-catalog-tab=products]').click();await settle();assert.equal(w.document.querySelector('[data-catalog-panel=products]').hidden,false);assert.match(w.document.querySelector('[data-item]').textContent,/Print/);assert.equal(w.document.querySelector('[data-add]').hidden,false);
- w.document.querySelector('[data-catalog-tab="booking-sessions"]').click();await settle();assert.equal(panel.querySelector('[data-field=name]').value,'Wedding');assert.equal(panel.querySelector('[data-booking-save]').disabled,false);assert.equal(fixture.calls.filter(call=>call.url==='/api/admin/public-booking/session-types/').length,1);panel.querySelector('[data-booking-save]').click();await settle();assert.equal(fixture.sessions[0].name,'Wedding');assert.equal(w.history.state.studioCatalogTab,'booking-sessions');
+ const input=panel.querySelector('[name=name]');input.value='Wedding';input.dispatchEvent(new w.Event('input',{bubbles:true}));w.document.querySelector('[data-catalog-tab=products]').click();await settle();assert.equal(w.document.querySelector('[data-catalog-panel=products]').hidden,false);assert.match(w.document.querySelector('[data-item]').textContent,/Print/);assert.ok(w.document.querySelector('[data-product-add]'));
+ w.document.querySelector('[data-catalog-tab="booking-sessions"]').click();await settle();assert.equal(panel.querySelector('[name=name]').value,'Wedding');assert.equal(panel.querySelector('[data-booking-editor] [type=submit]').disabled,false);assert.equal(fixture.calls.filter(call=>call.url==='/api/admin/public-booking/session-types/').length,1);panel.querySelector('[data-booking-editor] [type=submit]').click();await settle();assert.equal(fixture.sessions[0].name,'Wedding');assert.equal(w.history.state.studioCatalogTab,'booking-sessions');
 });
 test('catalog product editing keeps the existing save service and item identity',async t=>{
- const {w,fixture}=setup(t);await w.showCommercialCatalog({tab:'products'});w.document.querySelector('[data-item]').click();const form=w.document.querySelector('dialog form');form.elements.price.value='750';await form.onsubmit({preventDefault(){},currentTarget:form});const write=fixture.calls.find(call=>call.options?.method==='PUT');assert.equal(write.url,'/api/admin/pos/catalog/print');assert.equal(JSON.parse(write.options.body).unitPrice,750);assert.equal(w.document.querySelector('[data-catalog-panel=products]').hidden,false);
+ const {w,fixture}=setup(t);await w.showCommercialCatalog({tab:'products'});w.document.querySelector('[data-item]').click();const form=w.document.querySelector('[data-product-editor] form');form.elements.price.value='750';await form.onsubmit({preventDefault(){},currentTarget:form});const write=fixture.calls.find(call=>call.options?.method==='PUT');assert.equal(write.url,'/api/admin/pos/catalog/print');assert.equal(JSON.parse(write.options.body).unitPrice,750);assert.equal(w.document.querySelector('[data-catalog-panel=products]').hidden,false);
 });
 test('booking settings still deny non-administrators before requesting the catalog or hours',async t=>{
  const {w,fixture}=setup(t);fixture.admin=false;await w.showCommercialCatalog({tab:'booking-sessions'});assert.match(w.document.querySelector('[data-catalog-panel="booking-sessions"]').textContent,/Administrator access required/);assert.equal(w.document.querySelector('[data-booking-save]'),null);assert.equal(fixture.calls.some(call=>call.url.startsWith('/api/admin/public-booking')),false);
@@ -27,15 +27,17 @@ test('old Booking Sessions bookmarks and browser back restore the catalog bookin
 });
 test('approved catalog layout has one tab strip, real hours and an inline editor',async t=>{
  const {w,fixture}=setup(t);await w.showCommercialCatalog();
- assert.equal(w.document.querySelectorAll('[data-catalog-tab]').length,3);assert.equal(w.document.querySelectorAll('.booking-tabs').length,1);
+ assert.equal(w.document.querySelectorAll('[data-catalog-tab]').length,2);assert.equal(w.document.querySelectorAll('.catalog-segmented-tabs').length,1);
  assert.equal(w.document.querySelector('[data-catalog-tab="booking-sessions"]').getAttribute('aria-pressed'),'true');
  assert.ok(w.document.querySelector('[data-booking-editor] form'));assert.equal(w.document.querySelector('dialog'),null);
  assert.equal(w.document.querySelector('[data-catalog-preview]'),null);
- assert.match(w.document.querySelector('[data-catalog-publication]').textContent,/Automatic publishing enabled/);
- assert.doesNotMatch(w.document.querySelector('[data-catalog-publication]').textContent,/up to date/);
- w.document.querySelector('[data-catalog-hours]').click();await settle();assert.equal(w.history.state.studioCatalogTab,'hours');assert.ok(w.document.querySelector('.booking-hours-grid'));
+ w.document.querySelector('[data-catalog-tab="products"]').click();await settle();
+ assert.ok(w.document.querySelector('[data-product-add]'));
+ w.document.body.dataset.studioView='opening-hours';
+ await w.showCommercialOpeningHours();
+ assert.equal(w.document.querySelectorAll('[data-catalog-tab]').length,0);
+ assert.ok(w.document.querySelector('.booking-hours-week-table'));
  assert.equal(w.document.querySelector('[data-add]').textContent,'＋ Add opening window');
- w.document.querySelector('[data-catalog-tab="products"]').click();await settle();assert.equal(w.document.querySelector('[data-catalog-panel="products"]').hidden,false);
- assert.equal(fixture.calls.filter(call=>call.url==='/api/admin/public-booking/session-types/').length,1);
+ assert.equal(fixture.calls.filter(call=>call.url==='/api/admin/public-booking/session-types/').length,2);
 });
 

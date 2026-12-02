@@ -4,20 +4,21 @@ window.StudioBookingSessions=(()=>{
     const days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
     const esc=value=>window.StudioPage.escape(value);
     const clone=value=>JSON.parse(JSON.stringify(value));
+    const editableSession=row=>({...clone(row),promotion:row.promotion??null,price:String(row.priceMinor/100),deposit:String(row.depositMinor/100)});
     function html(options={}){return `<section class="booking-sessions" aria-label="Booking session configuration">${options.embedded?'':`<nav class="booking-tabs" aria-label="Booking settings"><button type="button" data-booking-tab="sessions" aria-pressed="true">Services &amp; Sessions</button><button type="button" data-booking-tab="hours" aria-pressed="false">Opening Hours</button></nav>`}<div class="booking-toolbar"><span data-booking-count></span><button type="button" class="action" data-booking-reload>Reload</button><button type="button" class="action" data-booking-add ${options.embedded?'hidden':''}>＋ Add service</button><button type="button" class="primary" data-booking-save disabled>Save changes</button></div><p class="booking-help" data-booking-help></p><p class="booking-feedback" role="status" data-booking-status>Loading booking settings...</p><div class="booking-catalog-workspace"><div class="booking-grid-scroll" data-booking-grid></div><section class="booking-details" data-booking-editor hidden aria-label="Selected session details"></section></div><footer class="booking-grid-footer" data-booking-footer></footer></section>`;}
     async function mount(host,current,options={}){
         const root=host.querySelector('.booking-sessions');if(!root)return;
         const feedback=root.querySelector('[data-booking-status]');const workspace=root.querySelector('.booking-catalog-workspace');if(feedback&&workspace)workspace.after(feedback);
         const live=()=>current()&&root.isConnected;
         const field=name=>root.querySelector('[data-booking-'+name+']')||host.closest('.st-page')?.querySelector('[data-booking-'+name+']');
-        const state={tab:'sessions',sessions:[],hours:[],workspaces:[],resourceTypes:['Photographer'],loaded:{sessions:false,hours:false},dirty:{sessions:false,hours:false},errors:{},search:'',category:'',location:'',filter:'',selected:null,detailBaseline:null,selectedHour:0,hourLocation:'BK',saving:false,revision:null,addingSessionId:null,selectionBeforeAdd:null};
+        const state={tab:'sessions',sessions:[],hours:[],workspaces:[],resourceTypes:['Photographer'],loaded:{sessions:false,hours:false},dirty:{sessions:false,hours:false},errors:{},search:'',category:'',location:'',filter:'',selected:null,detailBaseline:null,selectedHour:0,hourLocation:'BK',saving:false,revision:null,addingSessionId:null,selectionBeforeAdd:null,uploading:false,promotionOpen:false,previewOpen:false,sync:null};
         let loadRevision=0;const persisted=new Map();
         const status=message=>{if(live()){const target=field('status');target.textContent=message;target.hidden=!message;}};
         const dirty=()=>{state.dirty[state.tab]=true;controls();status('Unsaved changes');};
         function controls(){
-            field('save').disabled=state.saving||!state.loaded[state.tab]||!state.dirty[state.tab];
+            field('save').disabled=state.saving||state.uploading||!state.loaded[state.tab]||!state.dirty[state.tab];
             const detailSave=field('editor').querySelector('[type=submit]');if(detailSave)detailSave.disabled=field('save').disabled;
-            field('add').disabled=state.saving||!state.loaded[state.tab];field('add').textContent=state.tab==='sessions'?'＋ Add service':'＋ Add opening window';
+            field('add').disabled=state.saving||state.uploading||!state.loaded[state.tab];field('add').textContent=state.tab==='sessions'?'＋ Add service':'＋ Add opening window';
             // Column filters live inside the sessions table and are absent on Opening Hours.
             // Their visibility follows the table; do not access removed toolbar controls.
             root.querySelectorAll('[data-booking-tab]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.bookingTab===state.tab)));
@@ -25,8 +26,6 @@ window.StudioBookingSessions=(()=>{
             options.onSummary?.({hours:state.hours,hoursLoaded:state.loaded.hours,dirtyHours:state.dirty.hours,dirtySessions:state.dirty.sessions,revision:state.revision});
             field('help').textContent=state.tab==='sessions'?'Online booking switches save immediately. Use Save changes for other catalog edits.':'Weekly opening windows in Jamaica time. Omit closed days. Add another window for a split day; windows at the same location must not overlap. Save hours separately from session types.';
         }
-        const number=(key,value,label,min,max,step=1)=>`<input type="number" data-field="${key}" value="${esc(value)}" aria-label="${label}" min="${min}" ${max==null?'':`max="${max}"`} step="${step}" required>`;
-        const locationChips=row=>row.locations.map(code=>'<span class="booking-location-chip">'+esc(locations.find(x=>x[0]===code)?.[1]||code)+'</span>').join('')||'<span>Choose locations</span>';
         function paintGrid(){
             if(!live())return;controls();
             if(!state.loaded[state.tab]){field('grid').innerHTML='<p class="booking-empty" role="alert">'+esc(state.errors[state.tab]||'Loading…')+'</p>';field('footer').textContent='';return;}
@@ -77,8 +76,7 @@ window.StudioBookingSessions=(()=>{
             const [catalog,hours,workspaces,resources,locationResult]=results;
             if(locationResult.status==='fulfilled'&&Array.isArray(locationResult.value)){locations.splice(0,locations.length,...locationResult.value.map(x=>[x.code,x.name]));if(!locations.some(x=>x[0]===state.hourLocation))state.hourLocation=locations[0]?.[0]||'BK';const filter=field('location');if(filter)filter.innerHTML='<option value="">All locations</option>'+locations.map(([code,name])=>`<option value="${esc(code)}">${esc(name)}</option>`).join('');}
             if(catalog.status==='fulfilled'&&Array.isArray(catalog.value.sessionTypes)){
-                persisted.clear();for(const row of catalog.value.sessionTypes)persisted.set(row.id,clone(row));
-                state.sessions=catalog.value.sessionTypes.map(row=>({...clone(row),price:String(row.priceMinor/100),deposit:String(row.depositMinor/100)}));state.revision=catalog.value.revision;state.loaded.sessions=true;
+                persisted.clear();state.sessions=catalog.value.sessionTypes.map(editableSession);for(const row of state.sessions)persisted.set(row.id,clone(row));state.revision=catalog.value.revision;state.loaded.sessions=true;
             }else state.errors.sessions='Session types could not be loaded. Use Reload to retry.';
             if(hours.status==='fulfilled'&&Array.isArray(hours.value)){state.hours=clone(hours.value);state.loaded.hours=true;}else state.errors.hours='Opening hours could not be loaded. Use Reload to retry.';
             state.workspaces=workspaces.status==='fulfilled'&&Array.isArray(workspaces.value)?workspaces.value:[];
@@ -106,20 +104,20 @@ window.StudioBookingSessions=(()=>{
             return rows;
         }
         field('save').onclick=async()=>{
-            if(state.saving||!state.loaded[state.tab]||!state.dirty[state.tab])return;
+            if(state.saving||state.uploading||!state.loaded[state.tab]||!state.dirty[state.tab])return;
             let payload;try{if(state.tab==='sessions')readDetails();payload=state.tab==='sessions'?sessionPayload():hoursPayload();}catch(error){status(error.message);return;}
             const tab=state.tab;state.saving=true;root.querySelectorAll('button,input,select,textarea').forEach(control=>control.disabled=true);status('Saving…');
             try{
                 const result=await json(tab==='sessions'?'/api/admin/public-booking/session-types/':'/api/admin/public-booking/hours',{method:'PUT',headers:{'Content-Type':'application/json','If-Match':String(state.revision)},body:JSON.stringify(payload)});
                 if(!live())return;
-                if(tab==='sessions'){if(!Array.isArray(result.sessionTypes))throw Error('Unexpected catalog response. Reload to verify the saved state.');state.sessions=result.sessionTypes.map(row=>({...row,price:String(row.priceMinor/100),deposit:String(row.depositMinor/100)}));persisted.clear();for(const row of result.sessionTypes)persisted.set(row.id,clone(row));}
+                if(tab==='sessions'){if(!Array.isArray(result.sessionTypes))throw Error('Unexpected catalog response. Reload to verify the saved state.');state.sessions=result.sessionTypes.map(editableSession);persisted.clear();for(const row of state.sessions)persisted.set(row.id,clone(row));}
                 state.revision=result.revision;state.dirty[tab]=false;state.detailBaseline=null;state.addingSessionId=null;state.selectionBeforeAdd=null;status(tab==='sessions'?'Session types saved in Studio. API Site publication will retry when enabled.':'Opening hours saved in Studio.');
             }catch(error){status('Save failed: '+error.message);}
             finally{if(live()){state.saving=false;root.querySelectorAll('button,input,select,textarea').forEach(control=>control.disabled=false);paintGrid();}}
         };
         async function publish(row,control){
             const desired=control.checked;
-            if(state.saving){control.checked=row.isPublished;return;}
+            if(state.saving||state.uploading){control.checked=row.isPublished;return;}
             if(!persisted.has(row.id)){control.checked=row.isPublished;status('Save this new service before changing online booking.');return;}
             try{readDetails();}catch(error){control.checked=row.isPublished;status(error.message);return;}
             state.saving=true;root.querySelectorAll('button,input,select,textarea').forEach(input=>input.disabled=true);
@@ -130,61 +128,234 @@ window.StudioBookingSessions=(()=>{
                 });
                 if(!live())return;
                 if(result.sessionType?.id!==row.id||result.sessionType.isPublished!==desired||!Number.isSafeInteger(result.revision))throw Error('Unexpected response. Reload to check the saved online booking setting.');
-                row.isPublished=desired;persisted.set(row.id,clone(result.sessionType));state.revision=result.revision;
+                row.isPublished=desired;persisted.set(row.id,editableSession(result.sessionType));state.revision=result.revision;
                 status('Online booking turned '+(desired?'on':'off')+' in Studio. Website sync runs automatically when enabled. Other unsaved edits are preserved.');
             }catch(error){if(live())status('Online booking could not be confirmed: '+error.message+' Reload to verify before retrying.');}
             finally{if(live()){state.saving=false;root.querySelectorAll('button,input,select,textarea').forEach(input=>input.disabled=false);paintGrid();}}
         }
-        const selectTab=tab=>{if(state.saving)return false;try{if(state.tab==='sessions')readDetails();}catch(error){status(error.message);return false;}state.tab=tab==='hours'?'hours':'sessions';paintGrid();status(state.dirty[state.tab]?'Unsaved changes':state.loaded[state.tab]?'':state.errors[state.tab]);return true;};
+        const selectTab=tab=>{if(state.saving||state.uploading)return false;try{if(state.tab==='sessions')readDetails();}catch(error){status(error.message);return false;}state.tab=tab==='hours'?'hours':'sessions';paintGrid();status(state.dirty[state.tab]?'Unsaved changes':state.loaded[state.tab]?'':state.errors[state.tab]);return true;};
         root.querySelectorAll('[data-booking-tab]').forEach(button=>button.onclick=()=>selectTab(button.dataset.bookingTab));
         field('grid').addEventListener('input',event=>{
-            if(!event.target.matches('[data-booking-search]'))return;
+            if(state.uploading||!event.target.matches('[data-booking-search]'))return;
             try{readDetails();}catch(error){status(error.message);return;}
             const caret=event.target.selectionStart;state.search=event.target.value;paintGrid();
             const input=field('search');if(input){input.focus();input.setSelectionRange(caret,caret);}
         });
         field('grid').addEventListener('change',event=>{
+            if(state.uploading)return;
             const name=event.target.matches('[data-booking-category]')?'category':event.target.matches('[data-booking-location]')?'location':event.target.matches('[data-booking-filter]')?'filter':null;
             if(!name)return;
             try{readDetails();}catch(error){status(error.message);return;}
             state[name]=event.target.value;paintGrid();
         });
-        field('reload').onclick=()=>{if((state.dirty.sessions||state.dirty.hours)&&!confirm('Discard unsaved booking settings and reload?'))return;void load();};
+        field('reload').onclick=()=>{if(state.uploading)return;if((state.dirty.sessions||state.dirty.hours)&&!confirm('Discard unsaved booking settings and reload?'))return;void load();};
         field('add').onclick=()=>{
+            if(state.uploading)return;
             try{if(state.tab==='sessions')readDetails();}catch(error){status(error.message);return;}
-            if(state.tab==='sessions'){state.selectionBeforeAdd=state.selected;state.search='';state.category='';state.location='';state.filter='';for(const name of ['search','category','location','filter']){const control=field(name);if(control)control.value='';}state.sessions.push({id:crypto.randomUUID(),name:'',description:'',durationMinutes:60,setupBufferMinutes:0,cleanupBufferMinutes:0,price:'0',deposit:'0',priceMinor:0,depositMinor:0,currency:'JMD',locations:['BK'],resourceRequirements:{Photographer:1},isActive:true,isPublished:false,defaultWorkspaceId:null,category:''});state.selected=state.sessions.at(-1).id;state.addingSessionId=state.selected;state.detailBaseline=null;}
+            if(state.tab==='sessions'){state.selectionBeforeAdd=state.selected;state.search='';state.category='';state.location='';state.filter='';for(const name of ['search','category','location','filter']){const control=field(name);if(control)control.value='';}state.sessions.push({id:crypto.randomUUID(),name:'',description:'',durationMinutes:60,setupBufferMinutes:0,cleanupBufferMinutes:0,price:'0',deposit:'0',priceMinor:0,depositMinor:0,currency:'JMD',locations:['BK'],resourceRequirements:{Photographer:1},isActive:true,isPublished:false,defaultWorkspaceId:null,category:'',promotion:null});state.selected=state.sessions.at(-1).id;state.addingSessionId=state.selected;state.detailBaseline=null;}
             else{state.hours.push({locationCode:state.hourLocation,dayOfWeek:state.hourDay??1,opensAt:'09:00',closesAt:'17:00',slotStepMinutes:30});state.selectedHour=state.hours.length-1;}
             dirty();paintGrid();const row=field('grid').querySelector('tbody tr:last-child');row?.querySelector('input,select')?.focus();row?.scrollIntoView?.({block:'nearest'});
         };
         field('grid').addEventListener('input',event=>{
-            const control=event.target,row=control.closest('tr');if(!row)return;
-            const item=row.hasAttribute('data-booking-session')?state.sessions.find(item=>item.id===row.dataset.bookingSession):state.hours[Number(row.dataset.bookingHour)];if(!item)return;
-            if(control.dataset.field==='isPublished'){void publish(item,control);return;}
-            if(control.dataset.location){item.locations=[...row.querySelectorAll('[data-location]:checked')].map(input=>input.dataset.location);row.querySelector('.booking-location-picker > summary').innerHTML=locationChips(item);}
-            else if(control.dataset.field)item[control.dataset.field]=control.type==='checkbox'?control.checked:control.value;
-            else return;if(control.dataset.field==='isActive')control.nextElementSibling.textContent=item.isActive?'Active':'Inactive';dirty();
+            const control=event.target;
+            if(control.dataset.field!=='isPublished')return;
+            const id=control.closest('[data-booking-session]')?.dataset.bookingSession;
+            const row=state.sessions.find(item=>item.id===id);
+            if(row)void publish(row,control);
         });
         field('grid').addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&event.target.matches('tr[data-booking-session]')){event.preventDefault();event.target.click();}});
         field('grid').addEventListener('click',event=>{
-            if(state.saving)return;
+            if(state.saving||state.uploading)return;
             const row=event.target.closest('tr');if(!row)return;
             if(event.target.closest('[data-booking-remove]')){
                 if(!confirm('Remove this '+(state.tab==='sessions'?'session type':'opening window')+'? The removal takes effect when you save changes.'))return;
                 if(state.tab==='sessions')state.sessions=state.sessions.filter(item=>item.id!==row.dataset.bookingSession);else state.hours.splice(Number(row.dataset.bookingHour),1);dirty();paintGrid();
             }else if(state.tab==='sessions'){
                 try{readDetails();}catch(error){status(error.message);return;}
-                if(state.selected!==row.dataset.bookingSession){state.selected=row.dataset.bookingSession;state.detailBaseline=null;}
+                if(state.selected!==row.dataset.bookingSession){state.selected=row.dataset.bookingSession;state.detailBaseline=null;state.promotionOpen=false;state.previewOpen=false;}
                 field('grid').querySelectorAll('[data-booking-session]').forEach(item=>item.setAttribute('aria-selected',String(item.dataset.bookingSession===state.selected)));
-                if(!event.target.closest('input,button,details,summary'))paintDetails();
+                if(event.target.closest('[data-booking-details]')||!event.target.closest('input,button,details,summary'))paintDetails();
             }
         });
-        const advanced=row=>({name:row.name,category:row.category,durationMinutes:row.durationMinutes,price:row.price,deposit:row.deposit,locations:clone(row.locations||[]),isActive:row.isActive,isPublished:row.isPublished,description:row.description,setupBufferMinutes:row.setupBufferMinutes,cleanupBufferMinutes:row.cleanupBufferMinutes,defaultWorkspaceId:row.defaultWorkspaceId,resourceRequirements:clone(row.resourceRequirements||{})});
+        const promotionBase = row => '/api/admin/public-booking/session-types/'+encodeURIComponent(row.id)+'/promotion-media';
+        const mediaUrl = (row, asset) => promotionBase(row)+'/'+asset.id+'/'+asset.version;
+        const dateDisplay = value => {
+            if(!value)return '';
+            const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica',year:'numeric',month:'2-digit',
+                day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(value));
+            const date=Object.fromEntries(parts.map(({type,value})=>[type,value]));
+            return `${date.year}-${date.month}-${date.day}T${date.hour}:${date.minute}:${date.second}`;
+        };
+        function promotionFields(promo={}){
+            promo??={};
+            return `<details class="booking-promotion" data-promotion ${state.promotionOpen?'open':''}><summary>Advertising &amp; Promotion</summary>
+              <p class="booking-promotion-status" role="status" data-promotion-status></p>
+              <div class="booking-promotion-fields">
+                <label class="booking-promotion-wide">Promotional headline<input name="promotionHeadline" maxlength="160" value="${esc(promo.headline||'')}"></label>
+                <label class="booking-promotion-wide">Marketing description<textarea name="promotionDescription" rows="2" maxlength="2000">${esc(promo.description||'')}</textarea></label>
+                <label class="booking-promotion-wide">Package inclusions (one per line)<textarea name="promotionInclusions" rows="2" maxlength="3219">${esc(promo.inclusions?.join('\n')||'')}</textarea></label>
+                <label>Promotional price (JMD)<input name="promotionPrice" type="number" min="0" step=".01" value="${promo.priceMinor==null?'':promo.priceMinor/100}"></label>
+                <label>Display order<input name="promotionOrder" type="number" min="0" max="10000" step="1" value="${promo.displayOrder??''}"></label>
+                <label>Starts (Jamaica time)<input name="promotionStart" type="datetime-local" step="1" value="${esc(dateDisplay(promo.startsAt))}"></label>
+                <label>Ends (Jamaica time)<input name="promotionEnd" type="datetime-local" step="1" value="${esc(dateDisplay(promo.endsAt))}"></label>
+                <label class="booking-promotion-featured"><input type="checkbox" name="promotionFeatured" ${promo.featured?'checked':''}> Featured session</label>
+              </div>
+              <div class="booking-promotion-media" data-promotion-media></div>
+              <label>Audio transcript<textarea name="promotionTranscript" rows="2" maxlength="5000">${esc(promo.audioTranscript||'')}</textarea></label>
+              <p role="status" data-promotion-upload-status></p>
+              <details class="booking-promotion-preview" data-promotion-preview ${state.previewOpen?'open':''}><summary>Customer advertisement preview</summary><div data-promotion-card></div></details>
+            </details>`;
+        }
+        function readPromotion(form, existing){
+            const control=name=>form.elements['promotion'+name];
+            const value=name=>control(name).value.trim();
+            const date=name=>{
+                const stamp=value(name);
+                if(!stamp)return null;
+                return new Date((stamp.length===16?stamp+':00':stamp)+'-05:00').toISOString();
+            };
+            const {image=null,audio=null,samples:photos}=existing||{};
+            const samples=photos??[];
+            const promo={image,audio,samples,headline:value('Headline')||null,description:value('Description')||null,
+                audioTranscript:value('Transcript')||null,inclusions:value('Inclusions').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),
+                priceMinor:value('Price')===''?null:Math.round(Number(value('Price'))*100),startsAt:date('Start'),endsAt:date('End'),
+                featured:control('Featured').checked,displayOrder:value('Order')===''?null:Number(value('Order'))};
+            return Object.values(promo).some(item=>Array.isArray(item)?item.length:Boolean(item))||promo.priceMinor===0||promo.displayOrder===0?promo:null;
+        }
+        let syncTimer, syncLoading=false;
+        async function refreshPromotionSync(){
+            if(syncLoading||!live()||!state.promotionOpen)return;
+            syncLoading=true;
+            clearTimeout(syncTimer);
+            try{state.sync=await json('/api/admin/public-booking/session-types/synchronization');}
+            catch{state.sync=null;}
+            finally{syncLoading=false;}
+            if(!live()||!state.promotionOpen)return;
+            field('editor').querySelector('form')?.dispatchEvent(new Event('promotionsync'));
+            if(state.sync)syncTimer=setTimeout(refreshPromotionSync,15000);
+        }
+        function bindPromotion(form,row,detailsChanged){
+            const section=form.querySelector('[data-promotion]');
+            const preview=section.querySelector('[data-promotion-preview]');
+            const media=section.querySelector('[data-promotion-media]');
+            const feedback=section.querySelector('[data-promotion-upload-status]');
+            const syncMessage=section.querySelector('[data-promotion-status]');
+            const expandedAsset=(asset, image)=>{
+                if(!asset)return null;
+                const url=mediaUrl(row,asset);
+                return {...asset,url,...(image?{thumbnailUrl:url+'?thumbnail=true'}:{})};
+            };
+            function paintPreview(){
+                if(!preview.open||!window.StudioBookingSessionCard)return;
+                const p=row.promotion||{};
+                const promotion={...p,image:expandedAsset(p.image,true),audio:expandedAsset(p.audio,false),samples:p.samples?.map(asset=>expandedAsset(asset,true))};
+                const card=window.StudioBookingSessionCard.render({...row,name:form.elements.name.value||'Photography session',
+                    priceMinor:Math.round(Number(form.elements.price.value)*100),depositMinor:Math.round(Number(form.elements.deposit.value)*100),promotion},
+                    {locationName:code=>locations.find(([id])=>id===code)?.[1],preview:true});
+                preview.querySelector('[data-promotion-card]').replaceChildren(card);
+            }
+            function paintStatus(){
+                const saved=persisted.get(row.id);
+                const online=saved?.isActive&&saved?.isPublished;
+                const now=Date.now(),promo=saved?.promotion;
+                const schedule=promo?.startsAt&&Date.parse(promo.startsAt)>now?' · Scheduled':
+                    promo?.endsAt&&Date.parse(promo.endsAt)<=now?' · Expired':'';
+                const sync=state.sync?.revision===state.revision?state.sync.status:state.sync?.status==='Disabled'?'Disabled':state.sync?'Pending':'Unavailable';
+                syncMessage.textContent=(online?'Online booking enabled':'Unpublished')+schedule+' · Website sync: '+sync;
+            }
+            function paintMedia(){
+                const {image,audio,samples:photos}=row.promotion||{};
+                const samples=photos??[];
+                const picker=(label,key,asset,index)=>{
+                    const isAudio=key==='audio', url=asset?mediaUrl(row,asset):'';
+                    const accept=isAudio?'.mp3,.aac,audio/mpeg,audio/aac':'.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp';
+                    return `<div class="booking-promotion-asset" data-kind="${key}" data-index="${index??''}">
+                      ${asset&&!isAudio?`<img src="${esc(url+'?thumbnail=true')}" alt="${esc(asset.altText||'')}">`:''}
+                      <label>${label}<input type="file" accept="${accept}" data-promotion-file></label>
+                      ${asset&&isAudio?`<audio controls preload="none" src="${esc(url)}" aria-label="Advertising audio preview"></audio>`:''}
+                      ${asset&&!isAudio?`<label>Alternative text<input type="text" maxlength="240" data-promotion-alt value="${esc(asset.altText||'')}"></label>`:''}
+                      ${asset?`<button class="action" type="button" data-promotion-remove aria-label="Remove ${label.toLowerCase().replace('replace ','')}">Remove</button>`:''}
+                    </div>`;
+                };
+                media.innerHTML=picker(image?'Replace advertising image':'Advertising image','image',image)
+                    +picker(audio?'Replace advertising audio':'Advertising audio','audio',audio)
+                    +samples.map((asset,index)=>picker('Replace sample photograph '+(index+1),'samples',asset,index)).join('')
+                    +(samples.length<8?picker('Add sample photograph','samples',null,samples.length):'');
+            }
+            const assetSlot=target=>{
+                const {kind,index}=target.closest('[data-kind]').dataset;
+                const promotion=row.promotion||{};
+                const asset=kind==='samples'?promotion.samples?.[index]:promotion[kind];
+                return {kind,index,asset};
+            };
+            function setAsset({kind,index},asset){
+                row.promotion??={};
+                if(kind==='samples'){
+                    row.promotion.samples??=[];
+                    if(asset)row.promotion.samples[index]=asset;
+                    else row.promotion.samples.splice(index,1);
+                }else row.promotion[kind]=asset;
+                paintMedia();
+                detailsChanged();
+            }
+            media.addEventListener('input',event=>{
+                if(!event.target.matches('[data-promotion-alt]'))return;
+                const {asset}=assetSlot(event.target);
+                asset.altText=event.target.value;
+                const img=event.target.closest('[data-kind]').querySelector('img');
+                img.alt=asset.altText;
+            });
+            media.addEventListener('click',event=>{
+                if(state.uploading||!event.target.closest('[data-promotion-remove]'))return;
+                setAsset(assetSlot(event.target),null);
+            });
+            media.addEventListener('change',async event=>{
+                const file=event.target.matches('[data-promotion-file]')&&event.target.files[0];
+                if(!file||state.uploading)return;
+                const slot=assetSlot(event.target);
+                const ext=file.name.split('.').at(-1).toLowerCase();
+                const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',mp3:'audio/mpeg',aac:'audio/aac'};
+                const type=types[ext];
+                if(!type||(slot.kind==='audio')!==type.startsWith('audio/')){
+                    feedback.textContent=slot.kind==='audio'?'Choose an MP3 or AAC file.':'Choose a JPEG, PNG or WebP file.';
+                    event.target.value='';
+                    return;
+                }
+                const declared={'audio/mp3':'audio/mpeg','audio/x-aac':'audio/aac','image/jpg':'image/jpeg'}[file.type]||file.type;
+                if(declared&&declared!=='application/octet-stream'&&declared!==type){
+                    feedback.textContent='The file extension and detected media type do not match.';
+                    event.target.value='';
+                    return;
+                }
+                state.uploading=true;controls();event.target.disabled=true;
+                feedback.textContent='Preparing media…';
+                try{
+                    const saved=await json(promotionBase(row)+(slot.asset?'?replace='+slot.asset.id:''),{
+                        method:'POST',headers:{'Content-Type':type},body:file});
+                    if(!live()||!form.isConnected)return;
+                    if(slot.asset?.altText)saved.altText=slot.asset.altText;
+                    setAsset(slot,saved);
+                    feedback.textContent='Media ready. Save changes to include it in the session.';
+                }catch(error){if(form.isConnected)feedback.textContent=error.message;}
+                finally{
+                    state.uploading=false;
+                    if(live()){controls();event.target.value='';event.target.disabled=false;}
+                }
+            });
+            section.ontoggle=()=>{if(!form.isConnected)return;state.promotionOpen=section.open;if(section.open)void refreshPromotionSync();};
+            preview.ontoggle=()=>{if(!form.isConnected)return;state.previewOpen=preview.open;paintPreview();};
+            form.addEventListener('promotionchange',paintPreview);
+            form.addEventListener('promotionsync',paintStatus);
+            paintMedia();paintStatus();paintPreview();
+            if(section.open)void refreshPromotionSync();
+        }
         function paintDetails(){
             const row=state.sessions.find(item=>item.id===state.selected),editor=field('editor');
             editor.hidden=!row;if(!row)return;
             state.detailBaseline??=clone(row);
-            editor.innerHTML=`<form class="booking-detail-form"><div class="booking-detail-scroll"><section class="booking-detail-basic"><div class="booking-editor-basics"><label class="booking-name-field">Service name<input name="name" maxlength="160" required value="${esc(row.name)}"></label><label class="booking-category-field">Category<input name="category" maxlength="80" value="${esc(row.category||'')}"></label><label class="booking-status-editor"><input class="booking-toggle" type="checkbox" role="switch" name="isActive" aria-label="Service active" ${row.isActive?'checked':''}><span>Active</span></label><label class="booking-online-indicator"><input class="booking-toggle" type="checkbox" role="switch" aria-label="Allow online booking" data-detail-published ${row.isPublished?'checked':''}><span>Online booking</span></label></div></section><div class="booking-detail-content booking-detail-layout"><div class="booking-detail-description"><label>Client description<textarea name="description" rows="2" maxlength="1000">${esc(row.description)}</textarea></label></div><section class="booking-detail-section booking-section-timing"><label>Setup (min)<input name="setup" aria-label="Setup minutes" type="number" min="0" max="480" step="1" value="${row.setupBufferMinutes}" required></label><label>Cleanup (min)<input name="cleanup" aria-label="Cleanup minutes" type="number" min="0" max="480" step="1" value="${row.cleanupBufferMinutes}" required></label><label>Duration (min)<input name="durationMinutes" type="number" min="15" max="1440" step="1" required value="${esc(row.durationMinutes)}"></label></section><section class="booking-detail-section booking-section-routing"><label>Routing workspace<select name="workspace"><option value="">Unassigned — Front Desk review</option>${state.workspaces.map(item=>`<option value="${esc(item.id)}" ${row.defaultWorkspaceId===item.id?'selected':''}>${esc(item.name)}</option>`).join('')}${row.defaultWorkspaceId&&!state.workspaces.some(item=>item.id===row.defaultWorkspaceId)?`<option value="${esc(row.defaultWorkspaceId)}" selected>Current workspace (details unavailable)</option>`:''}</select></label></section><section class="booking-detail-section booking-section-pricing"><label>Price (JMD)<input name="price" type="number" min="0" step=".01" required value="${esc(row.price)}"></label><label>Deposit (JMD)<input name="deposit" type="number" min="0" step=".01" required value="${esc(row.deposit)}"></label></section><section class="booking-detail-section booking-section-resources"><div class="booking-resources"><label class="booking-section-label">Required resources</label><datalist id="bookingResourceTypes">${state.resourceTypes.map(type=>`<option value="${esc(type)}">`).join('')}</datalist><div data-resource-rows></div><button type="button" class="action" data-resource-add>＋ Add requirement</button></div></section><section class="booking-detail-section booking-section-locations"><label class="booking-section-label" for="booking-location-add">Locations</label><div class="booking-location-token-editor"><div class="booking-location-tokens" data-location-tokens></div><select id="booking-location-add" data-location-add aria-label="Add service location"><option value="">＋ Add location…</option>${locations.filter(([code])=>!row.locations.includes(code)).map(([code,label])=>`<option value="${esc(code)}">${esc(label)}</option>`).join('')}</select></div></section></div></div><footer class="booking-details-actions"><small>${row.locations.length?'Locations: '+row.locations.map(code=>locations.find(x=>x[0]===code)?.[1]||code).join(' and '):'Choose a location.'} · ${row.isActive&&row.isPublished?'Enabled for online booking':'Not currently bookable online'}. Saves include all session grid edits.</small><button type="button" class="action booking-details-add" data-details-add>＋ Add service</button><span class="booking-detail-footer-spacer"></span><button type="button" class="action" data-details-cancel>Cancel</button><button type="submit" class="primary" ${state.saving||!state.dirty.sessions?'disabled':''}>Save changes</button><p role="alert"></p></footer></form>`;
+            editor.innerHTML=`<form class="booking-detail-form"><div class="booking-detail-scroll"><section class="booking-detail-basic"><div class="booking-editor-basics"><label class="booking-name-field">Service name<input name="name" maxlength="160" required value="${esc(row.name)}"></label><label class="booking-category-field">Category<input name="category" maxlength="80" value="${esc(row.category||'')}"></label><label class="booking-status-editor"><input class="booking-toggle" type="checkbox" role="switch" name="isActive" aria-label="Service active" ${row.isActive?'checked':''}><span>Active</span></label><label class="booking-online-indicator"><input class="booking-toggle" type="checkbox" role="switch" aria-label="Allow online booking" data-detail-published ${row.isPublished?'checked':''}><span>Online booking</span></label></div></section><div class="booking-detail-content booking-detail-layout"><div class="booking-detail-description"><label>Client description<textarea name="description" rows="2" maxlength="1000">${esc(row.description)}</textarea></label></div><section class="booking-detail-section booking-section-timing"><label>Setup (min)<input name="setup" aria-label="Setup minutes" type="number" min="0" max="480" step="1" value="${row.setupBufferMinutes}" required></label><label>Cleanup (min)<input name="cleanup" aria-label="Cleanup minutes" type="number" min="0" max="480" step="1" value="${row.cleanupBufferMinutes}" required></label><label>Duration (min)<input name="durationMinutes" type="number" min="15" max="1440" step="1" required value="${esc(row.durationMinutes)}"></label></section><section class="booking-detail-section booking-section-routing"><label>Routing workspace<select name="workspace"><option value="">Unassigned — Front Desk review</option>${state.workspaces.map(item=>`<option value="${esc(item.id)}" ${row.defaultWorkspaceId===item.id?'selected':''}>${esc(item.name)}</option>`).join('')}${row.defaultWorkspaceId&&!state.workspaces.some(item=>item.id===row.defaultWorkspaceId)?`<option value="${esc(row.defaultWorkspaceId)}" selected>Current workspace (details unavailable)</option>`:''}</select></label></section><section class="booking-detail-section booking-section-pricing"><label>Price (JMD)<input name="price" type="number" min="0" step=".01" required value="${esc(row.price)}"></label><label>Deposit (JMD)<input name="deposit" type="number" min="0" step=".01" required value="${esc(row.deposit)}"></label></section><section class="booking-detail-section booking-section-resources"><div class="booking-resources"><label class="booking-section-label">Required resources</label><datalist id="bookingResourceTypes">${state.resourceTypes.map(type=>`<option value="${esc(type)}">`).join('')}</datalist><div data-resource-rows></div><button type="button" class="action" data-resource-add>＋ Add requirement</button></div></section><section class="booking-detail-section booking-section-locations"><label class="booking-section-label" for="booking-location-add">Locations</label><div class="booking-location-token-editor"><div class="booking-location-tokens" data-location-tokens></div><select id="booking-location-add" data-location-add aria-label="Add service location"><option value="">＋ Add location…</option>${locations.filter(([code])=>!row.locations.includes(code)).map(([code,label])=>`<option value="${esc(code)}">${esc(label)}</option>`).join('')}</select></div></section></div>${promotionFields(row.promotion)}</div><footer class="booking-details-actions"><small>${row.locations.length?'Locations: '+row.locations.map(code=>locations.find(x=>x[0]===code)?.[1]||code).join(' and '):'Choose a location.'} · ${row.isActive&&row.isPublished?'Enabled for online booking':'Not currently bookable online'}. Saves include all session edits.</small><button type="button" class="action booking-details-add" data-details-add>＋ Add service</button><span class="booking-detail-footer-spacer"></span><button type="button" class="action" data-details-cancel>Cancel</button><button type="submit" class="primary" ${state.saving||!state.dirty.sessions?'disabled':''}>Save changes</button><p role="alert"></p></footer></form>`;
             const form=editor.querySelector('form'),rows=form.querySelector('[data-resource-rows]');
+            bindPromotion(form,row,detailsChanged);
             form.querySelector('[data-details-add]').onclick=()=>field('add').click();
             const selectedLocations=new Set(row.locations||[]);
             const tokens=form.querySelector('[data-location-tokens]'),picker=form.querySelector('[data-location-add]');
@@ -198,21 +369,30 @@ window.StudioBookingSessions=(()=>{
             const add=(type='',count=1)=>{const wrap=document.createElement('div');wrap.className='booking-resource-row';wrap.innerHTML=`<label>Resource type<input data-resource-type list="bookingResourceTypes" value="${esc(type)}" maxlength="80" required></label><label>Count<input data-resource-count type="number" min="0" max="20" value="${count}" required></label><button type="button" class="action">Remove</button>`;wrap.querySelector('button').onclick=()=>{wrap.remove();detailsChanged();};rows.append(wrap);};
             Object.entries(row.resourceRequirements||{}).forEach(([type,count])=>add(type,count));
             form.querySelector('[data-resource-add]').onclick=()=>{add();dirty();};
-            function detailsChanged(){try{readDetails();form.querySelector('[role=alert]').textContent='';}catch(error){form.querySelector('[role=alert]').textContent=error.message;}dirty();form.querySelector('[type=submit]').disabled=false;}
+            function detailsChanged(event){
+                if(event?.target.matches('input[type=file],[data-detail-published]'))return;
+                try{readDetails();form.querySelector('.booking-details-actions [role=alert]').textContent='';}
+                catch(error){form.querySelector('.booking-details-actions [role=alert]').textContent=error.message;}
+                dirty();
+                form.dispatchEvent(new Event('promotionchange'));
+            }
+            const online=form.querySelector('[data-detail-published]');
+            online.onchange=()=>{void publish(row,online);};
             form.addEventListener('input',detailsChanged);form.addEventListener('change',detailsChanged);
             form.onsubmit=event=>{event.preventDefault();field('save').click();};
-            form.querySelector('[data-details-cancel]').onclick=()=>{if(state.addingSessionId===row.id){state.sessions=state.sessions.filter(item=>item.id!==row.id);state.selected=state.sessions.some(item=>item.id===state.selectionBeforeAdd)?state.selectionBeforeAdd:state.sessions[0]?.id||null;state.addingSessionId=null;state.selectionBeforeAdd=null;state.detailBaseline=null;state.dirty.sessions=state.sessions.some(item=>JSON.stringify(item)!==JSON.stringify(persisted.get(item.id)))||state.sessions.length!==persisted.size;paintGrid();status('Add service cancelled.');return;}if(state.detailBaseline)Object.assign(row,clone(state.detailBaseline));else if(persisted.has(row.id))Object.assign(row,clone(persisted.get(row.id)));state.detailBaseline=null;state.dirty.sessions=state.sessions.length!==persisted.size||state.sessions.some(item=>JSON.stringify(item)!==JSON.stringify(persisted.get(item.id)));paintGrid();controls();status('Changes to this service reverted.');};
+            form.querySelector('[data-details-cancel]').onclick=()=>{if(state.uploading)return;if(state.addingSessionId===row.id){state.sessions=state.sessions.filter(item=>item.id!==row.id);state.selected=state.sessions.some(item=>item.id===state.selectionBeforeAdd)?state.selectionBeforeAdd:state.sessions[0]?.id||null;state.addingSessionId=null;state.selectionBeforeAdd=null;state.detailBaseline=null;state.dirty.sessions=state.sessions.some(item=>JSON.stringify(item)!==JSON.stringify(persisted.get(item.id)))||state.sessions.length!==persisted.size;paintGrid();status('Add service cancelled.');return;}if(state.detailBaseline)Object.assign(row,clone(state.detailBaseline));else if(persisted.has(row.id))Object.assign(row,clone(persisted.get(row.id)));state.detailBaseline=null;state.dirty.sessions=state.sessions.length!==persisted.size||state.sessions.some(item=>JSON.stringify(item)!==JSON.stringify(persisted.get(item.id)));paintGrid();controls();status('Changes to this service reverted.');};
         }
         function readDetails(){
             const editor=field('editor');if(editor.hidden)return;
             const row=state.sessions.find(item=>item.id===state.selected),form=editor.querySelector('form');if(!row||!form)return;
+            row.promotion=readPromotion(form,row.promotion);
             const rules={};for(const wrap of form.querySelector('[data-resource-rows]').children){const type=wrap.querySelector('[data-resource-type]').value.trim(),count=Number(wrap.querySelector('[data-resource-count]').value);if(wrap.querySelector('[data-resource-count]').value===''||!/^[A-Za-z0-9._-]{1,80}$/.test(type)||Object.hasOwn(rules,type)||!Number.isInteger(count)||count<0||count>20)throw Error('Use unique resource types and whole-number counts from 0 to 20.');Object.defineProperty(rules,type,{value:count,enumerable:true,writable:true});}
             const setup=Number(form.elements.setup.value),cleanup=Number(form.elements.cleanup.value);
             if(form.elements.setup.value===''||form.elements.cleanup.value===''||!Number.isInteger(setup)||!Number.isInteger(cleanup)||setup<0||cleanup<0||setup>480||cleanup>480)throw Error('Buffers must be whole minutes from 0 to 480.');
-            const name=form.elements.name.value.trim(),duration=Number(form.elements.durationMinutes.value),price=form.elements.price.value,deposit=form.elements.deposit.value;if(!name||!Number.isInteger(duration)||duration<15||duration>1440||price===''||deposit==='')throw Error('Enter a service name, valid duration, price and deposit.');const selectedLocations=[...form.querySelectorAll('[data-location-tokens] [data-remove-location]')].map(button=>button.dataset.removeLocation);if(!selectedLocations.length)throw Error('Choose at least one location.');Object.assign(row,{name,category:form.elements.category.value.trim(),durationMinutes:duration,price,deposit,locations:selectedLocations,description:form.elements.description.value,setupBufferMinutes:setup,cleanupBufferMinutes:cleanup,defaultWorkspaceId:form.elements.workspace.value||null,resourceRequirements:rules,isActive:form.elements.isActive.checked,isPublished:form.querySelector("[data-detail-published]").checked});
+            const name=form.elements.name.value.trim(),duration=Number(form.elements.durationMinutes.value),price=form.elements.price.value,deposit=form.elements.deposit.value;if(!name||!Number.isInteger(duration)||duration<15||duration>1440||price===''||deposit==='')throw Error('Enter a service name, valid duration, price and deposit.');const selectedLocations=[...form.querySelectorAll('[data-location-tokens] [data-remove-location]')].map(button=>button.dataset.removeLocation);if(!selectedLocations.length)throw Error('Choose at least one location.');Object.assign(row,{name,category:form.elements.category.value.trim(),durationMinutes:duration,price,deposit,locations:selectedLocations,description:form.elements.description.value,setupBufferMinutes:setup,cleanupBufferMinutes:cleanup,defaultWorkspaceId:form.elements.workspace.value||null,resourceRequirements:rules,isActive:form.elements.isActive.checked});
         }
         await load();
-        return {selectTab,isSaving:()=>state.saving,add:()=>{if(!state.saving)field('add').click();},reload:()=>field('reload').click()};
+        return {selectTab,isSaving:()=>state.saving||state.uploading,add:()=>{if(!state.saving)field('add').click();},reload:()=>field('reload').click()};
     }
     return {html,mount};
 })();

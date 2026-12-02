@@ -24,6 +24,8 @@
   <ItemGroup>
     <None Update="Media/raw_preview.py;Media/raw-preview-requirements.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Demo/portrait-catalogue.json" />
+    <EmbeddedResource Include="../Aegis.Studio.PublicSite/public/assets/photography/family-portrait.webp;../Aegis.Studio.PublicSite/public/assets/photography/wedding-hero.webp;../Aegis.Studio.PublicSite/public/assets/photography/client-portrait.webp"
+                      LogicalName="Demo.Booking.%(Filename)%(Extension)" />
     <Content Include="Demo/Prepare-Kratos-Demo-Photo-Library.sh" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Demo/staff/*.jpg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Workflow/WorkflowSchema.sql" />
@@ -34,6 +36,7 @@
     <EmbeddedResource Include="Email/EmailAssociations.sql" />
     <EmbeddedResource Include="Intake/IntakeSchema.sql" />
     <EmbeddedResource Include="PublicApi/public-v1.openapi.json" />
+    <EmbeddedResource Include="../Aegis.Studio.PublicSite/public/booking-session-card.js" LogicalName="Aegis.Studio.Web.Bookings.BookingSessionCard.js" />
     <EmbeddedResource Include="../Aegis.Studio.PublicSite/public/roster-editor.js" LogicalName="Aegis.Studio.Web.Intake.RosterEditor.js" />
     <Content Update="PublicApi/public-v1.openapi.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

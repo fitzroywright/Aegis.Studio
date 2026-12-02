@@ -263,6 +263,7 @@ if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studi
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.GalleryPushWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.GallerySelectionWorker>();
 builder.Services.AddSingleton<Aegis.Studio.Web.Bookings.StudioPublicBookingCatalogStore>();
+builder.Services.AddHostedService<Aegis.Studio.Web.Bookings.BookingPromotionCleanup>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Bookings.StudioPublicBookingCatalogPublisher>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<NotificationDeliveryWorker>();
 builder.Services.AddSingleton<WorkflowStore>();
