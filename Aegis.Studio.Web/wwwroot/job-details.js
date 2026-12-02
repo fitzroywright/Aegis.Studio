@@ -29,12 +29,12 @@
   }
   const isPreviewable=asset=>String(asset.contentType||asset.mimeType||'').startsWith('image/')||/\.(3fr|arw|cr2|cr3|crw|dng|erf|fff|iiq|kdc|mos|mrw|nef|nrw|orf|pef|raf|raw|rw2|rwl|sr2|srf|srw|x3f)$/i.test(String(asset.fileName||asset.name||''));
   const photoPicture=(job,asset,large=false)=>isPreviewable(asset)?`<img ${large?'':'loading="lazy"'} src="${photoPreview(job,asset)}${large?'':'?size=thumbnail'}" alt="${escape(asset.fileName)}"><span class="jd-preview-fallback" hidden>Preview ${escape(asset.previewStatus||'unavailable')}<br>Original file is retained</span>`:'<span class="jd-preview-fallback">▤ Document</span>';
-  function sendClientPhotos(job,assets,onDone=()=>{}){
+  function sendClientPhotos(job,assets,onDone=()=>{},publishedGallery=false){
    const versions=assets.map(a=>a.approvedVersionId||a.versionId);
    if(!assets.length||assets.some(a=>!a.approvedVersionId)){onDone('Select approved photographs.');return;}
    const galleryOnly=assets.length>10;
-   const fileMethods=galleryOnly?'':'<option value="Email">Email attachments</option><option value="Link">Email expiring download link</option>';
-   const instructions=galleryOnly
+   const fileMethods=publishedGallery||galleryOnly?'':'<option value="Email">Email attachments</option><option value="Link">Email expiring download link</option>';
+   const instructions=publishedGallery?'The client opens the private gallery with their linked account.':galleryOnly
     ? 'Select exactly the photos in the published gallery. Email attachments and individual download links support up to 10 photos.'
     : 'If email attachments exceed the limit, Studio uses a private download link when configured. Gallery sharing requires an exact match with a published gallery.';
    const requestId=crypto.randomUUID();
@@ -71,6 +71,52 @@
      onDone(status.textContent);
     }catch(error){status.textContent=error.message;button.disabled=false;button.textContent='Retry same request';}
    };
+  }
+  function openClientGallery(job,canSend,current){
+   const endpoint=`/api/jobs/${job.id}/media/publication`;
+   const dialog=studioDialog('Client Gallery',`<div class="studio-compact-form">
+    <div class="studio-dialog-context"><strong>${escape(job.title)} · ${escape(job.clientName||'Client')}</strong></div>
+    <p role="status" data-publication-status>Loading gallery status…</p><p role="alert" data-publication-error></p>
+    <div class="dialog-actions"><button type="button" class="action" data-publication-refresh>Refresh status</button>
+    <button type="button" class="primary" data-publication-stage hidden>Prepare Client Gallery</button>
+    <button type="button" class="primary" data-publication-send hidden>Send Gallery Link</button></div>
+   </div>`,{size:'form'});
+   const status=dialog.querySelector('[data-publication-status]'),error=dialog.querySelector('[data-publication-error]');
+   const refresh=dialog.querySelector('[data-publication-refresh]'),stage=dialog.querySelector('[data-publication-stage]'),send=dialog.querySelector('[data-publication-send]');
+   const live=()=>dialog.open&&current();
+   let workflow,publication,operationId;
+   async function load(){
+    refresh.disabled=true;stage.hidden=true;send.hidden=true;error.textContent='';
+    try{
+     const [summary,publications]=await Promise.all([json(`/api/jobs/${job.id}/workflow`),json(endpoint+'s')]);
+     if(!live())return;
+     if(workflow?.revision!==summary.revision)operationId=null;
+     workflow=summary;
+     publication=publications.find(item=>item.isCurrent);
+     const ready=workflow.actions?.includes('publish');
+     const configured=workflow.galleryProvider==='Manifest'&&workflow.galleryPushEnabled;
+     stage.hidden=Boolean(publication)||!ready||!configured;
+     send.hidden=!canSend||publication?.state!=='Published'||!publication.photos?.length;
+     const labels={Pending:'Gallery queued for transfer. Refresh status after the transfer.',Failed:'Gallery transfer failed. Studio will retry the transfer.',PendingReview:'Ready for Front Desk to publish. Open Front Desk → Client Galleries.',Published:'Published on the reference site.',Revoked:'Gallery access was revoked.'};
+     status.textContent=publication?(labels[publication.state]||'Gallery publication status is unavailable.'):ready
+      ? configured?'Prepare the approved photographs for Front Desk to review and publish.':'The gallery provider and public-site transfer need to be enabled in Studio.'
+      : 'Gallery preparation requires approved finished photographs and publication permission.';
+    }catch(problem){if(live()){status.textContent='Gallery status unavailable.';error.textContent=problem.message;}}
+    finally{if(live())refresh.disabled=false;}
+   }
+   refresh.onclick=load;
+   stage.onclick=async()=>{
+    stage.disabled=true;refresh.disabled=true;error.textContent='';
+    try{
+     operationId??=crypto.randomUUID();
+     await json(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'publish',expectedRevision:workflow.revision,operationId})});
+     if(live())await load();
+    }catch(problem){if(live())error.textContent=problem.message;}
+    finally{if(live()){stage.disabled=false;refresh.disabled=false;}}
+   };
+   send.onclick=()=>sendClientPhotos(job,publication.photos,message=>{if(live())status.textContent=message;},true);
+   void load();
+   return dialog;
   }
   async function managePhotoLinks(job){
    const dialog=studioDialog('Photo download links','<div data-photo-links></div>');
@@ -275,7 +321,7 @@
  }
  async function media(job,host,selectedHost,isCurrent,onCounts){
   let disposed=false,request=0,selectedId='',data=null,canEdit=false,uploading=false,list=false;
-  let pendingBatch=null,photoDialog=null,selectionDialog=null;const favourites=new Set(),selected=new Set();
+  let pendingBatch=null,photoDialog=null,selectionDialog=null,publicationDialog=null,canSendGallery=false;const favourites=new Set(),selected=new Set();
   let collection='',subject='',assetId='',after='',page=1;const previous=[];
   const focus=root.studioMediaFocus?.jobId===job.id?root.studioMediaFocus:root.studioMediaPage?.[job.id];
   if(focus){subject=focus.subjectId||'';assetId=focus.assetId||'';root.studioMediaFocus=null;}
@@ -312,9 +358,10 @@
   function draw(){
    const collections=collectionNames();
    const retained=[...selected].filter(id=>data.assets.some(asset=>asset.id===id));selected.clear();retained.forEach(id=>selected.add(id));
-   host.innerHTML=`<header class="jd-gallery-toolbar"><h2>All Media</h2><div class="jd-gallery-actions" role="group" aria-label="Media actions"><button type="button" class="jd-tool-button" data-open-gallery aria-haspopup="dialog">Gallery</button></div><div class="jd-gallery-filters" role="group" aria-label="Media filters"><select data-collection aria-label="Filter media by collection"><option value="">All collections</option>${collections.map(name=>`<option ${name===collection?'selected':''}>${escape(name)}</option>`).join('')}</select><select data-subject-picker data-job-subject aria-label="Filter media by subject"><option value="">All subjects</option>${StudioSubjectPicker.options(data.subjects,subject)}<option value="__details">Subject details…</option></select></div><div class="jd-gallery-actions" role="group" aria-label="Job actions"><span class="jd-drop-hint">⇧ Drop photos or folders to upload</span><div class="jd-view-controls"><button type="button" data-grid aria-label="Grid view" aria-pressed="${!list}">▦</button><button type="button" data-list aria-label="List view" aria-pressed="${list}">☰</button></div>${canEdit?'<button type="button" class="jd-upload" data-add>＋ Upload</button><input type="file" data-files multiple hidden>':''}</div></header><div class="jd-gallery-workspace"><div class="jd-gallery-main"><div class="jd-media-selection" aria-label="Selected photographs"><span data-selection-count aria-live="polite">${selected.size} selected</span>${canEdit?'<button type="button" class="jd-link" data-assign-selected>Assign subject</button><button type="button" class="jd-link" data-move-selected>Move</button><button type="button" class="jd-link" data-send-selected>Send to Client</button><button type="button" class="jd-link" data-photo-links-manage>Download links</button>':''}<button type="button" class="jd-link" data-clear-selected>Clear</button></div><div class="jd-contact-sheet" tabindex="0" aria-label="Job photos and upload target"></div><footer class="jd-gallery-footer"><span>Showing ${data.assets.length?(page-1)*12+1:0}–${(page-1)*12+data.assets.length} of ${data.totalAssets??data.assets.length}</span><div><button type="button" data-previous ${previous.length?'':'disabled'} aria-label="Previous media page">‹</button><span>Page ${page}</span><button type="button" data-next ${data.hasMore?'':'disabled'} aria-label="Next media page">›</button></div></footer></div></div><p class="jd-media-result" role="status" data-media-result></p>`;
+   host.innerHTML=`<header class="jd-gallery-toolbar"><h2>All Media</h2><div class="jd-gallery-actions" role="group" aria-label="Media actions"><button type="button" class="jd-tool-button" data-open-gallery aria-haspopup="dialog">Gallery</button><button type="button" class="jd-tool-button" data-client-gallery aria-haspopup="dialog">Client Gallery</button></div><div class="jd-gallery-filters" role="group" aria-label="Media filters"><select data-collection aria-label="Filter media by collection"><option value="">All collections</option>${collections.map(name=>`<option ${name===collection?'selected':''}>${escape(name)}</option>`).join('')}</select><select data-subject-picker data-job-subject aria-label="Filter media by subject"><option value="">All subjects</option>${StudioSubjectPicker.options(data.subjects,subject)}<option value="__details">Subject details…</option></select></div><div class="jd-gallery-actions" role="group" aria-label="Job actions"><span class="jd-drop-hint">⇧ Drop photos or folders to upload</span><div class="jd-view-controls"><button type="button" data-grid aria-label="Grid view" aria-pressed="${!list}">▦</button><button type="button" data-list aria-label="List view" aria-pressed="${list}">☰</button></div>${canEdit?'<button type="button" class="jd-upload" data-add>＋ Upload</button><input type="file" data-files multiple hidden>':''}</div></header><div class="jd-gallery-workspace"><div class="jd-gallery-main"><div class="jd-media-selection" aria-label="Selected photographs"><span data-selection-count aria-live="polite">${selected.size} selected</span>${canEdit?'<button type="button" class="jd-link" data-assign-selected>Assign subject</button><button type="button" class="jd-link" data-move-selected>Move</button><button type="button" class="jd-link" data-send-selected>Send to Client</button><button type="button" class="jd-link" data-photo-links-manage>Download links</button>':''}<button type="button" class="jd-link" data-clear-selected>Clear</button></div><div class="jd-contact-sheet" tabindex="0" aria-label="Job photos and upload target"></div><footer class="jd-gallery-footer"><span>Showing ${data.assets.length?(page-1)*12+1:0}–${(page-1)*12+data.assets.length} of ${data.totalAssets??data.assets.length}</span><div><button type="button" data-previous ${previous.length?'':'disabled'} aria-label="Previous media page">‹</button><span>Page ${page}</span><button type="button" data-next ${data.hasMore?'':'disabled'} aria-label="Next media page">›</button></div></footer></div></div><p class="jd-media-result" role="status" data-media-result></p>`;
    renderTiles();
    host.querySelector('[data-open-gallery]').onclick=()=>openPreview();
+   host.querySelector('[data-client-gallery]').onclick=()=>{publicationDialog?.close();publicationDialog=openClientGallery(job,canSendGallery,current);};
    host.querySelector('[data-collection]').value=collection;
    host.querySelector('[data-collection]').onchange=e=>change({collection:e.target.value});
    const subjectControl=host.querySelector('[data-job-subject]');
@@ -363,7 +410,7 @@
   }
 
   function restrict(){
-   canEdit=false;data=null;selected.clear();photoDialog?.close();selectionDialog?.close();host.ondrop=null;host.ondragover=null;
+   canEdit=false;data=null;selected.clear();photoDialog?.close();selectionDialog?.close();publicationDialog?.close();host.ondrop=null;host.ondragover=null;
    const detail=host.closest('#detailPane');if(detail){delete detail.dataset.mediaCount;delete detail.dataset.subjectCount;detail.dataset.productionEnabled='false';}
    root.StudioAccess.render(host,{kind:'section',title:'job media',description:'Your role does not allow you to view photographs or attachments for this job. You can continue working with the job information available to you.'});
   }
@@ -377,7 +424,7 @@
     if((access.permissions||access).viewAttachments===false){restrict();return;}
     const snapshot=await json(`/api/jobs/${job.id}/media?${q}`);
     if(!current()||version!==request)return;
-    data=snapshot;canEdit=!!(access.permissions||access).manageProduction;draw();
+    data=snapshot;canEdit=!!(access.permissions||access).manageProduction;canSendGallery=canEdit&&!!(access.permissions||access).replyRequester;draw();
     const counts=Object.values(data.collectionCounts||{});onCounts(counts.length?counts.reduce((a,b)=>a+Number(b),0):data.totalAssets??data.assets.length,data.totalSubjects??data.subjects.length,access.permissions||access);
    }catch(error){if(current()&&version===request){if(error?.status===403){restrict();return;}host.innerHTML='<p role="alert"></p><button type="button" class="jd-save">Retry</button>';host.querySelector('p').textContent=error.message;host.querySelector('button').onclick=load;}}
    finally{if(current()&&version===request)host.removeAttribute('aria-busy');}
@@ -417,7 +464,7 @@
    await root.studioNavigate('session-plan',{jobId:job.id});
   }
 
-  const controller={reload:()=>{const focus=root.studioMediaFocus?.jobId===job.id?root.studioMediaFocus:root.studioMediaPage?.[job.id];if(focus?.subjectId!==undefined){subject=focus.subjectId||'';root.studioMediaFocus=null;after='';page=1;previous.length=0;}return load();},upload:()=>host.querySelector('[data-add]')?.click(),importRoster,dispose:()=>{disposed=true;request++;photoDialog?.close();selectionDialog?.close();host.ondrop=null;host.ondragover=null;}};
+  const controller={reload:()=>{const focus=root.studioMediaFocus?.jobId===job.id?root.studioMediaFocus:root.studioMediaPage?.[job.id];if(focus?.subjectId!==undefined){subject=focus.subjectId||'';root.studioMediaFocus=null;after='';page=1;previous.length=0;}return load();},upload:()=>host.querySelector('[data-add]')?.click(),importRoster,dispose:()=>{disposed=true;request++;photoDialog?.close();selectionDialog?.close();publicationDialog?.close();host.ondrop=null;host.ondragover=null;}};
   host.studioJobMedia?.dispose();host.studioJobMedia=controller;
   await load();return controller;
  }

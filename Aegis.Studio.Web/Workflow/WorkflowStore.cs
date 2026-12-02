@@ -372,6 +372,8 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
                 if(!IsFrontDesk(user)&&!manage&&!review)throw new UnauthorizedAccessException();
                 if(stage!="Ready for Delivery")throw new ArgumentException("Finished work must be approved before publication.");
                 if(configuration["ClientGallery:Provider"]!="Manifest")throw new ArgumentException("Configure the existing gallery provider before publication.");
+                if(!Exists(c,tx,"select exists(select 1 from studio_jobs where id=$1 and client_id is not null)",job))
+                    throw new ArgumentException("Link the Job to a Studio client before preparing their gallery.");
                 Publish(c,tx,job,request.OperationId,actor,publisher);break;
             case "deliver":
                 JobGraphStore.GuardProductionReady(c,tx,job);
@@ -564,6 +566,8 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
         Guid submission;string manifest,title;
         using(var q=Command(c,tx,"select s.id,s.manifest::text,j.title from studio_workflow_submissions s join studio_jobs j on j.id=s.job_id where s.job_id=$1 and s.kind='Finished' and s.status='Approved' order by s.revision desc limit 1",job))using(var reader=q.ExecuteReader())
         {if(!reader.Read())throw new ArgumentException("Approve a finished submission before publication.");submission=reader.GetGuid(0);manifest=reader.GetString(1);title=reader.GetString(2);}
+        if(Exists(c,tx,"select exists(select 1 from studio_workflow_publications where job_id=$1 and submission_id=$2)",job,submission))
+            throw new ArgumentException("This approved gallery already has a publication. Refresh its status in Client Gallery.");
         var media=new List<ClientGalleryMedia>();
         using(var q=Command(c,tx,"select a.asset_key,v.id,v.file_name,v.stored_path,v.content_type from jsonb_array_elements($2::jsonb) x join studio_media_assets a on a.id=(x->>'assetId')::uuid join studio_asset_versions v on v.id=(x->>'versionId')::uuid and v.job_id=a.job_id and v.asset_key=a.asset_key where a.job_id=$1 order by a.asset_key",job,manifest))using(var reader=q.ExecuteReader())
         {while(reader.Read())media.Add(new(reader.GetString(0),reader.GetGuid(1),reader.GetString(2),"VersionStore/"+reader.GetString(3),reader.GetString(4)));}

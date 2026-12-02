@@ -26,9 +26,17 @@ public static class JobLifecycleEndpoints
     {
         app.MapGet("/api/jobs/{jobId:guid}/workflow",(Guid jobId,ClaimsPrincipal user,WorkflowStore workflow,IConfiguration configuration)=>WorkflowEndpoints.Run(()=>
         {
-            var view=System.Text.Json.JsonSerializer.SerializeToElement(workflow.View(jobId,user));var data=view.GetProperty("data");
-            // Assignment/review controls are centralized in the Job panel; this legacy summary retains gallery handoff.
-            return Results.Ok(new{status=data.GetProperty("stage").GetString(),revision=data.GetProperty("revision").GetInt64(),actions=data.GetProperty("stage").GetString()=="Ready for Delivery"&&(view.GetProperty("canFrontDesk").GetBoolean()||view.GetProperty("canManage").GetBoolean()||view.GetProperty("canReview").GetBoolean())?new[]{"publish"}:Array.Empty<string>(),galleryProvider=configuration["ClientGallery:Provider"]??"Unconfigured"});
+            var view=System.Text.Json.JsonSerializer.SerializeToElement(workflow.View(jobId,user));
+            var data=view.GetProperty("data");
+            var status=data.GetProperty("stage").GetString();
+            var canPublish=status=="Ready for Delivery" && (view.GetProperty("canFrontDesk").GetBoolean()
+                || view.GetProperty("canManage").GetBoolean() || view.GetProperty("canReview").GetBoolean());
+            return Results.Ok(new{
+                status,revision=data.GetProperty("revision").GetInt64(),
+                actions=canPublish?new[]{"publish"}:Array.Empty<string>(),
+                galleryProvider=configuration["ClientGallery:Provider"]??"Unconfigured",
+                galleryPushEnabled=configuration.GetValue<bool>("PublicSite:GalleryPushEnabled")
+            });
         })).RequireAuthorization();
         app.MapPost("/api/jobs/{jobId:guid}/workflow",(Guid jobId,JobLifecycleRequest request,ClaimsPrincipal user,WorkflowStore workflow)=>WorkflowEndpoints.Run(()=>
         {

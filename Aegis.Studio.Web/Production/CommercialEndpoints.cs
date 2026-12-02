@@ -35,10 +35,24 @@ public static class CommercialEndpoints
             if (!access.HasPermission(user, jobId, "ViewJob")) return Results.Forbid();
             using var c = database.OpenConnection(); using var q = Command(c, null, """
                 select coalesce(jsonb_agg(row),'[]')::text from (
-                  select id,submission_id as "submissionId",provider,actor,created_at_utc as "createdAtUtc"
-                  from studio_workflow_publications where job_id=$1 order by created_at_utc desc,id desc
+                  select p.id,p.submission_id as "submissionId",p.provider,p.actor,p.created_at_utc as "createdAtUtc",
+                    coalesce(e.state,'Pending') as state,
+                    p.submission_id=(select latest.id from studio_workflow_submissions latest
+                      where latest.job_id=p.job_id and latest.kind='Finished' and latest.status='Approved'
+                      order by latest.revision desc limit 1) as "isCurrent",
+                    case when $2 and e.state='Published' and e.client_id=j.client_id and s.kind='Finished' and s.status='Approved'
+                      and j.status in ('Ready for Delivery','Delivered','Completed') then
+                      coalesce((select jsonb_agg(jsonb_build_object('approvedVersionId',v.id,'fileName',v.file_name) order by v.file_name,v.id)
+                        from jsonb_array_elements(s.manifest) item
+                        join studio_asset_versions v on v.id=(item->>'versionId')::uuid and v.job_id=p.job_id),'[]'::jsonb)
+                      else '[]'::jsonb end as photos
+                  from studio_workflow_publications p
+                  join studio_jobs j on j.id=p.job_id
+                  join studio_workflow_submissions s on s.id=p.submission_id
+                  left join studio_gallery_exports e on e.publication_id=p.id and e.job_id=p.job_id
+                  where p.job_id=$1 order by p.created_at_utc desc,p.id desc
                 ) row
-                """, jobId);
+                """, jobId, access.HasPermission(user, jobId, "ViewAttachments"));
             return Results.Content((string)q.ExecuteScalar()!, "application/json");
         }).RequireAuthorization();
         app.MapPost("/api/jobs/{jobId:guid}/media/publication",(Guid jobId,WorkflowCommand request,ClaimsPrincipal user,WorkflowStore workflow)=>Run(()=>
