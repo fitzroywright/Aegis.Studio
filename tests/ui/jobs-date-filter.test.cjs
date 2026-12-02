@@ -39,6 +39,23 @@ test('Jobs month navigation clamps month-end dates and preserves leap day',async
  host.querySelector('[data-sj-calendar-step="1"]').click();assert.equal(host.querySelector('[data-sj-calendar-date]').value,'2028-03-29');
 });
 
+test('All Jobs opens the list across dates and includes jobs without an event date',async t=>{
+ const {w,host,rows,fixture}=await environment(t);
+ fixture.jobs[26].eventDate='2026-11-01';
+ host.querySelector('[data-calendar-layout="calendar"]').click();
+ host.querySelector('[data-sj-view="all"]').click();
+ assert.equal(host.querySelector('[data-calendar-layout="jobs"]').getAttribute('aria-pressed'),'true');
+ assert.equal(host.querySelector('[data-sj-calendar-today]').textContent,'All dates');
+ assert.equal(w.document.getElementById('studioFooterRate').textContent,'28 jobs');
+ assert.ok(rows().includes('job-26'));
+ host.querySelector('[data-sj-page-number="3"]').click();
+ assert.ok(rows().includes('job-27'));
+ await w.StudioJobsPage.render(host,fixture.options);
+ assert.equal(w.document.getElementById('studioFooterRate').textContent,'28 jobs');
+ host.querySelector('[data-sj-calendar-view="day"]').click();
+ assert.deepEqual(rows(),['job-15']);
+});
+
 
 test('Jobs layout options preserve filters, totals, navigation and saved layout',async t=>{
  const {w,host,fixture}=await environment(t);
