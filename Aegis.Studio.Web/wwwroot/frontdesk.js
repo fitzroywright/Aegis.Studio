@@ -292,7 +292,7 @@ function renderFrontDesk(selectionOnly=false){
   return `<tr class="fd-appointment-row studio-speedbump-row" data-fd-row-open="${esc(e.id)}" tabindex="0" aria-selected="${e.id===frontDeskSelectedEntry}">${cells.map((cell,i)=>`<td class="${headers[i]==='Source'?'fd-source':headers[i]==='Date Received'||headers[i]==='Received'?'fd-received':['Client','Name','Client / enquiry'].includes(headers[i])?'fd-appointment-copy':''}">${cell}</td>`).join('')}</tr>`;
  }).join('');
  const heading=frontDeskTab==='all'?'Jobs and enquiries':frontDeskTab==='bookings'?'Bookings':frontDeskTab==='jobs'?'Jobs':frontDeskTab==='enquiries'?'Open inquiries':frontDeskTab==='sales'?'Sales & payments':frontDeskMetricView==='deposits'?'Deposits needed':frontDeskMetricView==='confirmation'?'Needs confirmation':frontDeskDate===frontDeskDateKey(new Date())?"Today's appointments":'Appointments';
- genericView.innerHTML=`<section class="fd-reception fd-unified-work" aria-label="Front Desk">${!frontDeskReceptionAvailable?'<p class="fd-warning" role="status">Arrival status is unavailable. Booking and customer details remain accessible.</p>':''}${frontDeskActionError?`<p class="fd-warning" role="alert">${esc(frontDeskActionError)} <button type="button" data-fd-next-retry>Retry</button></p>`:''}<div class="fd-service-desk"><section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions"><button type="button" class="action" data-fd-new-enquiry>＋ Enquiry</button><button type="button" class="primary" data-fd-new-booking>＋ New booking</button><button type="button" class="action" data-fd-new-client>♧ New customer</button><button type="button" class="action" data-fd-financial-action="NewSale">＋ New sale</button></div><div class="fd-grid-date-tools"><label class="fd-date" ${frontDeskTab==='today'?'':'hidden'}><span class="sr-only">Appointment date</span><span aria-hidden="true">◷ ${esc(new Date(frontDeskDate+'T12:00:00-05:00').toLocaleDateString([],{timeZone:'America/Jamaica',weekday:'long',month:'long',day:'numeric'}))}</span><input class="fd-calendar-native" type="date" data-fd-date aria-label="Appointment date" value="${esc(frontDeskDate)}"></label>${frontDeskReceivedCalendarMarkup()}</div></header><div class="fd-appointment-scroll"><table class="fd-next-table ${compact?'fd-compact-table':''}"><colgroup><col class="fd-col-client"><col class="fd-col-type"><col class="fd-col-source"><col class="fd-col-status"><col class="fd-col-received"><col class="fd-col-due"></colgroup><thead><tr>${headers.map(label=>`<th ${label==='Date Received'?`aria-sort="${frontDeskSortDirection('received')}"`:label==='Client / enquiry'?`aria-sort="${frontDeskSortDirection('name')}"`:''}>${frontDeskFilterHeader(label,statuses)}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${headers.length}">No matching records.</td></tr>`}</tbody></table></div><div class="fd-pagination" aria-label="Front Desk pages"><span>${total?((frontDeskPage-1)*frontDeskPageSize+1)+'–'+Math.min(frontDeskPage*frontDeskPageSize,total):'0'} of ${total} records</span><button type="button" data-fd-page="${frontDeskPage-1}" ${frontDeskPage<=1?'disabled':''}>Previous</button><span>Page ${frontDeskPage} of ${pages}</span><button type="button" data-fd-page="${frontDeskPage+1}" ${frontDeskPage>=pages?'disabled':''}>Next</button></div></section>${detail}</div></section>`;
+ genericView.innerHTML=`<section class="fd-reception fd-unified-work" aria-label="Front Desk">${!frontDeskReceptionAvailable?'<p class="fd-warning" role="status">Arrival status is unavailable. Booking and customer details remain accessible.</p>':''}${frontDeskActionError?`<p class="fd-warning" role="alert">${esc(frontDeskActionError)} <button type="button" data-fd-next-retry>Retry</button></p>`:''}<div class="fd-service-desk"><section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions"><button type="button" class="action" data-fd-new-enquiry>＋ Enquiry</button><button type="button" class="primary" data-fd-new-booking>＋ New booking</button><button type="button" class="action" data-fd-new-client>♧ New customer</button><button type="button" class="action" data-fd-financial-action="NewSale">＋ New sale</button><button type="button" class="action" data-fd-galleries>Client Galleries${frontDeskGalleryRequests.length?` (${frontDeskGalleryRequests.length})`:``}</button></div><div class="fd-grid-date-tools"><label class="fd-date" ${frontDeskTab==='today'?'':'hidden'}><span class="sr-only">Appointment date</span><span aria-hidden="true">◷ ${esc(new Date(frontDeskDate+'T12:00:00-05:00').toLocaleDateString([],{timeZone:'America/Jamaica',weekday:'long',month:'long',day:'numeric'}))}</span><input class="fd-calendar-native" type="date" data-fd-date aria-label="Appointment date" value="${esc(frontDeskDate)}"></label>${frontDeskReceivedCalendarMarkup()}</div></header><div class="fd-appointment-scroll"><table class="fd-next-table ${compact?'fd-compact-table':''}"><colgroup><col class="fd-col-client"><col class="fd-col-type"><col class="fd-col-source"><col class="fd-col-status"><col class="fd-col-received"><col class="fd-col-due"></colgroup><thead><tr>${headers.map(label=>`<th ${label==='Date Received'?`aria-sort="${frontDeskSortDirection('received')}"`:label==='Client / enquiry'?`aria-sort="${frontDeskSortDirection('name')}"`:''}>${frontDeskFilterHeader(label,statuses)}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${headers.length}">No matching records.</td></tr>`}</tbody></table></div><div class="fd-pagination" aria-label="Front Desk pages"><span>${total?((frontDeskPage-1)*frontDeskPageSize+1)+'–'+Math.min(frontDeskPage*frontDeskPageSize,total):'0'} of ${total} records</span><button type="button" data-fd-page="${frontDeskPage-1}" ${frontDeskPage<=1?'disabled':''}>Previous</button><span>Page ${frontDeskPage} of ${pages}</span><button type="button" data-fd-page="${frontDeskPage+1}" ${frontDeskPage>=pages?'disabled':''}>Next</button></div></section>${detail}</div></section>`;
  if(search){genericView.querySelector('#frontDeskSearch').replaceWith(search);if(focused){search.focus({preventScroll:true});if(range[0]!==null)search.setSelectionRange(...range);}}
  genericView.querySelector('#frontDeskSearch').oninput=e=>{frontDeskTerm=e.target.value;frontDeskPage=1;renderFrontDesk();};
  genericView.querySelector('[data-fd-next-retry]')?.addEventListener('click',()=>showFrontDesk({workspaceId:frontDeskDashboardWorkspace}));
@@ -315,6 +315,7 @@ function renderFrontDesk(selectionOnly=false){
  genericView.querySelector('[data-fd-new-enquiry]').onclick=()=>document.getElementById('newRequestButton')?.click();
  genericView.querySelector('[data-fd-new-booking]').onclick=()=>window.studioLaunchNewBooking();
  genericView.querySelector('[data-fd-new-client]').onclick=()=>showFrontDeskClients(true).catch(error=>alert(error.message));
+ genericView.querySelector('[data-fd-galleries]').onclick=()=>openFrontDeskGalleries();
 
  genericView.querySelectorAll('[data-fd-financial-action]').forEach(button=>button.onclick=()=>{
   const bookingId=entries.find(entry=>String(entry.id)===String(frontDeskSelectedEntry))?.request?.id;
@@ -564,9 +565,27 @@ async function takeFrontDeskClientPayment(clientId){
     const dialog=studioDialog('Take Payment — choose job',jobs.map(job=>`<button type="button" class="job-row" data-payment-job="${job.id}"><div><strong>${esc(job.title)}</strong><small>${esc(frontDeskWorkspaces.find(w=>w.id===job.workspaceId)?.name||'Workspace')} · ${esc(job.status)}</small></div></button>`).join(''));
     dialog.querySelectorAll('[data-payment-job]').forEach(button=>button.onclick=()=>{const id=button.dataset.paymentJob;dialog.close();openPos(id,true);});
 }
+function openFrontDeskGalleries(){
+    const dialog=studioDialog('Client Galleries',`<div class="admin-form-stack" data-fd-gallery-queue></div>`,{size:'form'});
+    const queue=dialog.querySelector('[data-fd-gallery-queue]');
+    queue.innerHTML=frontDeskGalleryRequests.map(request=>`<div class="admin-list-row">
+      <div><strong>${esc(request.title||request.request?.clientName||'Gallery request')}</strong><p>${esc(request.publicationUpdate?`${request.request?.clientName||'Client'} · Ready to publish`:request.status)}</p></div>
+      <button type="button" class="action" data-fd-review-gallery="${esc(request.conversationId)}">${request.publicationUpdate?'Review and Publish':'Review Request'}</button>
+    </div>`).join('')||'<p>No galleries are awaiting review.</p>';
+    queue.querySelectorAll('[data-fd-review-gallery]').forEach(button=>button.onclick=()=>{
+        dialog.close();
+        void reviewFrontDeskGalleryRequest(button.dataset.fdReviewGallery);
+    });
+}
 async function reviewFrontDeskGalleryRequest(conversationId){
     const request=frontDeskGalleryRequests.find(x=>x.conversationId===conversationId);
     if(!request){alert('Gallery request was not found in the unresolved queue. Refresh Front Desk.');return;}
+    if(request.publicationUpdate){
+        const dialog=frontDeskDialog('Publish Client Gallery',`<p><strong>${esc(request.title)}</strong> · ${esc(request.request?.clientName||'Client')}</p><p>Publish the approved photographs to this client’s private gallery on the reference site.</p>`,'Publish');
+        const form=dialog.querySelector('form');
+        form.onsubmit=async event=>{event.preventDefault();await publishFrontDeskGallery(conversationId,dialog,form.querySelector('[type=submit]'));};
+        return;
+    }
     const details=request.request||{},matches=new Set((request.candidateClients||[]).map(c=>c.id));
     const ordered=[...frontDeskClients].sort((a,b)=>Number(matches.has(b.id))-Number(matches.has(a.id))||String(a.displayName).localeCompare(String(b.displayName)));
     const dialog=frontDeskDialog('Identify Client / Gallery Request',`
@@ -593,13 +612,7 @@ async function reviewFrontDeskGalleryRequest(conversationId){
       }catch(error){form.querySelector('[role=alert]').textContent=error.message;}
     }
     client.onchange=loadPublications;await loadPublications();
-    form.querySelector('[data-gallery-publish]')?.addEventListener('click',async event=>{
-      event.currentTarget.disabled=true;
-      try{
-        await json('/api/frontdesk/gallery-access-requests/'+encodeURIComponent(conversationId)+'/publish',{method:'POST'});
-        dialog.close();await showFrontDesk();
-      }catch(error){form.querySelector('[role=alert]').textContent=error.message;event.currentTarget.disabled=false;}
-    });
+    form.querySelector('[data-gallery-publish]')?.addEventListener('click',event=>publishFrontDeskGallery(conversationId,dialog,event.currentTarget));
     form.onsubmit=async event=>{
       event.preventDefault();
       const button=form.querySelector('[type=submit]');button.disabled=true;
@@ -609,9 +622,20 @@ async function reviewFrontDeskGalleryRequest(conversationId){
             clientId:client.value,publicationId:publication.value||null,note:form.elements.note.value||null
           })
         });
-        dialog.close();await showFrontDesk();
+        dialog.close();await showFrontDesk({workspaceId:frontDeskDashboardWorkspace});
       }catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}
     };
+}
+async function publishFrontDeskGallery(conversationId,dialog,button){
+    if(button.disabled)return;
+    button.disabled=true;
+    const error=dialog.querySelector('[role=alert]');
+    error.textContent='';
+    try{
+        await json('/api/frontdesk/gallery-access-requests/'+encodeURIComponent(conversationId)+'/publish',{method:'POST'});
+    }catch(problem){error.textContent=problem.message;button.disabled=false;return;}
+    dialog.close();
+    if(document.body.dataset.studioView==='frontdesk')await showFrontDesk({workspaceId:frontDeskDashboardWorkspace});
 }
 function frontDeskDialog(title, contents, action = 'Save', size = 'form'){
     const dialog=studioDialog(title,`<form class="studio-compact-form">${contents}<p role="alert"></p>${studioDialogActions(action)}</form>`,{size});

@@ -307,12 +307,26 @@ public static class FrontDeskBookingRequestEndpoints
               where r.resolution_status in ('Unidentified','AwaitingProduction','ReadyToPublish')
               order by r.imported_at_utc desc limit 100
               """,c);
-            using var reader=q.ExecuteReader();var items=new List<object>();
-            while(reader.Read())items.Add(new{conversationId=reader.GetGuid(0),requestId=reader.GetGuid(1),
+            var items=new List<object>();
+            using(var reader=q.ExecuteReader())while(reader.Read())items.Add(new{conversationId=reader.GetGuid(0),requestId=reader.GetGuid(1),
                 request=JsonDocument.Parse(reader.GetString(2)).RootElement.Clone(),
                 status=reader.GetString(3),clientId=reader.IsDBNull(4)?(Guid?)null:reader.GetGuid(4),
                 publicationId=reader.IsDBNull(5)?(Guid?)null:reader.GetGuid(5),
                 candidateClients=JsonDocument.Parse(reader.GetString(6)).RootElement.Clone()});
+            using var staged=new NpgsqlCommand("""
+              select e.conversation_id,e.publication_id,e.job_id,e.client_id,j.title,cl.display_name
+              from studio_gallery_exports e
+              join studio_jobs j on j.id=e.job_id and j.client_id=e.client_id
+              join studio_clients cl on cl.id=e.client_id
+              join studio_workflow_publications p on p.id=e.publication_id and p.job_id=e.job_id
+              join studio_workflow_submissions s on s.id=p.submission_id
+              where e.state='PendingReview' and e.conversation_id is not null and s.kind='Finished' and s.status='Approved'
+                and j.status in ('Ready for Delivery','Delivered','Completed')
+              order by e.updated_at_utc desc limit 100
+              """,c);
+            using(var reader=staged.ExecuteReader())while(reader.Read())items.Add(new{
+                conversationId=reader.GetGuid(0),publicationId=reader.GetGuid(1),jobId=reader.GetGuid(2),clientId=reader.GetGuid(3),
+                title=reader.GetString(4),request=new{clientName=reader.GetString(5)},status="ReadyToPublish",publicationUpdate=true});
             return Results.Ok(items);
         });
         group.MapGet("/gallery-publications",(Guid clientId,ClaimsPrincipal user,StudioDatabase db)=>

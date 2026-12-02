@@ -15,6 +15,41 @@ async function setup(t,readOnly=false,configure){
  tile.dispatchEvent(new w.MouseEvent('dblclick',{bubbles:true}));
  return {w,fixture,tile,dialog:w.document.querySelector('dialog.jd-photo-viewer')};
 }
+test('Job Client Gallery prepares approved work and sends the exact published selection',async t=>{
+ const {w,fixture}=require('./job-detail-fixture.cjs').environment(t);
+ let state;
+ const photos=[{approvedVersionId:'version-12',fileName:'First.jpg'},{approvedVersionId:'version-39',fileName:'Last.jpg'}];
+ const json=w.json;
+ w.json=async(url,options)=>{
+  if(url==='/api/jobs/job/access')return{permissions:{manageProduction:true,replyRequester:true,viewAttachments:true}};
+  if(url==='/api/jobs/job/workflow')return{revision:9,actions:['publish'],galleryProvider:'Manifest',galleryPushEnabled:true};
+  if(url==='/api/jobs/job/media/publications')return state?[{isCurrent:true,state,photos:state==='Published'?photos:[]}]:[];
+  if(url==='/api/jobs/job/media/publication'){
+   const request=JSON.parse(options.body);
+   assert.equal(request.action,'publish');assert.equal(request.expectedRevision,9);assert.ok(request.operationId);
+   state='PendingReview';return{};
+  }
+  if(url==='/api/messages/jobs/job/send-photos'){
+   fixture.gallerySend=JSON.parse(options.body);return{status:'Queued'};
+  }
+  return json(url,options);
+ };
+ await w.openWorkspaceJob('job');await settle();
+ w.document.querySelector('[data-client-gallery]').click();await settle();
+ const stage=w.document.querySelector('[data-publication-stage]');
+ const send=w.document.querySelector('[data-publication-send]');
+ assert.equal(stage.hidden,false);assert.equal(send.hidden,true);
+ stage.click();await settle();
+ assert.match(w.document.querySelector('[data-publication-status]').textContent,/Ready for Front Desk/);
+ assert.equal(stage.hidden,true);assert.equal(send.hidden,true);
+ state='Published';w.document.querySelector('[data-publication-refresh]').click();await settle();
+ assert.equal(send.hidden,false);send.click();
+ const form=w.document.querySelector('dialog select[name="method"]').closest('form');
+ assert.equal(form.elements.method.value,'Gallery');
+ form.dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
+ assert.deepEqual(fixture.gallerySend.versionIds,['version-12','version-39']);
+ assert.equal(fixture.gallerySend.method,'Gallery');
+});
 test('image popup separates the full preview from file details without duplicating its title',async t=>{
  const {w,dialog}=await setup(t);assert.ok(dialog);
  const image=dialog.querySelector('.jd-selected-preview img');
