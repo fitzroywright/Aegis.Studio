@@ -31,6 +31,7 @@ export function createIntakeApi(env,readBody,json) {
     const row=galleryRow.get(id);
     if(row?.client_id!==client)return null;
     const gallery=JSON.parse(row.payload);
+    if(gallery.previewOnly&&env.PUBLIC_STUDIO_DEMO_PREVIEW_ENABLED!=='true')return null;
     if(staged)return !gallery.published && !gallery.revoked ? gallery : null;
     return galleryIsAvailable(gallery)?gallery:null;
   }
@@ -522,7 +523,11 @@ export function createIntakeApi(env,readBody,json) {
       json(res,201,{token});return true;
     }
     if(route==='/api/v1/galleries'&&method==='POST'){
-      authenticate(req,'gallery:publish');json(res,200,store.stageGallery(await input(req,1_000_000)));return true;
+      authenticate(req,'gallery:publish');
+      const gallery=await input(req,1_000_000);
+      if(gallery.previewOnly===true&&env.PUBLIC_STUDIO_DEMO_PREVIEW_ENABLED!=='true')
+        fail(403,'demo_preview_disabled','Studio demo preview is disabled.');
+      json(res,200,store.stageGallery(gallery));return true;
     }
     if(route==='/api/v1/gallery-selections'&&method==='GET'){
       authenticate(req,'gallery:selections:pull');json(res,200,store.gallerySelectionFeed(url.searchParams.get('cursor')||''));return true;
@@ -534,6 +539,7 @@ export function createIntakeApi(env,readBody,json) {
     const publication=route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/(publish|revoke)$/i);
     if(publication&&method==='POST'){
       authenticate(req,'gallery:publish');const publishedAtUtc=store.transaction(()=>{const row=store.db.prepare('SELECT payload FROM galleries WHERE id=?').get(publication[1]);if(!row)fail(404,'not_found','Gallery not found.');const p=JSON.parse(row.payload);
+        if(publication[2]==='publish'&&p.previewOnly)fail(409,'preview_only','Demo previews cannot be published.');
         if(publication[2]==='publish'&&p.items.some(x=>!store.db.prepare('SELECT 1 FROM media WHERE gallery_id=? AND id=?').get(p.id,x.versionId)))fail(409,'media_pending','All media must be stored before publishing.');
         if(publication[2]==='publish'&&env.PUBLIC_WATERMARK_PROCESSING_ENABLED==='true'&&
           p.items.some(x=>!store.db.prepare('SELECT 1 FROM gallery_previews WHERE gallery_id=? AND id=?').get(p.id,x.versionId)))

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Reflection;
 using System.Security.Claims;
 using Aegis.Studio.Web.Authentication;
@@ -256,6 +257,44 @@ public class FullDemoRegenerationTests
             long revision = (long)Scalar(ctx.Connection, "select workflow_revision from studio_jobs where id='de000000-0000-4000-0041-000000000201'")!;
             var result = workflow.Execute(job, new("approve-finished", revision, Guid.NewGuid()), reviewer);
             Assert.Equal("Ready for Delivery", result.GetProperty("stage").GetString());
+
+            var admin=new ClaimsPrincipal(new ClaimsIdentity(
+                [new("login_name","studio.admin"),new(ClaimTypes.Role,"Administrator")],"Demo"));
+            var galleryConfig=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+                { ["ClientGallery:Provider"]="Manifest" }).Build();
+            workflow=new WorkflowStore(ctx.Database,new(ctx.Database),new(ctx.Database),new ManifestClientGalleryPublisher(storage),galleryConfig);
+            var graduation=DemoClientGalleries.GraduationPortraits;
+            var corporate=DemoClientGalleries.CorporateEvent;
+            Assert.Equal("Anderson Family - Graduation Portraits",
+                WorkflowStore.Scalar(ctx.Connection,null,"select title from studio_jobs where id=$1",graduation));
+            Assert.Equal("Anderson Family - Corporate Event",
+                WorkflowStore.Scalar(ctx.Connection,null,"select title from studio_jobs where id=$1",corporate));
+            var awaitingSubmission=Guid.Parse("de100000-0000-4000-0093-000000000014");
+            WorkflowCommand CommandFor(Guid id,string action,string? method=null,string? reference=null) =>
+                new(action,(long)WorkflowStore.Scalar(ctx.Connection,null,"select workflow_revision from studio_jobs where id=$1",id)!,
+                    Guid.NewGuid(),Method:method,Reference:reference);
+            var snapshot=JsonSerializer.SerializeToElement(workflow.View(graduation,admin));
+            Assert.True(snapshot.GetProperty("canReview").GetBoolean());
+            Assert.Equal(0,snapshot.GetProperty("data").GetProperty("outstandingRoster").GetArrayLength());
+            Assert.NotEmpty(snapshot.GetProperty("data").GetProperty("sessions").EnumerateArray());
+            Assert.NotEmpty(snapshot.GetProperty("finishedSubmission").EnumerateArray());
+            Assert.Throws<UnauthorizedAccessException>(()=>workflow.Execute(graduation,CommandFor(graduation,"approve-finished"),Staff("demo.frontdesk")));
+            Assert.Equal("Ready for Delivery",workflow.Execute(graduation,CommandFor(graduation,"approve-finished"),admin).GetProperty("stage").GetString());
+            Assert.Equal("Active Production",JsonSerializer.SerializeToElement(workflow.View(awaitingSubmission,admin))
+                .GetProperty("data").GetProperty("stage").GetString());
+            Sql(ctx.Connection,"update studio_jobs set status='Ready for Delivery' where id=$1",awaitingSubmission);
+            var inconsistent=Assert.Throws<ArgumentException>(()=>workflow.Execute(awaitingSubmission,CommandFor(awaitingSubmission,"publish"),admin));
+            Assert.Contains("Approve a finished submission",inconsistent.Message);
+            var repair=CommandFor(awaitingSubmission,"recover-finished") with {Reason="Reconcile missing submission from a historical stage."};
+            Assert.Equal("Active Production",workflow.Execute(awaitingSubmission,repair,admin).GetProperty("stage").GetString());
+            Assert.Equal("Awaiting Approval",workflow.Execute(awaitingSubmission,CommandFor(awaitingSubmission,"submit-finished"),admin).GetProperty("stage").GetString());
+            var prepare=CommandFor(corporate,"publish");
+            workflow.Execute(corporate,prepare,admin);
+            Assert.Equal(prepare.OperationId,WorkflowStore.Scalar(ctx.Connection,null,
+                "select id from studio_workflow_publications where job_id=$1",corporate));
+            var premature=Assert.Throws<ArgumentException>(()=>workflow.Execute(corporate,CommandFor(corporate,"deliver"," gallery ","DEMO-RECEIPT"),admin));
+            Assert.Contains("notify the customer",premature.Message);
+
         }
         finally{Environment.SetEnvironmentVariable("AEGIS_STUDIO_DEMO_PHOTOS",previousPhotoRoot);if(Directory.Exists(photoRoot))Directory.Delete(photoRoot,true);}
     }

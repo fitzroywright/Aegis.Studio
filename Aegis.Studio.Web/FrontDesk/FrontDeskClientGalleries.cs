@@ -52,7 +52,8 @@ internal static class FrontDeskClientGalleries
                 var status = ConfirmStatus(g, website, statusAvailable);
                 return new { g.Id, g.JobId, g.JobTitle, title = website?.Title ?? g.JobTitle,
                     photoCount = website?.PhotoCount ?? g.PhotoCount, publishedAtUtc = website?.PublishedAtUtc ?? g.PublishedAtUtc,
-                    status, canPreview = status == "Ready to Publish" && website?.State == "Staged",
+                    status, canPreview = g.Status == "Ready to Publish" && website?.State == "Staged",
+                    canPublish = (g.Status is "Ready to Publish" or "Publication Failed") && (website?.State is "Staged" or "Published"),
                     isLive = status == "Published / Live" && website?.State == "Published" };
             });
             return Results.Ok(new { items, statusAvailable });
@@ -61,7 +62,7 @@ internal static class FrontDeskClientGalleries
             ClaimsPrincipal user, StudioDatabase db, JobAccessService access, IConfiguration config, StudioUnifiedMessaging router,
             StudioInAppMessageStore messages, StudioAddressBook book, CancellationToken ct) =>
         {
-            if (request.RequestId == Guid.Empty || request.Action is not ("open" or "preview" or "copy" or "email" or "whatsapp" or "instructions"))
+            if (request.RequestId == Guid.Empty || request.Action is not ("open" or "preview" or "copy" or "email" or "whatsapp" or "instructions" or "publish"))
                 return Results.BadRequest(new { error = "Choose a gallery action." });
             var gallery = Read(db, user, access, clientId, galleryId).SingleOrDefault() ?? throw new KeyNotFoundException();
             if (!CanCheckWebsite(gallery) || !GalleryPushWorker.CanPublish(db, galleryId))
@@ -69,6 +70,12 @@ internal static class FrontDeskClientGalleries
             var origin = new Uri(JobPhotoDelivery.GalleryUrl(config["PublicSite:WebBaseUrl"] ?? "https://web.bryanstudiosltd.com"));
             using var site = new PublicSiteClient(config);
             var website = (await WebsiteStatus(site, clientId, [galleryId], ct)).SingleOrDefault();
+            if (request.Action == "publish")
+            {
+                if (!await GalleryPushWorker.PublishReviewed(db, site, gallery.Id, WorkflowStore.Name(user), ct))
+                    return Results.Conflict(new { error = "The current approved gallery must be staged before publication." });
+                return Results.Ok(new { status = "Published" });
+            }
             bool staged = request.Action == "preview";
             var status = ConfirmStatus(gallery, website, true);
             if (staged ? status != "Ready to Publish" || website?.State != "Staged" : status != "Published / Live")
@@ -76,11 +83,9 @@ internal static class FrontDeskClientGalleries
 
             if (request.Action is "open" or "preview")
             {
-                var grant = await site.PostJson($"/api/v1/galleries/{galleryId:D}/staff-grant", new { clientId, staged }, ct);
-                string token = grant.GetProperty("token").GetString() ?? throw new JsonException();
-                if (token.Length != 64 || !token.All(Uri.IsHexDigit)) throw new JsonException();
+                string staffUrl = await StaffUrl(site, origin, clientId, galleryId, staged, ct);
                 Audit(db, gallery.JobId, gallery.Id, request, user);
-                return Results.Ok(new { url = new Uri(origin, $"/staff-gallery/{galleryId:D}/#grant={token}").AbsoluteUri });
+                return Results.Ok(new { url = staffUrl });
             }
 
             string url = new Uri(origin, $"/?gallery={galleryId:D}#galleries").AbsoluteUri;
@@ -111,7 +116,7 @@ internal static class FrontDeskClientGalleries
             var thread = messages.GetOrCreateScoped(user, "Job", gallery.JobId);
             var sent = await router.SendAsync(new UnifiedSendRequest(request.RequestId, thread.Id, subject, body, [clientId]),
                 new FormFileCollection(), user, ct);
-            Audit(db, gallery.JobId, gallery.Id, request, user);
+            if (sent.Status == "Queued") Audit(db, gallery.JobId, gallery.Id, request, user);
             return Results.Ok(new { sent.Status });
         });
     }
@@ -134,7 +139,7 @@ internal static class FrontDeskClientGalleries
                 (e.client_id is distinct from j.client_id or s.status<>'Approved' or j.status not in ('Ready for Delivery','Delivered','Completed'))) then 'Revoked'
               when s.status<>'Approved' then 'Awaiting Approval'
               when e.state='Published' then 'Published / Live'
-              when e.state='Failed' or e.last_error is not null then 'Publication Failed'
+              when e.state='Failed' then 'Publication Failed'
               when e.state='PendingReview' then 'Ready to Publish'
               else 'Preparing' end,
               coalesce(e.published_at_utc,case when e.state='Published' then e.updated_at_utc end),p.id is not null
@@ -172,6 +177,14 @@ internal static class FrontDeskClientGalleries
     internal static async Task<WebsiteGallery[]> WebsiteStatus(PublicSiteClient site, Guid clientId, Guid[] ids, CancellationToken ct) =>
         (await site.PostJson("/api/v1/galleries/status", new { clientId, ids }, ct))
             .Deserialize<WebsiteGallery[]>(JsonSerializerOptions.Web) ?? throw new JsonException();
+
+    internal static async Task<string> StaffUrl(PublicSiteClient site, Uri origin, Guid client, Guid gallery, bool staged, CancellationToken ct)
+    {
+        var grant = await site.PostJson($"/api/v1/galleries/{gallery:D}/staff-grant", new { clientId = client, staged }, ct);
+        string token = grant.GetProperty("token").GetString() ?? throw new JsonException();
+        if (token.Length != 64 || !token.All(Uri.IsHexDigit)) throw new JsonException();
+        return new Uri(origin,$"/staff-gallery/{gallery:D}/#grant={token}").AbsoluteUri;
+    }
 
     private static bool WebsiteUnavailable(Exception ex) => ex is HttpRequestException or OperationCanceledException
         or JsonException or InvalidOperationException or UriFormatException;

@@ -46,8 +46,10 @@ public static class CommercialEndpoints
                       and s.kind='Finished' and s.status='Approved'
                       and j.status in ('Ready for Delivery','Delivered','Completed')
                       and e.state in ('PendingReview','Published') then j.client_id end as "previewClientId",
-                    p.submission_id=(select latest.id from studio_workflow_submissions latest
-                      where latest.job_id=p.job_id and latest.kind='Finished' and latest.status='Approved'
+                    exists(select 1 from studio_operational_audit a where a.job_id=j.id
+                      and a.action='ClientGallery:email' and a.detail=p.id::text) as notified,
+                    s.status='Approved' and p.submission_id=(select latest.id from studio_workflow_submissions latest
+                      where latest.job_id=p.job_id and latest.kind='Finished'
                       order by latest.revision desc limit 1) as "isCurrent",
                     case when $2 and e.state='Published' and e.client_id=j.client_id and s.kind='Finished' and s.status='Approved'
                       and j.status in ('Ready for Delivery','Delivered','Completed') then
@@ -64,9 +66,24 @@ public static class CommercialEndpoints
                 """, jobId, canViewPhotos, inspectWorkspaces);
             return Results.Content((string)q.ExecuteScalar()!, "application/json");
         }).RequireAuthorization();
-        app.MapPost("/api/jobs/{jobId:guid}/media/publication",(Guid jobId,WorkflowCommand request,ClaimsPrincipal user,WorkflowStore workflow)=>Run(()=>
+        app.MapPost("/api/jobs/{jobId:guid}/media/demo-gallery-preview", async (Guid jobId, ClaimsPrincipal user,
+            StudioDatabase database, IConfiguration config, IWebHostEnvironment environment, HttpContext context) =>
+        {
+            if (!DemoClientGalleries.PreviewEnabled(config,environment)) return Results.NotFound();
+            context.Response.Headers.CacheControl = "no-store";
+            try { return Results.Ok(new { url = await DemoClientGalleries.Preview(database,config,jobId,user,context.RequestAborted) }); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested &&
+                ex is HttpRequestException or OperationCanceledException or ArgumentException or InvalidOperationException or JsonException)
+            {
+                return Results.Json(new { error = "The reference site could not open the demo preview. Check the demo preview settings and gallery integration." }, statusCode:502);
+            }
+        }).RequireAuthorization(policy => policy.RequireRole(StudioRoleNames.Administrator));
+        app.MapPost("/api/jobs/{jobId:guid}/media/publication",(Guid jobId,WorkflowCommand request,ClaimsPrincipal user,WorkflowStore workflow,IConfiguration configuration)=>Run(()=>
         {
             if(request.Action!="publish")throw new ArgumentException("Choose publication.");
+            if(!configuration.GetValue<bool>("PublicSite:GalleryPushEnabled"))
+                throw new InvalidOperationException("Enable Public Site gallery transfer before preparing this publication.");
             return Results.Ok(workflow.Execute(jobId,request,user));
         })).RequireAuthorization();
         app.MapGet("/api/commercial/templates/{kind}", (string kind, StudioDatabase database) => Results.Ok(new CommercialTemplateStore(database).List(kind))).RequireAuthorization();

@@ -72,92 +72,174 @@
     }catch(error){status.textContent=error.message;button.disabled=false;button.textContent='Retry same request';}
    };
   }
-  function openClientGallery(job,canSend,current){
-   const endpoint=`/api/jobs/${job.id}/media/publication`;
-   const dialog=studioDialog('Client Gallery',`<div class="studio-compact-form">
-    <div class="studio-dialog-context"><strong>${escape(job.title)} · ${escape(job.clientName||'Client')}</strong></div>
-    <p role="status" data-publication-status>Loading gallery status…</p>
+  function mountFinishedWork(host,job,current,view=null){
+   const base=`/api/jobs/${job.id}`;
+   const endpoint=base+'/media/publication';
+   const live=()=>host.isConnected&&current();
+   let pollTimer, publication, pending={}, operationId, previousRevision, tracking=false;
+   const post=(url,body)=>json(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   host.innerHTML=`<div class="studio-compact-form">
+    <p role="status" data-publication-status>Loading finished work…</p>
     <progress aria-label="Gallery preparation progress" data-publication-progress hidden></progress>
+    <div data-finished-content></div>
+    <div class="dialog-actions" data-finished-actions></div>
+    <form class="studio-compact-form" data-finished-form hidden></form>
     <p role="alert" data-publication-error></p>
-    <div class="dialog-actions"><button type="button" class="action" data-publication-refresh>Refresh status</button>
-    <button type="button" class="primary" data-publication-stage hidden>Prepare Client Gallery</button>
-    <button type="button" class="action" data-publication-preview hidden>Preview Gallery</button>
-    <button type="button" class="primary" data-publication-send hidden>Send Gallery Link</button></div>
-   </div>`,{size:'form'});
-   const status=dialog.querySelector('[data-publication-status]'),error=dialog.querySelector('[data-publication-error]');
-   const progress=dialog.querySelector('[data-publication-progress]');
-   const refresh=dialog.querySelector('[data-publication-refresh]'),stage=dialog.querySelector('[data-publication-stage]'),send=dialog.querySelector('[data-publication-send]');
-   const preview=dialog.querySelector('[data-publication-preview]');
-   const live=()=>dialog.open&&current();
-   let workflow,publication,operationId,pollTimer,tracking=false;
-   dialog.addEventListener('close',()=>clearTimeout(pollTimer),{once:true});
-   async function load(checkWorkflow){
-    clearTimeout(pollTimer);
-    refresh.disabled=true;stage.hidden=true;preview.hidden=true;send.hidden=true;error.textContent='';
-    try{
-     const [summary,publications]=await Promise.all([
-      checkWorkflow?json(`/api/jobs/${job.id}/workflow`):workflow,
-      json(endpoint+'s')
-     ]);
-     if(!live())return;
-     if(workflow?.revision!==summary.revision)operationId=null;
-     workflow=summary;
-     publication=publications.find(item=>item.isCurrent);
-     const ready=workflow.actions?.includes('publish');
-     const configured=workflow.galleryProvider==='Manifest'&&workflow.galleryPushEnabled;
-     stage.hidden=Boolean(publication)||!ready||!configured;
-     preview.hidden=!publication?.previewClientId;
-     preview.textContent=publication?.state==='Published'?'Open Gallery':'Preview Gallery';
-     send.hidden=!canSend||publication?.state!=='Published'||!publication.photos?.length;
-     tracking=publication?.state==='Pending'||publication?.state==='Failed';
-     const labels={Pending:'Transferring the gallery to the reference site.',Failed:'The transfer hit a problem. Waiting for Studio to retry.',PendingReview:'Ready for Front Desk to publish. Open Front Desk → Client Galleries.',Published:'Published on the reference site.',Revoked:'Gallery access was revoked.'};
-     const message=publication?(labels[publication.state]||'Gallery publication status is unavailable.'):ready
-      ? configured?'Prepare the approved photographs for Front Desk to review and publish.':'The gallery provider and public-site transfer need to be enabled in Studio.'
-      : 'Gallery preparation requires approved finished photographs and publication permission.';
-     if(status.textContent!==message)status.textContent=message;
-    }catch(problem){
-     if(live()){
-      const message=tracking?'Unable to check gallery status. Studio will check again.':'Gallery status unavailable.';
-      if(status.textContent!==message)status.textContent=message;
-      if(!tracking)error.textContent=problem.message;
+   </div>`;
+   const status=host.querySelector('[data-publication-status]'),error=host.querySelector('[data-publication-error]');
+   const content=host.querySelector('[data-finished-content]'),actions=host.querySelector('[data-finished-actions]');
+   const form=host.querySelector('[data-finished-form]');
+   const progress=host.querySelector('[data-publication-progress]');
+   function button(label,run,primary=false){
+    const control=document.createElement('button');
+    control.type='button';control.className=primary?'primary':'action';control.textContent=label;
+    control.onclick=async()=>{control.disabled=true;error.textContent='';try{await run();}catch(problem){error.textContent=problem.message;}finally{control.disabled=false;}};
+    actions.append(control);
+   }
+   async function command(fields,holder=pending){
+    await root.StudioWorkflow.command(job.id,fields,holder,view.data.revision);
+    pending={};form.hidden=true;
+    await load();
+   }
+   function enter(label,fields,run){
+    form.innerHTML=fields+`<button type="submit" class="primary">${label}</button>`;
+    form.hidden=false;form.querySelector('input,textarea,select')?.focus();
+    form.onsubmit=async event=>{
+     event.preventDefault();const save=form.querySelector('[type=submit]');save.disabled=true;error.textContent='';
+     try{await run(new FormData(form));}catch(problem){error.textContent=problem.message;}finally{save.disabled=false;}
+    };
+   }
+   function review(){
+    const stage=view.data.stage;
+    if(view.productionBlocker)status.textContent=view.productionBlocker;
+    else if(stage==='Awaiting Approval')status.textContent=view.finishedSubmission?.length
+     ? `Review ${view.finishedSubmission.length} submitted photographs.`
+     : 'Viewing the submitted photographs requires job attachment access.';
+    else status.textContent=view.canReview?'Submit the current production output for quality review.':'A Production Manager or Studio Administrator can submit finished work.';
+    if(view.finishedSubmission?.length){
+     const entries=view.finishedSubmission;
+     content.innerHTML=`<ul>${entries.slice(0,20).map((photo,index)=>`<li><a href="${base}/versions/by-id/${escape(photo.versionId)}/preview" target="_blank" rel="noopener">Submitted photograph ${index+1}</a></li>`).join('')}</ul>`;
+     if(entries.length>20){
+      const details=document.createElement('details');
+      details.innerHTML=`<summary>Show remaining photographs</summary><ol start="21">${entries.slice(20).map(photo=>`<li><a href="${base}/versions/by-id/${escape(photo.versionId)}/preview" target="_blank" rel="noopener">Submitted photograph</a></li>`).join('')}</ol>`;
+      content.append(details);
      }
-    }finally{
-     if(live()){
-      progress.hidden=!tracking;
-      refresh.hidden=tracking;
-      refresh.disabled=false;
-      if(tracking)pollTimer=setTimeout(()=>{if(live())void load(false);},5_000);
-     }
+    }
+    if(stage==='Active Production'&&view.canReview&&!view.productionBlocker)
+     button('Submit Finished Work',()=>command({action:'submit-finished'}),true);
+    if(stage==='Awaiting Approval'&&view.canReview){
+     if(view.finishedSubmission&&!view.productionBlocker)button('Approve Finished Work',()=>command({action:'approve-finished'}),true);
+     if(!view.canRecover)button('Request Rework',()=>enter('Request Rework','<label>Required corrections<textarea name="reason" required maxlength="4000"></textarea></label>',data=>command({action:'request-changes',reason:data.get('reason')})));
+    }else if(stage==='Awaiting Approval'&&view.finishedSubmission){
+     content.insertAdjacentHTML('beforeend','<p>A Production Manager or Studio Administrator with job edit access can approve or request rework.</p>');
     }
    }
-   preview.onclick=()=>frontDeskOpenGallery(publication.previewClientId,publication.id,publication.state==='Published'?'open':'preview').catch(problem=>{error.textContent=problem.message;});
-   refresh.onclick=()=>load(true);
-   stage.onclick=async()=>{
-    const previousStatus=status.textContent;
-    stage.disabled=true;refresh.disabled=true;error.textContent='';
-    status.textContent='Preparing the approved photographs…';
-    progress.hidden=false;
-    try{
+   function delivery(){
+    const digital=publication?.state==='Published'&&publication.notified;
+    const requirements=(view.data.deliveryRequirements||[]).filter(d=>d.required&&!d.waived&&!d.delivered_at_utc);
+    const requiresGallery=requirements.some(d=>d.required_method==='Gallery');
+    enter('Record Delivery',`<label>Method<select name="method">${digital?'<option>Gallery</option>':''}${requiresGallery?'':'<option>Collection</option><option>Courier</option>'}</select></label>
+     <label>Receipt or delivery reference<input name="reference" required></label>
+     ${requirements.map(d=>`<label><input type="checkbox" name="delivered" value="${escape(d.id)}" required> Confirm delivery of ${escape(d.title)}</label>`).join('')}`,async data=>{
+     await command({action:'deliver',method:data.get('method'),reference:data.get('reference'),deliveryRequirementIds:data.getAll('delivered')});
+    });
+   }
+   async function gallery(){
+    const [summary,publications]=await Promise.all([json(base+'/workflow'),json(endpoint+'s')]);
+    if(!live())return;
+    publication=publications.find(item=>item.isCurrent);
+    const state=publication?.state;
+    const configured=summary.galleryProvider==='Manifest'&&summary.galleryPushEnabled;
+    const canPrepare=summary.actions?.includes('publish');
+    const messages={Pending:'Transferring the approved gallery to the reference site.',
+     Failed:'Gallery transfer failed. Studio will retry. If this persists, check Public Site credentials and stored media.',
+     PendingReview:'The approved gallery is ready for preview and publication.',
+     Published:publication?.notified?'Gallery live. Customer notification queued.':'Gallery live. Notify the customer before recording digital delivery.',
+     Revoked:'Gallery access was revoked. Contact a Studio Administrator to review this publication.'};
+    status.textContent=view.productionBlocker||messages[state]||(canPrepare
+     ? configured?'Prepare the approved photographs for review on the reference site.':'Enable the Manifest provider and Public Site gallery transfer in Studio.'
+     : 'Gallery preparation requires quality approval and permission to prepare the gallery.');
+    if(!publication&&canPrepare&&configured&&!view.productionBlocker)button('Prepare Client Gallery',async()=>{
      operationId??=crypto.randomUUID();
-     await json(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'publish',expectedRevision:workflow.revision,operationId})});
-     if(live()){tracking=true;await load(false);}
-    }catch(problem){
-     if(live()){
-      status.textContent=previousStatus;
-      progress.hidden=true;
-      error.textContent=problem.message;
+     status.textContent='Preparing approved photographs…';
+     await post(endpoint,{action:'publish',expectedRevision:summary.revision,operationId});
+     root.StudioNextActions?.changed();
+     await load();
+    },true);
+    if(publication?.previewClientId){
+     const client=publication.previewClientId;
+     if(state==='PendingReview'){
+      button('Preview Gallery',()=>frontDeskOpenGallery(client,publication.id,'preview'));
+      button('Publish Gallery',async()=>{
+       await frontDeskGalleryAction(client,publication.id,'publish');
+       root.StudioNextActions?.changed();await load();
+      },true);
      }
+     if(state==='Published'){
+      button('View Live Gallery',()=>frontDeskOpenGallery(client,publication.id,'open'));
+      if(!publication.notified)button('Notify Customer',()=>enter('Queue Email','<p>Send the private gallery sign-in link to the client’s saved email address.</p>',async()=>{
+       const id=publication.id;
+       pending.notification??=crypto.randomUUID();
+       const result=await frontDeskGalleryAction(client,id,'email',pending.notification);
+       if(result.status!=='Queued')throw Error('Studio could not queue the email. Check the client’s address and Job Messages.');
+       delete pending.notification;
+       form.hidden=true;root.StudioNextActions?.changed();await load();
+      }),true);
+     }
+    }else if(state==='PendingReview'||state==='Published'){
+     content.textContent='Preview, publication and customer notification require Front Desk or Studio Administrator access to the client and job.';
     }
-    finally{if(live()){stage.disabled=false;refresh.disabled=false;}}
-   };
-   send.onclick=()=>sendClientPhotos(job,publication.photos,message=>{if(live())status.textContent=message;},true);
-   void load(true);
+    const requiresGallery=view.data.deliveryRequirements?.some(d=>d.required_method==='Gallery'&&!d.delivered_at_utc&&!d.waived);
+    if(view.canDeliver&&view.data.stage==='Ready for Delivery'&&!view.productionBlocker&&(!requiresGallery||publication?.notified))
+     button(publication?.notified?'Record Delivery':'Record Physical Delivery',delivery,Boolean(publication?.notified));
+    const wasTracking=tracking;
+    tracking=state==='Pending'||state==='Failed';
+    if(wasTracking!==tracking||state==='PendingReview')root.StudioNextActions?.changed();
+    if(tracking)schedulePoll();
+   }
+   function schedulePoll(){
+    progress.hidden=false;
+    pollTimer=setTimeout(()=>{if(live())void load();},5000);
+   }
+   async function load(){
+    clearTimeout(pollTimer);
+    try{
+     view=await json(base+'/connected-workflow');
+     if(!live())return;
+     if(previousRevision!==view.data.revision){operationId=null;previousRevision=view.data.revision;}
+     actions.replaceChildren();content.replaceChildren();progress.hidden=true;
+     if(['Active Production','Awaiting Approval'].includes(view.data.stage))review();
+     else await gallery();
+     if(view.canRecover)button('Return to Production',()=>enter('Return to Production',
+      '<label>Recovery reason<textarea name="reason" required maxlength="4000"></textarea></label>',
+      data=>command({action:'recover-finished',reason:data.get('reason')})));
+     if(view.canDemoPreview&&!publication?.previewClientId)
+      button('Open Demo Preview',()=>openGalleryTab(()=>post(base+'/media/demo-gallery-preview',{})));
+     if(!actions.childElementCount)button('Refresh Status',load);
+    }catch(problem){
+     if(!live())return;
+     status.textContent=tracking?'Gallery status is temporarily unavailable. Studio will retry.':'Finished work status is unavailable.';
+     error.textContent=problem.message;actions.replaceChildren();
+     if(tracking)schedulePoll();else button('Retry',load);
+    }
+   }
+   void load();
+   return ()=>clearTimeout(pollTimer);
+  }
+  function openClientGallery(job,current){
+   const dialog=studioDialog('Client Gallery','<section data-finished-work></section>',{size:'form'});
+   const dispose=mountFinishedWork(dialog.querySelector('[data-finished-work]'),job,()=>dialog.open&&current());
+   dialog.addEventListener('close',dispose,{once:true});
    return dialog;
   }
   async function managePhotoLinks(job){
    const dialog=studioDialog('Photo download links','<div data-photo-links></div>');
    const host=dialog.querySelector('[data-photo-links]');
    const endpoint=`/api/messages/jobs/${job.id}/photo-links`;
+   function schedulePoll(){
+    progress.hidden=false;
+    pollTimer=setTimeout(()=>{if(live())void load();},5000);
+   }
    async function load(){
     try{
      const items=await json(endpoint);host.replaceChildren();
@@ -357,7 +439,7 @@
  }
  async function media(job,host,selectedHost,isCurrent,onCounts){
   let disposed=false,request=0,selectedId='',data=null,canEdit=false,uploading=false,list=false;
-  let pendingBatch=null,photoDialog=null,selectionDialog=null,publicationDialog=null,canSendGallery=false;const favourites=new Set(),selected=new Set();
+  let pendingBatch=null,photoDialog=null,selectionDialog=null,publicationDialog=null;const favourites=new Set(),selected=new Set();
   let collection='',subject='',assetId='',after='',page=1,mediaSearch='';const previous=[];
   const focus=root.studioMediaFocus?.jobId===job.id?root.studioMediaFocus:root.studioMediaPage?.[job.id];
   if(focus){subject=focus.subjectId||'';assetId=focus.assetId||'';root.studioMediaFocus=null;}
@@ -405,7 +487,7 @@
     host.querySelector('.jd-gallery-actions[aria-label="Job actions"]').append(tasks);
    }
    host.querySelector('[data-open-gallery]').onclick=()=>openPreview();
-   host.querySelector('[data-client-gallery]').onclick=()=>{publicationDialog?.close();publicationDialog=openClientGallery(job,canSendGallery,current);};
+   host.querySelector('[data-client-gallery]').onclick=()=>{publicationDialog?.close();publicationDialog=openClientGallery(job,current);};
    host.querySelector('[data-collection]').value=collection;
    host.querySelector('[data-collection]').onchange=e=>change({collection:e.target.value});
    const subjectControl=host.querySelector('[data-job-subject]');
@@ -468,7 +550,7 @@
     if((access.permissions||access).viewAttachments===false){restrict();return;}
     const snapshot=await json(`/api/jobs/${job.id}/media?${q}`);
     if(!current()||version!==request)return;
-    data=snapshot;canEdit=!!(access.permissions||access).manageProduction;canSendGallery=canEdit&&!!(access.permissions||access).replyRequester;draw();
+    data=snapshot;canEdit=!!(access.permissions||access).manageProduction;draw();
     const counts=Object.values(data.collectionCounts||{});onCounts(counts.length?counts.reduce((a,b)=>a+Number(b),0):data.totalAssets??data.assets.length,data.totalSubjects??data.subjects.length,access.permissions||access);
    }catch(error){if(current()&&version===request){if(error?.status===403){restrict();return;}host.innerHTML='<p role="alert"></p><button type="button" class="jd-save">Retry</button>';host.querySelector('p').textContent=error.message;host.querySelector('button').onclick=load;}}
    finally{if(current()&&version===request)host.removeAttribute('aria-busy');}
@@ -512,7 +594,7 @@
   host.studioJobMedia?.dispose();host.studioJobMedia=controller;
   await load();return controller;
  }
- root.StudioJobDetails={media,openGallery,workflowAction,stageAge};
+ root.StudioJobDetails={media,openGallery,openClientGallery,mountFinishedWork,workflowAction,stageAge};
 })(window);
 
 

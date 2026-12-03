@@ -32,6 +32,7 @@ public static class JobLifecycleEndpoints
             var canPublish=status=="Ready for Delivery" && (view.GetProperty("canFrontDesk").GetBoolean()
                 || view.GetProperty("canManage").GetBoolean() || view.GetProperty("canReview").GetBoolean());
             return Results.Ok(new{
+                productionBlocker=view.GetProperty("productionBlocker"),
                 status,revision=data.GetProperty("revision").GetInt64(),
                 actions=canPublish?new[]{"publish"}:Array.Empty<string>(),
                 galleryProvider=configuration["ClientGallery:Provider"]??"Unconfigured",

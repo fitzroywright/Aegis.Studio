@@ -36,55 +36,59 @@ async function setup(t,readOnly=false,configure){
  tile.dispatchEvent(new w.MouseEvent('dblclick',{bubbles:true}));
  return {w,fixture,tile,dialog:w.document.querySelector('dialog.jd-photo-viewer')};
 }
-test('Job Client Gallery tracks transfer through readiness and sends the exact published selection',async t=>{
- const {w,fixture}=require('./job-detail-fixture.cjs').environment(t);
- const polls=trackGalleryPolls(w);
- let state,offline=false;
- const photos=[{approvedVersionId:'version-12',fileName:'First.jpg'},{approvedVersionId:'version-39',fileName:'Last.jpg'}];
- const json=w.json;
+test('Job Client Gallery prepares, previews, publishes and notifies through the client action endpoint',async t=>{
+ const {w}=require('./job-detail-fixture.cjs').environment(t);
+ const polls=trackGalleryPolls(w),json=w.json;
+ let state,offline=false,notified=false;
+ const opened=[],requested=[];
+ w.openGalleryTab=async get=>opened.push((await get()).url);
+ w.frontDeskOpenGallery=async(client,id,action)=>opened.push((await w.frontDeskGalleryAction(client,id,action)).url);
+ w.frontDeskGalleryAction=async(client,id,action)=>{
+  assert.equal(client,'client');assert.equal(id,'gallery');requested.push(action);
+  if(action==='preview')return{url:'https://reference.test/staff-gallery/gallery/'};
+  if(action==='publish')state='Published';
+  if(action==='email')notified=true;
+  return{status:'Queued'};
+ };
  w.json=async(url,options)=>{
-  if(url==='/api/jobs/job/access')return{permissions:{manageProduction:true,replyRequester:true,viewAttachments:true}};
+  if(url==='/api/jobs/job/connected-workflow')return{data:{stage:'Ready for Delivery',revision:9},canDeliver:true};
   if(url==='/api/jobs/job/workflow')return{revision:9,actions:['publish'],galleryProvider:'Manifest',galleryPushEnabled:true};
   if(url==='/api/jobs/job/media/publications'){
    if(offline)throw Error('Network unavailable');
-   return state?[{isCurrent:true,state,photos:state==='Published'?photos:[]}]:[];
+   return state?[{id:'gallery',isCurrent:true,state,previewClientId:['PendingReview','Published'].includes(state)?'client':null,notified}]:[];
   }
   if(url==='/api/jobs/job/media/publication'){
    const request=JSON.parse(options.body);
    assert.equal(request.action,'publish');assert.equal(request.expectedRevision,9);assert.ok(request.operationId);
    state='Pending';return{};
   }
-  if(url==='/api/messages/jobs/job/send-photos'){
-   fixture.gallerySend=JSON.parse(options.body);return{status:'Queued'};
-  }
   return json(url,options);
  };
  await w.openWorkspaceJob('job');await settle();
  w.document.querySelector('[data-client-gallery]').click();await settle();
- const stage=w.document.querySelector('[data-publication-stage]');
- const send=w.document.querySelector('[data-publication-send]');
  const progress=w.document.querySelector('[data-publication-progress]');
- const refresh=w.document.querySelector('[data-publication-refresh]');
- assert.equal(stage.hidden,false);assert.equal(send.hidden,true);
- stage.click();await settle();
- assert.match(w.document.querySelector('[data-publication-status]').textContent,/Transferring the gallery/);
+ const dialog=progress.closest('dialog');
+ const button=label=>[...dialog.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+ const status=()=>dialog.querySelector('[data-publication-status]').textContent;
+ assert.ok(button('Prepare Client Gallery'));assert.equal(button('Notify Customer'),undefined);
+ button('Prepare Client Gallery').click();await settle();
+ assert.match(status(),/Transferring the approved gallery/);
  assert.equal(progress.hidden,false);assert.equal(progress.hasAttribute('value'),false);
- assert.equal(refresh.hidden,true);
  offline=true;await polls.runNext();
- assert.match(w.document.querySelector('[data-publication-status]').textContent,/will check again/);
+ assert.match(status(),/Studio will retry/);
  offline=false;state='Failed';await polls.runNext();
- assert.match(w.document.querySelector('[data-publication-status]').textContent,/Waiting for Studio to retry/);
+ assert.match(status(),/Gallery transfer failed/);
  state='PendingReview';await polls.runNext();
- assert.match(w.document.querySelector('[data-publication-status]').textContent,/Ready for Front Desk/);
+ assert.match(status(),/ready for preview and publication/);
  assert.equal(progress.hidden,true);assert.equal(polls.count,0);
- assert.equal(stage.hidden,true);assert.equal(send.hidden,true);
- state='Published';refresh.click();await settle();
- assert.equal(send.hidden,false);send.click();
- const form=w.document.querySelector('dialog select[name="method"]').closest('form');
- assert.equal(form.elements.method.value,'Gallery');
- form.dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
- assert.deepEqual(fixture.gallerySend.versionIds,['version-12','version-39']);
- assert.equal(fixture.gallerySend.method,'Gallery');
+ button('Preview Gallery').click();await settle();
+ assert.deepEqual(opened,['https://reference.test/staff-gallery/gallery/']);
+ button('Publish Gallery').click();await settle();
+ assert.ok(button('View Live Gallery'));
+ button('Notify Customer').click();
+ dialog.querySelector('[data-finished-form]').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
+ assert.deepEqual(requested,['preview','publish','email']);
+ assert.ok(button('Record Delivery'));
 });
 test('Closing Client Gallery stops transfer checks',async t=>{
  const {w}=require('./job-detail-fixture.cjs').environment(t);

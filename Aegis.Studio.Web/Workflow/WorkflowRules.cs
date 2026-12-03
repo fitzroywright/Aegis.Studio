@@ -46,6 +46,7 @@ public static class WorkflowRules
         ("Awaiting Production Review","accept-source")=>"Active Production", ("Active Production","submit-finished")=>"Awaiting Approval",
         ("Awaiting Approval","approve-finished")=>"Ready for Delivery", ("Awaiting Production Review","request-changes")=>"Changes Requested",
         ("Awaiting Approval","request-changes")=>"Changes Requested", ("Changes Requested","resume-production") when correction=="Production"=>"Active Production",
+        ("Awaiting Approval" or "Ready for Delivery","recover-finished")=>"Active Production",
         ("Ready for Delivery","deliver")=>"Delivered", ("Delivered","close")=>"Completed",
         (_,"cancel") when !Inactive(stage)=>"Cancelled",
         _=>throw new ArgumentException("This action is unavailable at the current stage. Refresh the Job.")

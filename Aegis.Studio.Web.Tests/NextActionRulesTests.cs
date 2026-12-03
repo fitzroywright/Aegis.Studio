@@ -28,11 +28,22 @@ public sealed class NextActionRulesTests
     [InlineData("Awaiting Scheduling","schedule")]
     [InlineData("Scheduled","shoot")]
     [InlineData("Awaiting Production Review","review")]
-    [InlineData("Awaiting Approval","approve")]
-    [InlineData("Ready for Delivery","deliver")]
     [InlineData("Delivered","close")]
     public void LifecycleActionOpensExistingControls(string stage,string expected)
     {var action=NextActionRules.Job(Facts(stage))!;Assert.Equal(expected,action.Key);Assert.Equal("workflow",action.Route);Assert.NotNull(action.Selector);}
+    [Theory]
+    [InlineData("Awaiting Approval",null,false,"approve")]
+    [InlineData("Ready for Delivery",null,false,"prepare-gallery")]
+    [InlineData("Ready for Delivery","PendingReview",false,"publish-gallery")]
+    [InlineData("Ready for Delivery","Published",false,"notify-gallery")]
+    [InlineData("Ready for Delivery","Published",true,"deliver-gallery")]
+    public void FinishedWorkActionsUseActualPublicationState(string stage,string? state,bool notified,string expected)
+    {
+        var action=NextActionRules.Job(Facts(stage) with{GalleryState=state,GalleryNotified=notified,Owner=null})!;
+        Assert.Equal(expected,action.Key);
+        Assert.Equal("finished-work",action.Route);
+    }
+
     [Fact] public void UploadedUnclassifiedMediaOpensTheMediaInsteadOfAdvancingTheJob()
     {
         var action=NextActionRules.Job(Facts("Awaiting Upload") with{Unclassified=23})!;

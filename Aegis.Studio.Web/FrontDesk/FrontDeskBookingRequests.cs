@@ -592,6 +592,7 @@ public static class FrontDeskBookingRequestEndpoints
                     return Results.Conflict(new{error="This gallery is no longer approved for this client. Review the current publication in Studio."});
                 return Results.Ok(new{published=true,galleryId});
             }
+            catch(ArgumentException ex) { return Results.Conflict(new {error=ex.Message}); }
             catch(Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException && !ct.IsCancellationRequested)
             {
                 return Results.Json(new{error="The Public Site could not publish the gallery. Check that all gallery media is staged, then retry."},statusCode:502);

@@ -356,7 +356,7 @@ export class IntakeStore {
   }
   stageGallery(p) {
     if(!/^[0-9a-f-]{36}$/i.test(p.id)||!/^[0-9a-f-]{36}$/i.test(p.clientId)||!p.title||!Array.isArray(p.items)||!p.items.length||p.items.length>10000||p.items.some(x=>!x||!/^[0-9a-f-]{36}$/i.test(x.versionId)||typeof x.fileName!=='string')||new Set(p.items.map(x=>x.versionId)).size!==p.items.length)fail(400,'invalid_gallery','Unique gallery versions, client ID and title required.');
-    const normalize=value=>({id:value.id,clientId:value.clientId,title:value.title,finalDeliveryAvailable:value.finalDeliveryAvailable===true,items:value.items.map(x=>({versionId:x.versionId,fileName:x.fileName})).sort((a,b)=>a.versionId.localeCompare(b.versionId))});
+    const normalize=value=>({id:value.id,clientId:value.clientId,title:value.title,finalDeliveryAvailable:value.finalDeliveryAvailable===true,previewOnly:value.previewOnly===true,items:value.items.map(x=>({versionId:x.versionId,fileName:x.fileName})).sort((a,b)=>a.versionId.localeCompare(b.versionId))});
     const payload=normalize(p);
     return this.transaction(()=>{
       const old=this.db.prepare('SELECT payload FROM galleries WHERE id=?').get(p.id);

@@ -17,6 +17,9 @@ public sealed class NextActionPersistenceTests
     {
         WorkflowSchema.Ensure(ctx.Database);new GlobalOperationalRoleStore(ctx.Database).EnsureSchema();
         new FrontDeskBookingRequestStore(ctx.Database).EnsureSchema();new StudioQuoteStore(ctx.Database).Migrate();new StudioEmployeeDirectoryStore(ctx.Database).EnsureSchema();
+        Sql(ctx.Connection,"create table studio_job_fulfillment(operation_id uuid primary key,job_id uuid not null references studio_jobs(id))");
+        new Aegis.Studio.Web.Reminders.ClientReminderStore(ctx.Database,new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),[]).EnsureSchema();
+        Aegis.Studio.Web.Intake.IntakeSchema.Ensure(ctx.Database);
         NextActionStore.EnsureSchema(ctx.Database);NextActionStore.EnsureSchema(ctx.Database);
         Sql(ctx.Connection,"alter table studio_conversations add column if not exists client_id uuid");
         Guid client=Guid.NewGuid();Sql(ctx.Connection,"insert into studio_clients(id,display_name,updated_at_utc) values($1,'Client',now())",client);

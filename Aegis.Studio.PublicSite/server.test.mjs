@@ -482,3 +482,22 @@ test('staff opens the real proof gallery with a single-use, read-only grant scop
  assert.equal((await status()).state,'Revoked');
  assert.equal((await read(staff+'api',liveSession)).status,401);
 });
+
+
+test('demo-only gallery preview cannot be promoted to a customer publication',async t=>{
+ const secret='test-demo-gallery-publisher-at-least-32-characters';
+ const origin=await fixture(t,{PUBLIC_STUDIO_DEMO_PREVIEW_ENABLED:'true',PUBLIC_WATERMARK_PROCESSING_ENABLED:'true',
+  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'publisher',secret,scopes:['gallery:publish']}])});
+ const id='40000000-0000-4000-8000-000000000011',clientId='50000000-0000-4000-8000-000000000011',versionId='60000000-0000-4000-8000-000000000011';
+ const auth={Authorization:'Bearer '+secret,'Content-Type':'application/json'};
+ const api='/api/v1/galleries';
+ const post=(path,body)=>fetch(origin+path,{method:'POST',headers:auth,body:JSON.stringify(body)});
+ const metadata={id,clientId,title:'Demo-only proofs',items:[{versionId,fileName:'demo.png'}],previewOnly:true};
+ assert.equal((await post(api,metadata)).status,200);
+ const image=await sharp({create:{width:160,height:160,channels:3,background:'#cdf'}}).png().toBuffer();
+ assert.equal((await fetch(origin+api+'/'+id+'/media/'+versionId,{method:'PUT',headers:{...auth,'Content-Type':'image/png'},body:image})).status,200);
+ assert.equal((await post(api+'/'+id+'/staff-grant',{clientId,staged:true})).status,201);
+ assert.equal((await post(api+'/'+id+'/staff-grant',{clientId,staged:false})).status,404);
+ assert.equal((await post(api,{...metadata,previewOnly:false})).status,409);
+ assert.equal((await post(api+'/'+id+'/publish',{})).status,409);
+});

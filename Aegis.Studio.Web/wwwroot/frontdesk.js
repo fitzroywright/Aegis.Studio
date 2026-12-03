@@ -631,12 +631,15 @@ function frontDeskGalleryAction(clientId,galleryId,action,requestId=crypto.rando
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,requestId})
     });
 }
-async function frontDeskOpenGallery(clientId,galleryId,action){
+function frontDeskOpenGallery(clientId,galleryId,action){
+    return openGalleryTab(()=>frontDeskGalleryAction(clientId,galleryId,action));
+}
+async function openGalleryTab(getUrl){
     const tab=window.open('about:blank','_blank');
     if(!tab)throw Error('Allow pop-ups to open the gallery.');
     tab.opener=null;
     try{
-        const {url}=await frontDeskGalleryAction(clientId,galleryId,action);
+        const {url}=await getUrl();
         tab.location.replace(url);
     }catch(error){tab.close();throw error;}
 }
@@ -661,8 +664,11 @@ function bindFrontDeskClientGalleries(host,clientId,all=false){
             if(next===snapshot||busy)return;
             snapshot=next;
             if(viewAll)viewAll.hidden=items.length<2;
-            list.innerHTML=(all?items:items.slice(0,1)).map(g=>{
-                const actions=g.isLive?frontDeskGalleryActions:g.canPreview?[['preview','Preview Gallery']]:[];
+            const staged=items.find(g=>g.canPublish);
+            const live=items.find(g=>g.isLive);
+            const visible=all?items:(staged&&live?[staged,live]:[staged||live||items[0]].filter(Boolean));
+            list.innerHTML=visible.map(g=>{
+                const actions=g.isLive?frontDeskGalleryActions:[...(g.canPreview?[['preview','Preview Gallery']]:[]),...(g.canPublish?[['publish','Publish Gallery']]:[])];
                 return `<article><div class="fd-context-title"><strong>${esc(g.title)}</strong>${frontDeskStatusPill(g.status)}</div>
                   <p class="fd-context-reference">Job · ${esc(g.jobTitle)} · ${g.photoCount} ${g.photoCount===1?'photograph':'photographs'}</p>
                   <p class="fd-context-reference">Published · ${g.publishedAtUtc?frontDeskReceivedMarkup(g.publishedAtUtc):'—'}</p>
@@ -684,7 +690,11 @@ function bindFrontDeskClientGalleries(host,clientId,all=false){
         feedback.textContent='';
         try{
             if(['open','preview','whatsapp'].includes(action))await frontDeskOpenGallery(clientId,gallery.id,action);
-            else if(action==='copy'){
+            else if(action==='publish'){
+                await frontDeskGalleryAction(clientId,gallery.id,'publish');
+                feedback.textContent='Gallery published.';
+                snapshot='';busy=false;clearTimeout(timer);await refresh();
+            }else if(action==='copy'){
                 const link=frontDeskGalleryAction(clientId,gallery.id,action);
                 if(navigator.clipboard?.write&&typeof ClipboardItem==='function'){
                     await navigator.clipboard.write([new ClipboardItem({'text/plain':link.then(({url})=>new Blob([url],{type:'text/plain'}))})]);

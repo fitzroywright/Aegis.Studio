@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Production;
@@ -12,15 +13,16 @@ using Npgsql;
 namespace Aegis.Studio.Web.Workflow;
 
 public sealed record CrewChange(string UserName,string Role,string? Notes=null,DateTimeOffset? Start=null,DateTimeOffset? End=null);
-public sealed record WorkflowCommand(string Action,long ExpectedRevision,Guid OperationId,string? UserName=null,string? Reason=null,Guid? SessionId=null,string? Title=null,IReadOnlyList<CrewChange>? Crew=null,DateTimeOffset? Start=null,DateTimeOffset? End=null,string? Location=null,bool AllowConflicts=false,bool Required=true,Guid? WorkspaceId=null,Guid? TaskId=null,string? Kind=null,string? Method=null,string? Reference=null,bool BackupConfirmed=false,string? TargetStage=null,Guid? AssignmentRequestId=null,string? Status=null,string? Priority=null,DateTimeOffset? ScheduledAtUtc=null,DateTimeOffset? DueAtUtc=null,string? Description=null,string? BlockedReason=null,string? HandoffTo=null,int? ExpectedFiles=null,int? CompletedFiles=null,int? FailedFiles=null,decimal? AuthorizedAmount=null,DateOnly? PaymentDueDate=null,string? CreditTerms=null,Guid? UploadBatchId=null,IReadOnlyList<Guid>? ResourceIds=null,IReadOnlyList<Guid>? SubjectIds=null);
+public sealed record WorkflowCommand(string Action,long ExpectedRevision,Guid OperationId,string? UserName=null,string? Reason=null,Guid? SessionId=null,string? Title=null,IReadOnlyList<CrewChange>? Crew=null,DateTimeOffset? Start=null,DateTimeOffset? End=null,string? Location=null,bool AllowConflicts=false,bool Required=true,Guid? WorkspaceId=null,Guid? TaskId=null,string? Kind=null,string? Method=null,string? Reference=null,bool BackupConfirmed=false,string? TargetStage=null,Guid? AssignmentRequestId=null,string? Status=null,string? Priority=null,DateTimeOffset? ScheduledAtUtc=null,DateTimeOffset? DueAtUtc=null,string? Description=null,string? BlockedReason=null,string? HandoffTo=null,int? ExpectedFiles=null,int? CompletedFiles=null,int? FailedFiles=null,decimal? AuthorizedAmount=null,DateOnly? PaymentDueDate=null,string? CreditTerms=null,Guid? UploadBatchId=null,IReadOnlyList<Guid>? ResourceIds=null,IReadOnlyList<Guid>? SubjectIds=null,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Guid>? DeliveryRequirementIds=null);
 
-public sealed class WorkflowStore(StudioDatabase database,JobAccessService access,WorkspaceAccessService workspaces,IClientGalleryPublisher publisher,IConfiguration configuration)
+public sealed class WorkflowStore(StudioDatabase database,JobAccessService access,WorkspaceAccessService workspaces,IClientGalleryPublisher publisher,IConfiguration configuration, IHostEnvironment? environment=null)
 {
     public static string Name(ClaimsPrincipal user)=>user.FindFirstValue("login_name")??user.FindFirstValue(ClaimTypes.NameIdentifier)??user.Identity?.Name??throw new UnauthorizedAccessException();
     public bool IsFinance(ClaimsPrincipal u)=>new GlobalOperationalRoleStore(database).HasRole(u,StudioRoleNames.FinanceManager);
-    public bool IsProductionManager(ClaimsPrincipal u)=>new GlobalOperationalRoleStore(database).HasRole(u,StudioRoleNames.ProductionManager);
+    public bool IsProductionManager(ClaimsPrincipal u)=>u.IsInRole(StudioRoleNames.Administrator)||new GlobalOperationalRoleStore(database).HasRole(u,StudioRoleNames.ProductionManager);
     public bool IsOperations(ClaimsPrincipal u)=>u.IsInRole("Operations Manager")||u.HasClaim("permission","studio.deposit.override")||new GlobalOperationalRoleStore(database).GetDirectRoleKeysAsync(Name(u)).GetAwaiter().GetResult().Contains("Operations Manager");
-    public bool IsFrontDesk(ClaimsPrincipal u)=>u.IsInRole("Administrator")||IsOperations(u)||u.IsInRole("Front Desk")||new GlobalOperationalRoleStore(database).GetDirectRoleKeysAsync(Name(u)).GetAwaiter().GetResult().Contains("Front Desk");
+    public bool IsFrontDesk(ClaimsPrincipal u)=>u.IsInRole("Administrator")||IsOperations(u)||new GlobalOperationalRoleStore(database).HasRole(u,StudioRoleNames.FrontDesk);
     public bool Manager(ClaimsPrincipal u,Guid workspace)=>u.IsInRole("Administrator")||IsOperations(u)||workspaces.HasPermission(u,workspace,"ManageMembers")||workspaces.HasPermission(u,workspace,"AdminWorkspace");
     public bool CanManage(ClaimsPrincipal u,Guid job)
     {
@@ -39,9 +41,36 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
         var bookingConfirmationBlocker = stage == "Pending"
             ? canFrontDesk ? BookingConfirmationBlocker(c, null, job, workspace, stage) : "A Front Desk employee can confirm this booking."
             : null;
+        var canReview = IsProductionManager(u) && access.HasPermission(u,job,"EditJob");
+        var canViewMedia = access.HasPermission(u,job,"ViewAttachments");
+        string? productionBlocker = null;
+        JsonElement? finishedSubmission = null;
+        try
+        {
+            if (stage == "Active Production" && canReview) ValidateFinished(c, null, job);
+            if (stage == "Awaiting Approval" && canViewMedia)
+            {
+                finishedSubmission = JsonSerializer.Deserialize<JsonElement>(ReadCurrentPendingSubmission(c, null, job, "Finished"));
+                if (canReview) CommercialTemplateStore.GuardPublication(c,null,job);
+            }
+            if (stage == "Ready for Delivery" && !HasFinishedSubmission(c, null, job, "Approved"))
+                productionBlocker = "This job has no approved finished submission. Return it to production, submit the current photographs and obtain quality approval.";
+        }
+        catch (ArgumentException ex) { productionBlocker = ex.Message; }
+        bool canRecover = u.IsInRole(StudioRoleNames.Administrator) && (stage switch
+        {
+            "Awaiting Approval" => !HasFinishedSubmission(c, null, job, "Pending"),
+            "Ready for Delivery" => !HasFinishedSubmission(c, null, job, "Approved"),
+            _ => false
+        });
         return new
         {
-            data, canManage = CanManage(u, job), canReview = IsProductionManager(u), canFinance = IsFinance(u),
+            productionBlocker, finishedSubmission, canRecover,
+            canDemoPreview = u.IsInRole(StudioRoleNames.Administrator) && environment is not null &&
+                DemoClientGalleries.PreviewEnabled(configuration,environment) &&
+                Exists(c,null,"select exists(select 1 from studio_jobs j where j.id=$1 and "+DemoJobScope.Predicate+")",job),
+            canDeliver = canFrontDesk || CanManage(u,job),
+            data, canManage = CanManage(u, job), canReview, canFinance = IsFinance(u),
             canFrontDesk, canOverride = IsOperations(u), canReopen = IsOperations(u),
             canAssignOwner = Manager(u, workspace), userName = Name(u), bookingConfirmationBlocker
         };
@@ -367,8 +396,27 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
                 break;
             case "submit-source":
                 if(!manage)throw new UnauthorizedAccessException();ValidateSourceReady(c,tx,job);CreateSubmission(c,tx,job,"Source",actor);stateAction=true;break;
+            case "recover-finished":
+                if(!user.IsInRole(StudioRoleNames.Administrator))throw new UnauthorizedAccessException();
+                RequireReason(request);
+                if(stage is not ("Ready for Delivery" or "Awaiting Approval") ||
+                    HasFinishedSubmission(c,tx,job,stage=="Ready for Delivery"?"Approved":"Pending"))
+                    throw new ArgumentException("A current finished submission already exists, or this stage does not support recovery.");
+                if(Exists(c,tx,"select exists(select 1 from studio_workflow_deliveries where job_id=$1)",job))
+                    throw new ArgumentException("Review the existing delivery history before recovering production.");
+                if (stage=="Ready for Delivery" && HasFinishedSubmission(c,tx,job,"Pending"))
+                    SetStage(c,tx,job,"Awaiting Approval");
+                else
+                    stateAction=true;
+                break;
             case "accept-source":case "approve-finished":
-                if(!review)throw new UnauthorizedAccessException();ApproveSubmission(c,tx,job,request.Action=="accept-source"?"Source":"Finished",actor,request.Reason);
+                if(!review)throw new UnauthorizedAccessException();
+                if (request.Action=="approve-finished")
+                {
+                    if (!access.HasPermission(user,job,"ViewAttachments")) throw new UnauthorizedAccessException();
+                    CommercialTemplateStore.GuardPublication(c,tx,job);
+                }
+                ApproveSubmission(c,tx,job,request.Action=="accept-source"?"Source":"Finished",actor,request.Reason);
                 if(request.Action=="accept-source")ProductionItems.CreateApprovedBatch(c,tx,job,actor);stateAction=true;break;
             case "submit-finished":
                 if(!review)throw new UnauthorizedAccessException();ValidateFinished(c,tx,job);CreateSubmission(c,tx,job,"Finished",actor);stateAction=true;break;
@@ -382,20 +430,30 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
             case "resume-production":
                 if(!review)throw new UnauthorizedAccessException();stateAction=true;break;
             case "publish":
+                if(!access.HasPermission(user,job,"ViewAttachments")||(!IsFrontDesk(user)&&!manage&&!review))throw new UnauthorizedAccessException();
                 CommercialTemplateStore.GuardPublication(c,tx,job);
-                if(!IsFrontDesk(user)&&!manage&&!review)throw new UnauthorizedAccessException();
                 if(stage!="Ready for Delivery")throw new ArgumentException("Finished work must be approved before publication.");
                 if(configuration["ClientGallery:Provider"]!="Manifest")throw new ArgumentException("Configure the existing gallery provider before publication.");
                 if(!Exists(c,tx,"select exists(select 1 from studio_jobs where id=$1 and client_id is not null)",job))
                     throw new ArgumentException("Link the Job to a Studio client before preparing their gallery.");
                 Publish(c,tx,job,request.OperationId,actor,publisher);break;
             case "deliver":
-                JobGraphStore.GuardProductionReady(c,tx,job);
+                if(!IsFrontDesk(user)&&!manage)throw new UnauthorizedAccessException();
+                RequireDigitalPublication(c,tx,job,request.Method);
                 FinanceReleaseStore.Require(c,tx,job);
                 CommercialTemplateStore.GuardPublication(c,tx,job);
-                if(!IsFrontDesk(user)&&!manage)throw new UnauthorizedAccessException();
-                if(request.Method=="Gallery"&&!Exists(c,tx,"select exists(select 1 from studio_workflow_publications where job_id=$1)",job))throw new ArgumentException("Publish the approved gallery before recording Gallery delivery.");
                 if(string.IsNullOrWhiteSpace(request.Method)||string.IsNullOrWhiteSpace(request.Reference))throw new ArgumentException("Record delivery method and receipt reference.");
+                if (request.DeliveryRequirementIds is {Count: > 0})
+                {
+                    using var deliver = Command(c,tx,"""
+                        update studio_workflow_delivery_requirements set delivered_at_utc=now(),
+                            delivery_method=$3,delivery_reference=$4,delivered_by=$5
+                        where job_id=$1 and id=any($2) and not waived and delivered_at_utc is null
+                          and (required_method is null or lower(required_method)=lower(trim($3)))
+                        """,job,request.DeliveryRequirementIds.ToArray(),request.Method,request.Reference,actor);
+                    if (deliver.ExecuteNonQuery()!=request.DeliveryRequirementIds.Count)
+                        throw new ArgumentException("Refresh the outstanding deliverables and choose their required delivery method.");
+                }
                 if(Exists(c,tx,"select exists(select 1 from studio_workflow_delivery_requirements where job_id=$1 and required and not waived and delivered_at_utc is null)",job))
                     throw new ArgumentException("Record delivery evidence or an authorized waiver for every required deliverable first.");
                 Sql(c,tx,"insert into studio_workflow_deliveries(id,job_id,method,reference,actor) values($1,$2,$3,$4,$5)",request.OperationId,job,request.Method,request.Reference,actor);JobGraphStore.CompleteMilestone(c,tx,job,"Delivery");stateAction=true;break;
@@ -411,17 +469,21 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
                 Sql(c,tx,"insert into studio_workflow_delivery_requirements(id,job_id,title,required,created_by) values($1,$2,$3,true,$4)",request.OperationId,job,request.Title.Trim(),actor);
                 break;
             case "complete-delivery":
-                FinanceReleaseStore.Require(c,tx,job);
                 if(!manage&&!IsFrontDesk(user))throw new UnauthorizedAccessException();
+                FinanceReleaseStore.Require(c,tx,job);
                 if(stage is not ("Ready for Delivery" or "Delivered"))throw new ArgumentException("Approve the finished work before delivery.");
                 if(request.TaskId is not Guid deliveryId)throw new ArgumentException("Choose a deliverable.");
                 if(string.IsNullOrWhiteSpace(request.Method))throw new ArgumentException("Provide the delivery method.");
                 if(string.IsNullOrWhiteSpace(request.Reference))throw new ArgumentException("Record delivery evidence or a receipt reference.");
-                if(string.Equals(request.Method,"Gallery",StringComparison.OrdinalIgnoreCase)&&!Exists(c,tx,"select exists(select 1 from studio_workflow_publications where job_id=$1)",job))
-                    throw new ArgumentException("Publish the approved gallery before recording Gallery delivery.");
+                RequireDigitalPublication(c,tx,job,request.Method);
                 if(!Exists(c,tx,"select exists(select 1 from studio_workflow_delivery_requirements where id=$1 and job_id=$2 and not waived and delivered_at_utc is null)",deliveryId,job))
                     throw new ArgumentException("Deliverable is missing or already completed. Refresh this Job.");
-                Sql(c,tx,"update studio_workflow_delivery_requirements set delivered_at_utc=now(),delivery_method=$3,delivery_reference=$4,delivered_by=$5 where id=$1 and job_id=$2 and delivered_at_utc is null and not waived",deliveryId,job,request.Method,request.Reference,actor);
+                using (var completion = Command(c,tx,"""
+                    update studio_workflow_delivery_requirements set delivered_at_utc=now(),delivery_method=$3,delivery_reference=$4,delivered_by=$5
+                    where id=$1 and job_id=$2 and delivered_at_utc is null and not waived
+                      and (required_method is null or lower(required_method)=lower(trim($3)))
+                    """,deliveryId,job,request.Method,request.Reference,actor))
+                    if (completion.ExecuteNonQuery()!=1) throw new ArgumentException("Choose the required delivery method for this deliverable.");
                 break;
             case "waive-delivery":
                 if(!manager)throw new UnauthorizedAccessException();
@@ -553,21 +615,31 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
         if(Exists(c,tx,"select exists(select 1 from studio_workflow_sessions s where s.job_id=$1 and s.required and not exists(select 1 from studio_workflow_upload_batches b where b.id=(select latest.id from studio_workflow_upload_batches latest where latest.session_id=s.id order by latest.recorded_at_utc desc,latest.id desc limit 1) and b.expected_files=b.completed_files and b.failed_files=0 and b.backup_confirmed and b.invalidated_at_utc is null and b.source_upload_batch_id is not null))",job))
             throw new ArgumentException("Each required session needs a verified upload batch with every expected file completed, no failures and backup confirmed.");
     }
-    private static void ValidateFinished(NpgsqlConnection c,NpgsqlTransaction tx,Guid job)
+    internal static void ValidateFinished(NpgsqlConnection c,NpgsqlTransaction? tx,Guid job)
     {
         CommercialTemplateStore.GuardPublication(c,tx,job);
+        if(!Exists(c,tx,"select exists(select 1 from studio_asset_versions where job_id=$1)",job))throw new ArgumentException("Upload completed media before submitting finished work.");
         if(Exists(c,tx,"select exists(select 1 from studio_job_activities where job_id=$1 and workflow_node_id is null and activity_type in ('Cull','Edit','Retouch','Proof','Print','QC') and status not in ('Completed','Cancelled','Archived'))",job))throw new ArgumentException("Resolve required production tasks first.");
-        if(Exists(c,tx,"select exists(select 1 from studio_media_assets a where a.job_id=$1 and (a.approved_version_id is null or exists(select 1 from studio_production_items i where i.asset_id=a.id and i.source_version_id=a.approved_version_id and i.qc_state not in ('Passed','Cancelled'))))",job))throw new ArgumentException("Pass current output quality checks before submission.");
+        if(Exists(c,tx,"""
+            select exists(select 1 from studio_media_assets a
+            left join lateral (select id from studio_asset_versions where job_id=a.job_id and asset_key=a.asset_key
+                order by version_number desc limit 1) v on true
+            where a.job_id=$1 and a.deleted_at_utc is null
+              and (a.approved_version_id is null or a.approved_version_id is distinct from v.id or
+                exists(select 1 from studio_production_items i where i.asset_id=a.id and i.source_version_id=v.id
+                   and i.qc_state not in ('Passed','Cancelled'))))
+            """,job))throw new ArgumentException("Pass current output quality checks before submission.");
     }
     internal static void CreateSubmission(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,string kind,string actor)
     {
-        var manifest=Scalar(c,tx,"select coalesce(jsonb_agg(jsonb_build_object('assetId',a.id,'versionId',v.id,'sha256',v.sha256)),'[]'::jsonb)::text from studio_media_assets a join lateral(select id,sha256 from studio_asset_versions v where v.job_id=a.job_id and v.asset_key=a.asset_key order by v.version_number desc limit 1) v on true where a.job_id=$1",job) as string;
+        var manifest=Scalar(c,tx,"select coalesce(jsonb_agg(jsonb_build_object('assetId',a.id,'versionId',v.id,'sha256',v.sha256)),'[]'::jsonb)::text from studio_media_assets a join lateral(select id,sha256 from studio_asset_versions v where v.job_id=a.job_id and v.asset_key=a.asset_key order by v.version_number desc limit 1) v on true where a.job_id=$1 and a.deleted_at_utc is null",job) as string;
         if(string.IsNullOrWhiteSpace(manifest)||manifest=="[]")throw new ArgumentException("No completed media is available.");
         // Store the readiness declarations and explicit waivers as evidence beside the immutable version manifest.
         var evidence=(string)Scalar(c,tx,"select coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb)::text from studio_workflow_crew c join studio_workflow_sessions w on w.id=c.session_id where w.job_id=$1 and w.required",job)!;
+        Sql(c,tx,"update studio_workflow_submissions set status='Superseded' where job_id=$1 and kind=$2 and status='Pending'",job,kind);
         Sql(c,tx,"insert into studio_workflow_submissions(id,job_id,kind,revision,manifest,submitted_by,contribution_evidence) select $1,$2,$3,coalesce(max(revision),0)+1,$4::jsonb,$5,$6::jsonb from studio_workflow_submissions where job_id=$2 and kind=$3",Guid.NewGuid(),job,kind,manifest,actor,evidence);
     }
-    private static void ApproveSubmission(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,string kind,string actor,string? note)
+    internal static void ApproveSubmission(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,string kind,string actor,string? note)
     {
         string manifest = ReadCurrentPendingSubmission(c, tx, job, kind);
         Sql(c,tx,"update studio_media_assets a set approved_version_id=(x->>'versionId')::uuid from jsonb_array_elements($2::jsonb) x where a.job_id=$1 and a.id=(x->>'assetId')::uuid",job,manifest);
@@ -575,16 +647,43 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
     }
     internal static string ReadCurrentPendingSubmission(NpgsqlConnection c,NpgsqlTransaction? tx,Guid job,string kind)
     {
-        var manifest=Scalar(c,tx,"select manifest::text from studio_workflow_submissions where job_id=$1 and kind=$2 and status='Pending' order by revision desc limit 1",job,kind) as string??throw new ArgumentException("No pending review submission exists.");
+        var manifest=Scalar(c,tx,"select manifest::text from studio_workflow_submissions where job_id=$1 and kind=$2 and revision=(select max(revision) from studio_workflow_submissions where job_id=$1 and kind=$2) and status='Pending'",job,kind) as string??throw new ArgumentException("No pending review submission exists.");
         // New uploads must be resubmitted, not silently approved through an old manifest.
-        if(Exists(c,tx,"select exists(select 1 from studio_media_assets a join lateral(select id from studio_asset_versions where job_id=a.job_id and asset_key=a.asset_key order by version_number desc limit 1) v on true where a.job_id=$1 and not exists(select 1 from jsonb_array_elements($2::jsonb) x where (x->>'assetId')::uuid=a.id and (x->>'versionId')::uuid=v.id))",job,manifest))throw new ArgumentException("Material changed after submission. Request corrections and resubmit the new versions.");
+        if(Exists(c,tx,"select exists(select 1 from studio_media_assets a join lateral(select id from studio_asset_versions where job_id=a.job_id and asset_key=a.asset_key order by version_number desc limit 1) v on true where a.job_id=$1 and a.deleted_at_utc is null and not exists(select 1 from jsonb_array_elements($2::jsonb) x where (x->>'assetId')::uuid=a.id and (x->>'versionId')::uuid=v.id))",job,manifest))throw new ArgumentException("Material changed after submission. Request corrections and resubmit the new versions.");
+        if (manifest=="[]" || Exists(c,tx,"""
+            select exists(select 1 from jsonb_array_elements($2::jsonb) item
+                where not exists(select 1 from studio_media_assets a join studio_asset_versions v
+                    on v.job_id=a.job_id and v.asset_key=a.asset_key
+                    where a.job_id=$1 and a.deleted_at_utc is null and a.id=(item->>'assetId')::uuid
+                    and v.id=(item->>'versionId')::uuid and v.sha256=item->>'sha256'))
+            """,job,manifest))
+            throw new ArgumentException("Submitted photographs are unavailable. Request corrections and resubmit the current versions.");
         return manifest;
     }
+    private static bool HasFinishedSubmission(NpgsqlConnection c, NpgsqlTransaction? tx, Guid job, string status) =>
+        Scalar(c,tx,"select status from studio_workflow_submissions where job_id=$1 and kind='Finished' order by revision desc limit 1",job) as string == status;
+
+    private static void RequireDigitalPublication(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,string? method)
+    {
+        if (method?.Trim().ToUpperInvariant() is not ("GALLERY" or "DIGITAL" or "EMAIL" or "LINK" or "WHATSAPP")) return;
+        if (!Exists(c,tx,"""
+            select exists(select 1 from studio_gallery_exports e
+            join studio_workflow_publications p on p.id=e.publication_id and p.job_id=e.job_id
+            join studio_jobs j on j.id=e.job_id and j.client_id=e.client_id
+            join lateral (select id,status from studio_workflow_submissions where job_id=j.id and kind='Finished'
+                order by revision desc limit 1) s on s.id=p.submission_id and s.status='Approved'
+            where j.id=$1 and e.state='Published'
+            and exists(select 1 from studio_operational_audit a where a.job_id=j.id
+                and a.action='ClientGallery:email' and a.detail=e.publication_id::text))
+            """,job))
+            throw new ArgumentException("Publish the current approved gallery and notify the customer before recording digital delivery.");
+    }
+
     private static void Publish(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,Guid operation,string actor,IClientGalleryPublisher publisher)
     {
         Guid submission;string manifest,title;
-        using(var q=Command(c,tx,"select s.id,s.manifest::text,j.title from studio_workflow_submissions s join studio_jobs j on j.id=s.job_id where s.job_id=$1 and s.kind='Finished' and s.status='Approved' order by s.revision desc limit 1",job))using(var reader=q.ExecuteReader())
-        {if(!reader.Read())throw new ArgumentException("Approve a finished submission before publication.");submission=reader.GetGuid(0);manifest=reader.GetString(1);title=reader.GetString(2);}
+        using(var q=Command(c,tx,"select s.id,s.manifest::text,j.title,s.status from studio_workflow_submissions s join studio_jobs j on j.id=s.job_id where s.job_id=$1 and s.kind='Finished' order by s.revision desc limit 1",job))using(var reader=q.ExecuteReader())
+        {if(!reader.Read()||reader.GetString(3)!="Approved")throw new ArgumentException("Approve a finished submission before publication.");submission=reader.GetGuid(0);manifest=reader.GetString(1);title=reader.GetString(2);}
         if(Exists(c,tx,"select exists(select 1 from studio_workflow_publications where job_id=$1 and submission_id=$2)",job,submission))
             throw new ArgumentException("This approved gallery already has a publication. Refresh its status in Client Gallery.");
         var media=new List<ClientGalleryMedia>();
@@ -628,6 +727,7 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
              'outstandingRoster',coalesce((select jsonb_agg(jsonb_build_object('id',p.id,'name',s.name,'collection',p.collection_name,'status',p.status) order by s.name,p.id) from studio_workday_roster_progress p join studio_job_subjects s on s.id=p.id where p.job_id=j.id and p.status in ('Not Photographed','NotStarted','InProgress','Deferred','Absent','NoShow','Needs Retake','Blocked')),'[]'::jsonb),
              'fieldConflicts',coalesce((select jsonb_agg(to_jsonb(f) order by f.received_at_utc desc) from (select x.operation_id,x.user_name,x.target_id,x.report,x.message,x.received_at_utc from studio_workday_field_conflicts x join studio_schedule_entries e on e.id=x.assignment_id where e.job_id=j.id order by x.received_at_utc desc limit 100) f),'[]'::jsonb),
              'photographerReports',coalesce((select jsonb_agg(to_jsonb(o) order by o.occurred_at_utc desc) from (select op.user_name,op.assignment_id,op.kind,op.occurred_at_utc,op.received_at_utc,op.state,op.text_value,op.category from studio_workday_operations op join studio_schedule_entries e on e.id=op.assignment_id where e.job_id=j.id order by op.occurred_at_utc desc limit 100) o),'[]'::jsonb),
+             'deliveryRequirements',coalesce((select jsonb_agg(to_jsonb(d) order by d.id) from studio_workflow_delivery_requirements d where d.job_id=j.id),'[]'::jsonb),
              'deliveries',coalesce((select jsonb_agg(to_jsonb(d) order by created_at_utc) from studio_workflow_deliveries d where d.job_id=j.id),'[]'::jsonb))::text from studio_jobs j where j.id=$1
             """,job) as string??throw new KeyNotFoundException();return JsonSerializer.Deserialize<JsonElement>(value);
     }

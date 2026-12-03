@@ -25,3 +25,27 @@ dotnet test Aegis.Studio.Web.Tests --filter FullyQualifiedName~FactoryResetStora
 ~~~
 
 Live S3 reset/regeneration remains a deployment acceptance check. No external bucket purge or deployment was performed by this change.
+
+
+## Gallery handoff
+
+Studio requires the Manifest gallery provider and Public Site transfer. Set
+`ClientGallery__Provider=Manifest` and `PublicSite__GalleryPushEnabled=true` with
+the configured HTTPS API and browser origins and a scoped gallery integration
+credential. Keep the reference site's preview processing enabled. Customer email
+uses the existing verified Studio sender and monitored Reply-To configuration.
+Digital delivery requires the current live publication and a queued customer
+notification. The normal finance release and required-deliverable checks still
+apply.
+
+For a connected demo, `PublicSite__DemoGalleryPublicationEnabled=true` stages the
+synthetic publication examples and publishes the live example during regeneration.
+A successful regeneration with this setting confirms those states against the
+configured Public Site. Regeneration replaces Studio business data and media.
+
+The administrator-only **Open Demo Preview** action requires
+`PublicSite__DemoGalleryPreviewEnabled=true` in Studio Development or Demo and
+`PUBLIC_STUDIO_DEMO_PREVIEW_ENABLED=true` on the paired Public Site. It shows
+bundled synthetic proofs in the customer gallery renderer through a time-limited
+staff session. The Public Site rejects publication of these preview-only proofs.
+The external integration emergency stop disables both preview and publication.

@@ -42,13 +42,21 @@ public sealed class NextActionStore(StudioDatabase db, JobAccessService jobs, Wo
               exists(select 1 from studio_frontdesk_requests r where r.job_id=j.id),
               coalesce((select greatest(0,(r.payload->>'requiredDeposit')::numeric-coalesce((select sum(d.amount) from studio_frontdesk_deposits d where d.request_id=r.id),0)) from studio_frontdesk_requests r where r.job_id=j.id order by r.created_at_utc desc limit 1),0),
               (select count(*)::int from studio_job_subjects s where s.job_id=j.id and not s.is_system),
-              (select count(*)::int from studio_media_assets m where m.job_id=j.id and m.deleted_at_utc is null and not exists(select 1 from studio_media_asset_subjects x join studio_job_subjects s on s.id=x.subject_id where x.asset_id=m.id and not s.is_system))
-            from studio_jobs j left join studio_job_owner_assignments a on a.id=j.owner_assignment_id where j.id=any($1) and j.status not in ('Completed','Closed','Cancelled','Archived')
+              (select count(*)::int from studio_media_assets m where m.job_id=j.id and m.deleted_at_utc is null and not exists(select 1 from studio_media_asset_subjects x join studio_job_subjects s on s.id=x.subject_id where x.asset_id=m.id and not s.is_system)),
+              case when p.id is not null then coalesce(e.state,'Pending') end,
+              exists(select 1 from studio_operational_audit log where log.job_id=j.id
+                and log.action='ClientGallery:email' and log.detail=p.id::text)
+            from studio_jobs j left join studio_job_owner_assignments a on a.id=j.owner_assignment_id
+            left join lateral (select id,status from studio_workflow_submissions
+                where job_id=j.id and kind='Finished' order by revision desc limit 1) finished on finished.status='Approved'
+            left join studio_workflow_publications p on p.job_id=j.id and p.submission_id=finished.id
+            left join studio_gallery_exports e on e.publication_id=p.id and e.client_id=j.client_id
+            where j.id=any($1) and j.status not in ('Completed','Closed','Cancelled','Archived')
             """, c);
         q.Parameters.AddWithValue(ids);
         var facts = new List<(Guid Id, Guid Workspace, Guid Conversation, Guid? Client, string Title, NextActionFacts Facts)>();
         using (var r = q.ExecuteReader()) while (r.Read()) facts.Add((r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.IsDBNull(3) ? null : r.GetGuid(3), r.GetString(4),
-            new(r.GetString(5), !r.IsDBNull(3), Text(r,6), Text(r,7), r.GetDecimal(11), r.GetBoolean(10), r.GetInt32(12), r.GetInt32(13), Text(r,8), Text(r,9), [])));
+            new(r.GetString(5), !r.IsDBNull(3), Text(r,6), Text(r,7), r.GetDecimal(11), r.GetBoolean(10), r.GetInt32(12), r.GetInt32(13), Text(r,8), Text(r,9), [], Text(r,14), r.GetBoolean(15))));
         var graphs = new JobGraphStore(db);
         foreach (var f in facts)
         {

@@ -17,9 +17,52 @@ internal static class DemoClientGalleries
     internal const string FrontDeskUser = "demo.frontdesk";
     internal const string ReviewerUser = "demo.production";
     private static readonly Guid FrontDeskCrmRoleId = Guid.Parse("7a7d221b-8672-4cd6-85b3-4db86d05b132");
+    internal static readonly Guid GraduationPortraits = Guid.Parse("de100000-0000-4000-0093-000000000004");
+    internal static readonly Guid CorporateEvent = Guid.Parse("de100000-0000-4000-0093-000000000110");
     private const int LiveJobNumber = 202;
     private const int ProofCount = 3;
     private static readonly (int JobNumber, bool Approved)[] Scenarios = [(LiveJobNumber, true), (201, false), (107, true), (103, false)];
+
+    internal static bool PreviewEnabled(IConfiguration config, IHostEnvironment environment) =>
+        (environment.IsDevelopment() || environment.IsEnvironment("Demo")) &&
+        config.GetValue<bool>("PublicSite:DemoGalleryPreviewEnabled") && !ExternalIntegrationIsolation.Enabled(config);
+
+    internal static async Task<string> Preview(StudioDatabase database, IConfiguration config, Guid job,
+        ClaimsPrincipal user, CancellationToken ct)
+    {
+        using var c = database.OpenConnection();
+        if (!WorkflowStore.Exists(c,null,
+            "select exists(select 1 from studio_jobs j where j.id=$1 and "+DemoJobScope.Predicate+")",job))
+            throw new KeyNotFoundException();
+        // The preview uses bundled proofs and a dedicated synthetic client. No workflow
+        // publication, submission approval, or real client identity is created or altered.
+        Guid client = Guid.Parse("de000000-0000-4000-0150-000000000001");
+        Guid gallery = Guid.Parse("de000000-0000-4000-0150-000000000002");
+        var items = Enumerable.Range(1,ProofCount).Select(number => new
+        {
+            versionId = DemoDataExpansion.Id(150,number+2),
+            fileName = $"demo-proof-{number}.png"
+        }).ToArray();
+        using var site = new PublicSiteClient(config);
+        var staged = await site.PostJson("/api/v1/galleries",new
+        {
+            id=gallery,clientId=client,title="Studio Demo Gallery",previewOnly=true,items
+        },ct);
+        var stored=staged.GetProperty("storedVersionIds").EnumerateArray().Select(x=>x.GetGuid()).ToHashSet();
+        foreach (var item in items.Where(i=>!stored.Contains(i.versionId)))
+        {
+            await using var image=typeof(DemoClientGalleries).Assembly.GetManifestResourceStream("Demo.Gallery."+item.fileName)
+                ?? throw new InvalidOperationException("A bundled synthetic demo photograph is missing.");
+            await site.PutFile($"/api/v1/galleries/{gallery:D}/media/{item.versionId:D}",image,"image/png",ct);
+        }
+        var origin = new Uri(Aegis.Studio.Web.Messaging.JobPhotoDelivery.GalleryUrl(config["PublicSite:WebBaseUrl"]));
+        string url=await FrontDeskClientGalleries.StaffUrl(site,origin,client,gallery,true,ct);
+        WorkflowStore.Sql(c,null,"""
+            insert into studio_operational_audit(id,job_id,action,user_name,detail,created_at_utc)
+            values($1,$2,'ClientGallery:demo-preview',$3,$4,now())
+            """,Guid.NewGuid(),job,WorkflowStore.Name(user),gallery.ToString("D"));
+        return url;
+    }
 
     internal static void Seed(StudioDatabase database, IFileStorage storage)
     {
@@ -71,6 +114,7 @@ internal static class DemoClientGalleries
                     """, job, ReviewerUser);
                 continue;
             }
+            WorkflowStore.SetStage(c,tx,job,"Ready for Delivery");
             WorkflowStore.Sql(c,tx,"""
                 insert into studio_workflow_submissions(id,job_id,kind,revision,manifest,submitted_by,status,reviewed_by,reviewed_at_utc)
                 select $1,$2,'Finished',coalesce(max(revision),0)+1,$3::jsonb,$4,'Approved',$4,now()
@@ -95,7 +139,7 @@ internal static class DemoClientGalleries
             where j.id=any($2) and scope.workspace_id is not null
             on conflict(workspace_id,user_name) do update set
                 is_active=true,access_workspace=true,can_view=true,view_attachments=true,updated_at_utc=now()
-            """, FrontDeskUser, Scenarios.Select(s => DemoDataExpansion.Id(41, s.JobNumber)).ToArray());
+            """, FrontDeskUser, Scenarios.Select(s => DemoDataExpansion.Id(41, s.JobNumber)).Concat([GraduationPortraits, CorporateEvent]).ToArray());
 
         // Older databases retain the shared Front Desk definition across demo resets.
         // Give the demo login its CRM permissions without editing the shared role.

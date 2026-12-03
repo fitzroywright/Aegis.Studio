@@ -30,14 +30,21 @@
   const d=due(row),action=row.action;
   return `<section class="studio-next-action${compact?' studio-next-compact':''}" aria-label="Next required action"><div class="studio-next-main"><small class="studio-next-label">Next required action</small><button type="button" class="studio-next-link" data-next-activate>${esc(action.title)} <span aria-hidden="true">→</span></button><p class="studio-next-reason">${esc(action.reason)}</p></div><div class="studio-next-meta">${showResponsibility?`<span>Responsible: <strong>${esc(row.assignedTo||'Unassigned')}</strong></span>`:''}${showDue?`<span class="studio-next-due${d.overdue?' is-overdue':''}">Due: ${esc(d.label)}</span>`:''}${row.canManage?'<button type="button" class="studio-next-edit" data-next-edit>Assign / set due date</button>':''}</div>${row.waitingReason?`<p class="studio-next-waiting">Waiting: ${esc(row.waitingReason)}</p>`:''}${!compact&&action.after?`<p class="studio-next-after">After this: ${esc(action.after)}</p>`:''}<p class="studio-next-error" role="alert" data-next-error></p></section>`;
  }
- function bind(host,row){
+ function bind(host,row,options={}){
   const fail=error=>{const node=host.querySelector('[data-next-error]');if(node)node.textContent=error.message||String(error);};
-  host.querySelector('[data-next-activate]')?.addEventListener('click',event=>{event.stopPropagation();activate(row,event.currentTarget).catch(fail);});
+  host.querySelector('[data-next-activate]')?.addEventListener('click',event=>{event.stopPropagation();
+   if(row.action.route==='finished-work'&&options.inlineFinished){
+    if(!options.inlineFinished.hasChildNodes())
+     root.StudioJobDetails.mountFinishedWork(options.inlineFinished,{id:row.jobId},()=>options.inlineFinished.isConnected);
+    options.inlineFinished.querySelector('button')?.focus();
+    return;
+   }
+   activate(row,event.currentTarget).catch(fail);});
   host.querySelector('[data-next-edit]')?.addEventListener('click',event=>{event.stopPropagation();edit(row).catch(fail);});
  }
  function mount(host,row,options={}){
   const {editHost}=options;editHost?.replaceChildren();
-  host.innerHTML=markup(row,options);bind(host,row);
+  host.innerHTML=markup(row,options);bind(host,row,options);
   const button=host.querySelector('[data-next-edit]');if(editHost&&button)editHost.append(button);
  }
  async function activate(row,trigger=null){
@@ -62,6 +69,7 @@
   }
   if(a.route==='session-plan')return root.studioNavigate('session-plan',{jobId:row.jobId});
   if(a.route==='media')return root.studioNavigate('workspaces',{jobId:row.jobId});
+  if(a.route==='finished-work')return root.StudioJobDetails.openClientGallery({id:row.jobId},()=>true);
   if(a.route==='task')return StudioJobGraph.launchTask(row.jobId,a.taskId,trigger);
   const dialog=await StudioWorkflow.open(row.jobId,a.selector||null);
   dialog?.addEventListener('close',()=>changed(),{once:true});return dialog;

@@ -188,6 +188,7 @@ create table if not exists studio_workflow_delivery_requirements(
  waived_by text,
  constraint delivery_proof_or_waiver check(not (waived and delivered_at_utc is not null))
 );
+alter table studio_workflow_delivery_requirements add column if not exists required_method text;
 create index if not exists ix_studio_workflow_delivery_requirements_job on studio_workflow_delivery_requirements(job_id);
 
 -- Upload proof is a separate immutable receipt, not a photographer's assertion of readiness.

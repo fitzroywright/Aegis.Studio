@@ -8,6 +8,84 @@ namespace Aegis.Studio.Web.Operations;
 
 internal static class DemoDatasetFinalizer
 {
+    // The dense schedule supplies historical examples. Build their evidence before
+    // creating submissions so the immutable manifest includes the photographer contribution.
+    private static void RebuildDenseHandoffs(NpgsqlConnection c, NpgsqlTransaction tx)
+    {
+        const string actor = "Demo production";
+        var submitExample = Guid.Parse("de100000-0000-4000-0093-000000000014");
+        WorkflowStore.SetStage(c,tx,submitExample,"Active Production");
+        Guid[] jobs;
+        using (var command = WorkflowStore.Command(c,tx,"""
+            select array_agg(id) from studio_jobs where id=$1 or
+                (id::text like 'de100000-0000-4000-0093-%' and status in ('Awaiting Approval','Ready for Delivery','Completed'))
+            """,submitExample))
+            jobs = (Guid[])command.ExecuteScalar()!;
+        const string evidenceSql = """
+            update studio_schedule_entries set status='Completed',
+                ends_at_utc=least(ends_at_utc,now()-interval '1 hour'),
+                starts_at_utc=least(starts_at_utc,now()-interval '3 hours')
+                where job_id=any($1);
+            update studio_jobs j set event_date=e.starts_at_utc::date
+                from studio_schedule_entries e where e.job_id=j.id and j.id=any($1);
+            insert into studio_shoot_sessions(id,job_id,schedule_entry_id,photographer_user_name,call_time_utc,planned_end_utc,
+                location,status,image_count,backup_confirmed,reshoot_required,handoff_status,checked_in_at_utc,checked_out_at_utc,created_at_utc,updated_at_utc)
+            select md5('demo-capture:'||e.id)::uuid,j.id,e.id,j.job_lead,e.starts_at_utc,e.ends_at_utc,e.location,
+                'ShootComplete',(select count(*) from studio_asset_versions where job_id=j.id),true,false,'Ready',
+                e.starts_at_utc,e.ends_at_utc,now(),now()
+            from studio_schedule_entries e join studio_jobs j on j.id=e.job_id
+            where j.id=any($1) and not exists(select 1 from studio_shoot_sessions s where s.schedule_entry_id=e.id);
+            update studio_workflow_crew set ready=true
+                where session_id in (select id from studio_workflow_sessions where job_id=any($1) and shoot_id is not null);
+            update studio_job_subjects s set production_status=case
+                when exists(select 1 from studio_media_asset_subjects a where a.subject_id=s.id) then 'Photographed'
+                else 'Cancelled' end,
+                notes=case when exists(select 1 from studio_media_asset_subjects a where a.subject_id=s.id)
+                    then s.notes else 'Fictional subject withdrawn before the historical demo shoot.' end
+                where s.job_id=any($1) and not s.is_system;
+            update studio_job_activities a set status='Completed',blocked_reason=null,
+                started_at_utc=coalesce(started_at_utc,now()-interval '2 hours'),
+                completed_at_utc=coalesce(completed_at_utc,now()-interval '1 hour')
+                from studio_jobs j where j.id=a.job_id and j.id=any($1)
+                  and (a.activity_type not in ('Delivery','Archive') or j.status='Completed');
+            update studio_media_assets a set production_status='Ready',
+                approved_version_id=(select v.id from studio_asset_versions v where v.job_id=a.job_id and v.asset_key=a.asset_key
+                    order by v.version_number desc limit 1) where a.job_id=any($1);
+            """;
+        foreach (string statement in evidenceSql.Split(';',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries))
+            WorkflowStore.Sql(c,tx,statement,jobs);
+        foreach (var job in jobs)
+        {
+            var stage = (string)WorkflowStore.Scalar(c,tx,"select status from studio_jobs where id=$1",job)!;
+            WorkflowStore.ValidateFinished(c,tx,job);
+            if (stage!="Active Production")
+            {
+                WorkflowStore.CreateSubmission(c,tx,job,"Finished",actor);
+                if (stage!="Awaiting Approval")
+                    WorkflowStore.ApproveSubmission(c,tx,job,"Finished","Demo quality reviewer","Seeded quality review of the finished photographs.");
+            }
+            bool collected=stage=="Completed";
+            string reference="DEMO-COLLECTION-"+job.ToString("N")[^6..];
+            WorkflowStore.Sql(c,tx,"""
+                insert into studio_workflow_delivery_requirements(id,job_id,title,created_by,delivered_at_utc,delivery_method,delivery_reference,delivered_by,required_method)
+                values($1,$2,$3,$4,case when $5 then now() end,case when $5 then 'Collection' end,
+                    case when $5 then $6 end,case when $5 then $4 end,case when not $5 then 'Gallery' end)
+                """,Guid.NewGuid(),job,collected?"Photograph order":"Finished digital photographs",actor,collected,reference);
+            if (collected || job==DemoClientGalleries.GraduationPortraits || job==DemoClientGalleries.CorporateEvent)
+            {
+                var balance=Finance.FinanceReleaseStore.Balance(c,tx,job);
+                if (balance>0) WorkflowStore.Sql(c,tx,"""
+                    insert into studio_financial_events(id,job_id,kind,amount,note,created_at_utc)
+                    values($1,$2,'Payment',$3,'Fictional final payment for the gallery handoff demonstration.',now())
+                    """,Guid.NewGuid(),job,balance);
+            }
+            if (collected) WorkflowStore.Sql(c,tx,"""
+                insert into studio_workflow_deliveries(id,job_id,method,reference,actor)
+                values($1,$2,'Collection',$3,$4)
+                """,Guid.NewGuid(),job,reference,actor);
+        }
+    }
+
     internal static void Complete(StudioDatabase database, IFileStorage storage, string actor, Action<DemoSeedProgress>? report)
     {
         report?.Invoke(new(99, "Validating demo", 0, 0, "Checking current workflows, ownership, subjects and stored photographs."));
@@ -60,6 +138,7 @@ internal static class DemoDatasetFinalizer
                 insert into studio_media_collections(job_id,name)
                   select distinct job_id,collection_name from studio_job_asset_collections on conflict do nothing;
                 """);
+            RebuildDenseHandoffs(connection, transaction);
             var awaitingApproval = new List<(Guid Id, string Title)>();
             using (var command = new NpgsqlCommand("select j.id,j.title from studio_jobs j where j.status='Awaiting Approval' and " + DemoJobScope.Predicate, connection, transaction))
             using (var reader = command.ExecuteReader())

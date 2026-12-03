@@ -166,7 +166,7 @@ function mergeJobMessages(teamMessages, clientMessages) {
             header.innerHTML=`<div class="job-detail-title jd-job-identity">
                     <div class="jd-job-name-stack">
                     <button type="button" class="jd-job-name-toggle" aria-expanded="false" aria-controls="jobIdentityMenu" title="Show job details"><svg class="jd-job-name-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"></rect><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18m-11 0v2h4v-2"></path></svg><span class="jd-job-name-text">${esc(job.title)}</span><span class="jd-job-name-chevron" aria-hidden="true">⌄</span></button>
-                    <div class="jd-job-action-summary"><div class="jd-next-action" aria-label="Next job action"></div><dl class="jd-action-due" aria-label="Next action responsibility and due date"><div><dt>Responsible Person</dt><dd data-job-responsible>Loading…</dd></div><div><dt>Due date</dt><dd><time data-job-action-due>Loading…</time><div data-job-action-edit></div></dd></div></dl></div>
+                    <div class="jd-job-action-summary"><div class="jd-next-action" aria-label="Next job action"></div><dl class="jd-action-due" aria-label="Next action responsibility and due date"><div><dt>Responsible Person</dt><dd data-job-responsible>Loading…</dd></div><div><dt>Due date</dt><dd><time data-job-action-due>Loading…</time><div data-job-action-edit></div></dd></div></dl></div><div data-job-finished></div>
                     <div id="jobIdentityMenu" class="jd-job-identity-menu" role="region" aria-label="Job details" hidden>
                         <dl>
                             <div><dt>Client</dt><dd>${esc(clientName)}</dd></div>
@@ -222,7 +222,7 @@ function mergeJobMessages(teamMessages, clientMessages) {
                 messageDialog.querySelector('.studio-dialog-body').append(messageCard);
                 messageDialog.addEventListener('close',()=>{messageDialog=null;if(current()&&trigger?.isConnected)trigger.focus();},{once:true});
             };
-            window.studioShellSetOverview?.(`<section class="mw-list-panel studio-context-card studio-overview-rail" data-rail-card="overview"><header><h2>Overview</h2></header><div class="workspace-summary-row"><span>Status</span><strong>${esc(job.status || 'Not set')}</strong></div><div class="workspace-summary-row"><span>Time in Stage</span><strong data-job-overview-age>Loading…</strong></div><div class="workspace-summary-row"><span>Next Action</span><strong data-job-overview-action>Loading…</strong></div></section>`,'job-detail');
+            window.studioShellSetOverview?.(`<section class="mw-list-panel studio-context-card studio-overview-rail" data-rail-card="overview"><header><h2>Overview</h2></header><div class="workspace-summary-row"><span>Status</span><strong data-job-overview-status>${esc(job.status || 'Not set')}</strong></div><div class="workspace-summary-row"><span>Time in Stage</span><strong data-job-overview-age>Loading…</strong></div><div class="workspace-summary-row"><span>Next Action</span><strong data-job-overview-action>Loading…</strong></div></section>`,'job-detail');
             window.studioShellMountAttention?.(attention,'job-detail');
             const brief=document.createElement('section');brief.className='jd-job-brief';center.prepend(brief);
             board.append(center);detailPane.append(board);
@@ -328,6 +328,14 @@ function mergeJobMessages(teamMessages, clientMessages) {
             let workflow=null,workflowRequest=0,stageTiming=null,timingRequest=0,currentNextAction;
             const updateAge=()=>{
                 header.querySelector('[data-stage-age]').textContent=stageTiming===null?'Loading…':StudioJobDetails.stageAge(stageTiming);
+                const stage=stageTiming?.data?.stage;
+                if(stage){
+                    const pill=header.querySelector('.jd-status-pill');
+                    pill.textContent=stage;
+                    pill.title=stage;
+                    const overviewStage=document.querySelector('#studioPageContext [data-job-overview-status]');
+                    if(overviewStage)overviewStage.textContent=stage;
+                }
                 document.querySelectorAll('[data-job-overview-age]').forEach(age=>age.textContent=header.querySelector('[data-stage-age]').textContent);
                 const next=document.querySelector('#studioPageContext [data-job-overview-action]');
                 if(next)next.textContent=currentNextAction===undefined?'Loading…':currentNextAction?.action.title||'No outstanding action';
@@ -353,13 +361,17 @@ function mergeJobMessages(teamMessages, clientMessages) {
                     workflow=graphView;
                     const action=window.StudioJobDetails.workflowAction(graphView),task=action?.task;
                     StudioJobWorkflowDisplay.render(header.querySelector('.jd-workflow-track'),graphView);
-                    let nextRow=null;if(window.StudioNextActions){nextRow=await StudioNextActions.get('job',job.id);if(!current()||request!==workflowRequest)return;currentNextAction=nextRow;StudioNextActions.mount(header.querySelector('.jd-next-action'),nextRow,{compact:true,showResponsibility:false,showDue:false,editHost:header.querySelector('[data-job-action-edit]')});}
+                    let nextRow=null;if(window.StudioNextActions){nextRow=await StudioNextActions.get('job',job.id);if(!current()||request!==workflowRequest)return;currentNextAction=nextRow;StudioNextActions.mount(header.querySelector('.jd-next-action'),nextRow,{compact:true,showResponsibility:false,showDue:false,editHost:header.querySelector('[data-job-action-edit]'),inlineFinished:header.querySelector('[data-job-finished]')});}
+                    const finished=header.querySelector('[data-job-finished]');
+                    if(nextRow?.action.route==='finished-work'){
+                        if(!finished.hasChildNodes())StudioJobDetails.mountFinishedWork(finished,job,current);
+                    }else finished.replaceChildren();
                     header.querySelector('[data-job-responsible]').textContent=window.StudioNextActions?(nextRow?.assignedTo||'Unassigned'):'Unavailable';
                     const dueField=header.querySelector('[data-job-action-due]'),dueDate=nextRow?.dueAtUtc?new Date(nextRow.dueAtUtc):null,validDue=dueDate&&Number.isFinite(dueDate.getTime());
                     dueField.textContent=!window.StudioNextActions?'Unavailable':!nextRow?'Not applicable':validDue?dueDate.toLocaleDateString('en-JM',{timeZone:'America/Jamaica',day:'numeric',month:'short',year:'numeric'}):'No due date';
                     if(validDue)dueField.setAttribute('datetime',dueDate.toISOString());else dueField.removeAttribute('datetime');
                     const overdue=validDue&&StudioNextActions.due(nextRow).overdue;dueField.classList.toggle('is-overdue',!!overdue);dueField.title=overdue?'Overdue':'';
-                    header.querySelector('.jd-status-pill').textContent=task?.title||(graphView.tasks?.length?'Workflow complete':'Workflow unavailable');
+                    header.querySelector('.jd-status-pill').textContent=stageTiming?.data?.stage||job.status||'Workflow unavailable';
                     header.querySelector('.jd-status-pill').title=header.querySelector('.jd-status-pill').textContent;
                     header.querySelector('[data-job-owner]').textContent=job.jobLead?studioFirstName(job.jobLead):'Unassigned';
                     const blocked=action?.status==='Blocked'?task?.reason||'A workflow prerequisite is blocking this task.':'';

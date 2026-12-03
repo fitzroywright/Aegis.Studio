@@ -3,7 +3,7 @@
  'use strict';
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const send=(url,options)=>json(url,options);
- const actions={Pending:[['confirm','Confirm booking']], 'Awaiting Upload':[['submit-source','Submit for Production Review']], 'Awaiting Production Review':[['accept-source','Accept source material'],['request-changes','Request source corrections']], 'Active Production':[['submit-finished','Submit finished work']], 'Awaiting Approval':[['approve-finished','Approve finished work'],['request-changes','Request production corrections']], 'Ready for Delivery':[['deliver','Record delivery']], Delivered:[['close','Complete Job']]};
+ const actions={Pending:[['confirm','Confirm booking']], 'Awaiting Upload':[['submit-source','Submit for Production Review']], 'Awaiting Production Review':[['accept-source','Accept source material'],['request-changes','Request source corrections']], 'Active Production':[['submit-finished','Submit finished work']], 'Awaiting Approval':[['approve-finished','Approve finished work'],['request-changes','Request production corrections']], 'Ready for Delivery':[['gallery','Client Gallery']], Delivered:[['close','Complete Job']]};
  const elapsed=hours=>hours==null?'Timing unavailable':hours<1?Math.floor(hours*60)+' minutes':hours<24?hours.toFixed(1)+' hours':(hours/24).toFixed(1)+' days';
  function crewPayload(form){
   return [...form.querySelectorAll('[data-crew-row]')].map(row=>({userName:row.querySelector('[name=photographer]').value,role:row.querySelector('[name=role]').value,notes:row.querySelector('[name=notes]').value,start:row.querySelector('[name=attendanceStart]').value?new Date(row.querySelector('[name=attendanceStart]').value).toISOString():null,end:row.querySelector('[name=attendanceEnd]').value?new Date(row.querySelector('[name=attendanceEnd]').value).toISOString():null}));
@@ -41,19 +41,23 @@
   const a=d.ownerAssignment,own=a&&String(d.owner||'').toLowerCase()===String(a.assigned_to||'').toLowerCase()&&String(a.assigned_to||'').toLowerCase()===String(view.userName||'').toLowerCase();
   if(a?.status==='Assigned')return own?{label:'Accept ownership',selector:'[data-wf-owner-response="accept-owner"]'}:{label:'Awaiting owner acceptance',selector:null};
   if(d.stage==='Pending')return {label:'Confirm booking',selector:view.canFrontDesk?'[data-wf-action="confirm"]':null};
-  if(!d.owner||!a||['Declined','Superseded'].includes(a.status))return {label:'Assign owner',selector:view.canAssignOwner?'[data-wf-owner]':null};
+  if(!['Active Production','Awaiting Approval','Ready for Delivery','Delivered','Awaiting Production Review'].includes(d.stage)&&(!d.owner||!a||['Declined','Superseded'].includes(a.status)))return {label:'Assign owner',selector:view.canAssignOwner?'[data-wf-owner]':null};
   if(d.stage==='Needs Photographer Assignment')return {label:'Assign photographer',selector:view.canManage&&a.status==='Accepted'?'[data-wf-session]':null};
   if(d.stage==='Awaiting Scheduling')return {label:'Schedule session',selector:view.canManage&&a.status==='Accepted'?'[data-wf-session]':null};
   if(['Scheduled','Photography In Progress'].includes(d.stage))return {label:'Record photographer status',selector:view.canManage||(d.sessions||[]).some(s=>(s.crew||[]).some(c=>String(c.user_name).toLowerCase()===String(view.userName).toLowerCase()))?'[data-wf-report]':null};
   if(d.stage==='Changes Requested')return d.correctionKind==='Production'?{label:'Resume production',selector:view.canReview?'[data-wf-action="resume-production"]':null}:{label:'Resubmit corrected source media',selector:view.canManage?'[data-wf-action="submit-source"]':null};
   const step=(actions[d.stage]||[])[0];
-  const allowed=step&&(step[0]==='confirm'?view.canFrontDesk:['accept-source','approve-finished','request-changes','submit-finished'].includes(step[0])?view.canReview:view.canManage);
+  const allowed=step&&(step[0]==='gallery'?view.canDeliver||view.canReview:step[0]==='confirm'?view.canFrontDesk:['accept-source','approve-finished','request-changes','submit-finished'].includes(step[0])?view.canReview:view.canManage);
   return {label:step?.[1]||'Review workflow',selector:allowed?'[data-wf-action="'+step[0]+'"]':null};
  }
  async function open(jobId,selector=null){
   const d=studioDialog('Assignments & Workflow','<div data-workflow-host></div>'),host=d.querySelector('[data-workflow-host]');
   d.addEventListener('close',()=>{if(host.__studioWorkflowClock)clearInterval(host.__studioWorkflowClock);},{once:true});
-  try{await render(host,jobId,()=>d.isConnected);if(selector)host.querySelector(selector)?.click();}catch(e){if(d.isConnected)host.textContent=e.message;}
+  try{await render(host,jobId,()=>d.isConnected);if(selector){
+   const action=host.querySelector(selector);
+   if(action)action.click();
+   else host.querySelector('[data-wf-error]').textContent='This action is unavailable. Check the job prerequisites and your workflow permissions.';
+  }}catch(e){if(d.isConnected)host.textContent=e.message;}
   return d;
  }
  async function render(host,jobId,isCurrent=()=>true){
@@ -63,7 +67,7 @@
   if(host.__studioWorkflowClock){clearInterval(host.__studioWorkflowClock);host.__studioWorkflowClock=null;}
 
   let available=actions[data.stage]||[];
-  available=available.filter(([key])=>key==='confirm'?view.canFrontDesk:['accept-source','approve-finished','request-changes','submit-finished'].includes(key)?review:managed);
+  available=available.filter(([key])=>key==='gallery'?view.canDeliver||view.canReview:key==='confirm'?view.canFrontDesk:['accept-source','approve-finished','request-changes','submit-finished'].includes(key)?review:managed);
   if(data.stage==='Changes Requested')available=data.correctionKind==='Production'?(review?[['resume-production','Resume production']]:[]):managed?[['submit-source','Resubmit corrected source media']]:[];
   const active=!['Completed','Cancelled'].includes(data.stage);
   const next=nextAction(view),ownerStatus=data.ownerAssignment?.status||'Unassigned';
@@ -176,6 +180,10 @@
     const note=action==='confirm';
     reason=await studioDialogReason(b.textContent.trim(),note?'Confirmation note (required for a deposit override)':'Reason / required corrections',b.textContent.trim(),{required:false,danger:action==='cancel'});
     if(reason===null)return;
+   }
+   if(action==='gallery'){
+    host.closest('dialog')?.close();
+    return root.StudioJobDetails.openClientGallery({id:jobId},()=>true);
    }
    if(action==='deliver'){
     const result=await studioDialogDecision('Record delivery','<label>Delivery method<input name="method" placeholder="Gallery, collection, courier…" required autofocus></label><label>Receipt / reference<input name="reference"></label>','Record Delivery');
