@@ -10,15 +10,26 @@ test('pending booking inquiry form initializes template controls and save handle
  const w=dom.window;t.after(()=>w.close());
  w.genericView=w.document.querySelector('main');
  w.esc=value=>String(value??'');
- w.json=async()=>[];
+ w.json=async (url, options)=>options?.method==='POST'
+  ?{id:'saved-booking',jobId:'saved-job',request:{eventDate:'2027-01-12'}}:[];
+
  w.StudioGraphTemplates={preview(){}};
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
- for(const file of ['studio-dialog.js','frontdesk.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
- w.eval("frontDeskWorkspaces=[{id:'workspace',name:'Weddings'}]");
+ w.eval(fs.readFileSync(path.join(root,'studio-dialog.js'),'utf8'));
+ w.eval(fs.readFileSync(path.join(root,'frontdesk.js'),'utf8')+
+  "\nfrontDeskWorkspaces=[{id:'workspace',name:'Weddings'}];frontDeskPage=3;"+
+  "window.bookingSelection=()=>({tab:frontDeskTab,page:frontDeskPage,bookingId:frontDeskSelectedEntry});");
  await w.openPendingBookingForm({id:'inquiry',workspaceId:'workspace',contactName:'Client',contactAddress:'client@example.test',channel:'Email',subject:'Session'},null);
  const form=w.document.querySelector('dialog form');
  assert.ok(form);
  assert.ok(form.querySelector('[data-template-preview]'));
  assert.ok(form.querySelector('[data-template-services]'));
  assert.equal(typeof form.onsubmit,'function');
+ w.showFrontDesk=async()=>{};
+ form.elements.date.value='2027-01-12';
+ await form.onsubmit(new w.Event('submit'));
+ const selection=w.bookingSelection();
+ assert.equal(selection.tab,'all');
+ assert.equal(selection.page,1);
+ assert.equal(selection.bookingId,'saved-booking');
 });

@@ -270,7 +270,8 @@ function renderFrontDesk(selectionOnly=false){
  if(frontDeskMetricView==='confirmation')entries=entries.filter(e=>e.request&&!['Confirmed','Cancelled'].includes(e.request.status));
  entries=frontDeskFilterEntries(entries);
  if(frontDeskTab==='today'&&!frontDeskMetricView)entries=entries.filter(e=>frontDeskEntryType(e)==='Appointment');
- if(frontDeskTab==='bookings'||frontDeskTab==='jobs')entries=entries.filter(e=>frontDeskEntryType(e)===(frontDeskTab==='bookings'?'Booking':'Job'));
+ if(frontDeskTab==='bookings')entries=entries.filter(e=>e.kind==='request');
+ if(frontDeskTab==='jobs')entries=entries.filter(e=>e.kind==='job');
  const statuses=[...new Set([...entries.map(frontDeskGridStatusOf),...(frontDeskGridStatus?[frontDeskGridStatus]:[])])].sort((a,b)=>a.localeCompare(b));
  if(frontDeskGridStatus)entries=entries.filter(entry=>frontDeskGridStatusOf(entry)===frontDeskGridStatus);
  entries.sort((a,b)=>{
@@ -410,13 +411,16 @@ function frontDeskSelectedMarkup(entry){
     !['Cancelled','Archived'].includes(job.status)&&entry.request?.status!=='Cancelled';
  const depositRequired=financial?.requiredDeposit;
  const depositOutstanding=financial?.depositOutstanding;
+ const confirmation=detail?.view?.data?.stage==='Pending'&&detail.view.canFrontDesk===true&&detail.view.bookingConfirmationBlocker==null
+    ?'<button type="button" class="primary" data-fd-confirm>Confirm booking</button>'
+    :detail?.view?.bookingConfirmationBlocker?'<p>'+esc(detail.view.bookingConfirmationBlocker)+'</p>':'';
  return `<section class="fd-selected-request fd-context-panel fd-appointment-panel" aria-label="Selected customer">
  <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(client?.displayName||entry.name)} ${jobCount>1?'<small class="fd-returning">Returning client</small>':''}</h2><p>${esc(client?.phone||request.clientPhone||'')}${(client?.phone||request.clientPhone)&&(client?.email||request.clientEmail)?' · ':''}${esc(client?.email||request.clientEmail||entry.contact||'')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-client>✎ Edit customer</button>':''}</header>
  <section class="fd-context-section"><div class="fd-context-title"><h3>${entry.jobId?`<button type="button" class="fd-job-title-link" data-fd-open-selected title="Open job">${esc(entry.title)}</button>`:esc(entry.title)}</h3>${frontDeskStatusPill(frontDeskGridStatusOf({...entry,job}))}</div>
  <div class="fd-appointment-columns">
   <section class="fd-appointment-column" aria-label="Appointment information"><dl class="fd-context-facts">${fact('Type',esc(frontDeskEntryType(entry)))}${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
   <section class="fd-appointment-column" aria-label="Dates and time"><dl class="fd-context-facts">${fact('Time',esc(start))}${fact('Appointment date',frontDeskPanelDate(entry.startsAtUtc||entry.date))}${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
-  <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${receptionNext}<div class="fd-context-quick">${pending?'<button type="button" class="primary" data-fd-confirm>Confirm booking</button>':''}</div></section>
+  <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${receptionNext}<div class="fd-context-quick">${pending?confirmation:''}</div></section>
  </div></section>
  ${showArrival?`<section class="fd-context-section"><h3>Customer arrival</h3>${arrival.key==='unknown'?(frontDeskVisitDate(entry)!==frontDeskDate?'<button type="button" class="action" data-fd-reception-date>Open appointment date</button>':'<p class="muted">Arrival status unavailable for this date.</p>'):`<ol class="fd-arrival-progress" aria-label="Customer arrival progress">${frontDeskArrivalStages.map(([key,label,field],i)=>{
      const value=field&&receptionState?.[field];
@@ -756,7 +760,7 @@ async function openPendingBookingForm(enquiry,client){
             feedback.textContent='Saved successfully. '+(result.jobId?'Pending Job ID: '+result.jobId+'. ':'')+'Booking Request ID: '+(result.requestId||'not returned')+'. Event date: '+(result.eventDate||'not returned')+'. Close this dialog to view the updated Front Desk list.';
             button.textContent='Saved';
             form.querySelectorAll('[data-cancel]').forEach(close=>close.textContent='Close');
-            frontDeskTab='requests';frontDeskDate=result.eventDate||frontDeskDate;frontDeskSelectedEntry=result.requestId||'';frontDeskMetricView='';
+            frontDeskTab='all';frontDeskPage=1;frontDeskDate=result.eventDate||frontDeskDate;frontDeskSelectedEntry=result.requestId||'';frontDeskMetricView='';
             try{await showFrontDesk();}catch(refreshError){console.warn('[Studio Front Desk Save] Save succeeded, but Front Desk refresh failed',refreshError);}
         }catch(error){
             const elapsedMs=Math.round(performance.now()-startedAt);

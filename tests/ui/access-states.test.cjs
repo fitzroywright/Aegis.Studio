@@ -33,7 +33,7 @@ test('pending accounts are routed away from deep links and About never reads bus
  const w=setup(t,'#studio=jobs'),calls=[];
  const payload={accountState:'PendingAccess',user:{displayName:'Jason',userName:'jason',isAdministrator:false}};
  w.StudioAccess.setSession(payload);w.studioSignedInUserReady=Promise.resolve(payload.user);
- w.json=async url=>{calls.push(url);if(url==='/api/auth/me')return payload;throw Error('Unexpected business API '+url);};
+ w.json=async url=>{calls.push(url);if(url==='/api/auth/me')return payload;if(url==='/api/studio/about')return {deployedVersion:'test-build'};throw Error('Unexpected business API '+url);};
  w.eval(read('studio-admin.js'));w.eval(read('studio-navigation.js'));w.eval(read('studio-shell-nav.js'));
  await settle();await settle();
  assert.equal(w.document.body.dataset.studioView,'access-pending');assert.match(w.genericView.textContent,/access is pending/);
@@ -46,7 +46,8 @@ test('pending accounts are routed away from deep links and About never reads bus
  await w.studioNavigate('staff-roles');assert.equal(w.document.body.dataset.studioView,'access-pending');
  await w.studioNavigate('about');assert.ok(w.document.querySelector('.studio-about'));assert.equal(w.document.querySelector('[data-service-status],[data-demo-remove],[data-about-api-key]'),null);
  await w.studioNavigate('jobs',{browserHistory:true});assert.equal(w.document.body.dataset.studioView,'access-pending');
- assert.ok(calls.every(url=>url==='/api/auth/me'));
+ assert.ok(calls.includes('/api/studio/about'));
+ assert.ok(calls.every(url=>['/api/auth/me','/api/studio/about'].includes(url)));
 });
 test('403 route reads show access denied while service failures retain the retry diagnostic',async t=>{
  const w=setup(t,'#studio=about');w.json=async()=>({user:{isAdministrator:false}});

@@ -29,7 +29,7 @@ test('bell requests only unread messages and never loads announcements',async t=
  const dom=new JSDOM('<button id="notificationButton"></button>',{url:'https://studio.test',runScripts:'outside-only'}),w=dom.window;t.after(()=>w.close());const urls=[];
  w.fetch=async url=>{urls.push(url);return {ok:true,json:async()=>({items:[{isUnread:true,message:{subject:'Unread'}},{isUnread:false,message:{subject:'Already read'}}]})};};
  w.eval(read('notifications.js'));await w.document.getElementById('notificationButton').onclick();
- const panel=w.document.getElementById('studioMessageBellPanel');assert.match(panel.textContent,/Unread/);assert.doesNotMatch(panel.textContent,/Already read|Announcements/);assert.deepEqual(urls,['/api/messages/inbox?offset=0&limit=8&unreadOnly=true']);
+ const panel=w.document.getElementById('studioMessageBellPanel');assert.match(panel.textContent,/Unread/);assert.doesNotMatch(panel.textContent,/Already read|Announcements/);assert.deepEqual(urls,['/api/messages/inbox?offset=0&limit=20&unreadOnly=true']);
 });
 test('the unread message feed stays independent of retired Job Details cards and actions',async t=>{
  const {w}=require('./job-detail-fixture.cjs').environment(t);w.eval(read('notifications.js'));

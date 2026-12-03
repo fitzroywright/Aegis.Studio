@@ -9595,7 +9595,6 @@ body[data-studio-view="finance"] .studio-report-strip {display:flex;flex-wrap:wr
 .studio-report-nav button[aria-current="page"]{border-bottom-color:#bf7d37;background:var(--theme-surface-alt,#eef2f7);font-weight:800;}
 .studio-report-nav button:hover,.studio-report-nav button:focus-visible{background:var(--theme-surface-alt,#eef2f7);outline-offset:-2px;}
 .studio-report-view{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:10px;min-width:0;}
-.studio-report-view[hidden]{display:none!important;}
 .studio-report-view>.studio-report-chart-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));}
 @media(max-width:650px){.studio-report-nav button{flex:1 1 45%;text-align:center;padding:8px 6px;}.studio-report-view>.studio-report-chart-grid{grid-template-columns:minmax(0,1fr);}}
 

@@ -172,7 +172,7 @@ test('Selected File saves collection and subjects while preserving production me
 test('Selected Image has a thin metadata title and saves token tags on the photo',async t=>{
  const {w,fixture}=environment(t);await w.openWorkspaceJob('job');await settle();await openPhoto(w);
  const card=w.document.querySelector('.job-detail-selected-file');assert.equal(card.querySelector('.jd-card-heading h2'),null);assert.match(card.querySelector('.jd-selected-file-meta').textContent,/JPEG.*v1/);
- assert.equal(card.querySelector('.job-detail-selected-content > strong'),null);assert.equal(card.querySelectorAll('.jd-file-fields > label').length,2);
+ assert.equal(card.querySelector('.job-detail-selected-content > strong'),null);assert.deepEqual([...card.querySelectorAll('.jd-file-fields select')].map(field=>field.name),['status','collection','subjects']);
  let input=card.querySelector('[data-tag-input]');input.value=' Portrait, portrait, Blue backdrop ';let prevented=false;
  input.onkeydown({key:'Enter',preventDefault(){prevented=true;}});assert.equal(prevented,true);assert.equal(card.querySelectorAll('.jd-tag-token').length,2);
  const form=card.querySelector('form');await form.onsubmit({preventDefault(){}});

@@ -102,11 +102,11 @@ test('link errors remain visible and retryable; client navigation closes the dia
 test('Clients directory uses Jobs-style board, inline filters and scrolling rows',async t=>{
  const {w}=setup();t.after(()=>w.close());await w.StudioClients.render();
  assert.ok(w.document.querySelector('.crm-jobs-board'));
- assert.ok(w.document.querySelector('.crm-jobs-head [data-search]'));
- assert.ok(w.document.querySelector('.crm-jobs-head [data-header-status]'));
+ assert.ok(w.document.querySelector('.crm-jobs-board thead [data-search]'));
+ assert.ok(w.document.querySelector('.crm-jobs-board thead [data-inline-filter=status]'));
  assert.ok(w.document.querySelector('.crm-jobs-body [data-client-row]'));
  assert.ok(w.document.querySelector('.crm-pagination'));
- assert.equal(w.document.querySelectorAll('.crm-jobs-head th').length,6);
+ assert.equal(w.document.querySelectorAll('.crm-jobs-board thead th').length,w.document.querySelector('.crm-jobs-body [data-client-row]').cells.length);
  assert.equal(w.document.querySelector('[data-import]'),null);
  assert.equal(w.document.querySelector('[data-export]'),null);
  w.document.querySelector('[data-client-view=active]').click();

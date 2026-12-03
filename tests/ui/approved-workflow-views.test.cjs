@@ -60,17 +60,31 @@ test('Delivery shows real balances, leaves failed financial reads unavailable, a
  assert.deepEqual(notices,['j']);assert.equal(payments[0].context.jobId,'j');assert.equal(navigation[0].view,'clients');assert.equal(navigation[0].options.tab,'finance');
  w.genericView.querySelector('[data-delivery-row="j2"]').click();assert.match(w.genericView.querySelector('.workflow-detail').textContent,/Accounts unavailable/);
 });
-test('Front Desk tabs retain request review, safe confirmation and deposits',async t=>{
- const {w,calls}=setup(t,'frontdesk');w.StudioStatusOrder={sort:values=>values};
- w.configureFrontDesk([{id:'r',jobId:'j',status:'AwaitingDeposit',recordedDeposit:5000,request:{clientName:'Miller Family',title:'Family portraits',requiredDeposit:10000,eventDate:'2026-10-30'}}]);
- assert.equal(w.genericView.querySelectorAll('[data-fd-tab]').length,3);
- assert.match(w.genericView.querySelector('.fd-selected-request').textContent,/Awaiting deposit/);assert.ok(w.genericView.querySelector('[data-fd-deposit]'));
- assert.match(w.genericView.querySelector('[data-fd-row-open]').textContent,/Deposit needed/);
- let payment;w.launchFrontDeskPos=async(action,context)=>{payment={action,context};};
- w.genericView.querySelector('[data-fd-deposit]').click();await settle();assert.equal(payment.context.bookingId,'r');
- const original=w.json;w.json=async(url,options)=>url.endsWith('/workflow-graph')?{revision:12}:url.endsWith('/workflow-graph/actions')?(calls.push({url,options}),{}):original(url,options);
- w.eval('showFrontDesk=async()=>{};');w.genericView.querySelector('[data-fd-confirm]').click();await settle();
- const command=calls.find(c=>c.url.endsWith('/workflow-graph/actions'));assert.equal(JSON.parse(command.options.body).expectedRevision,12);
+test('Front Desk shows the deposit blocker and uses the authoritative confirmation revision',async t=>{
+ const {w,fixture,render}=require('./frontdesk-reception-fixture.cjs')(t);
+ const booking=fixture.requests[0];booking.status='AwaitingDeposit';booking.recordedDeposit=500;
+ fixture.jobs[0].status='Pending';
+ let blocker='The required deposit is not satisfied. Record the deposit or obtain an Operations Manager override before confirming.';
+ fixture.custom=async(url,options)=>{
+  if(url==='/api/jobs/expected/connected-workflow')return {canFrontDesk:true,bookingConfirmationBlocker:blocker,data:{stage:'Pending'}};
+  if(url.endsWith('/workflow-graph'))return {revision:12};
+  if(url.endsWith('/workflow-graph/actions'))return {};
+ };
+ await render();
+ const select=()=>w.genericView.querySelector('[data-fd-row-open="booking-expected"]').click();
+ select();await settle();
+ assert.match(w.genericView.querySelector('.fd-selected-request').textContent,/required deposit is not satisfied/);
+ assert.equal(w.genericView.querySelector('[data-fd-confirm]'),null);
+ assert.match(w.genericView.querySelector('[data-fd-payment]').textContent,/Record deposit/);
+ w.genericView.querySelector('[data-fd-payment]').click();await settle();
+ assert.deepEqual(fixture.actions.at(-1),['pos','TakePayment',{jobId:'expected'}]);
+
+ blocker=null;booking.recordedDeposit=2000;
+ w.fdTest.clearDetails();select();await settle();
+ w.genericView.querySelector('[data-fd-confirm]').click();await settle();
+ const command=fixture.calls.find(c=>c.url.endsWith('/workflow-graph/actions'));
+ assert.equal(JSON.parse(command.options.body).expectedRevision,12);
+ assert.equal(JSON.parse(command.options.body).action,'confirm-booking');
 });
 test('Production lists jobs by stage and opens Job Details',async t=>{
  const {w,navigation}=setup(t,'production');

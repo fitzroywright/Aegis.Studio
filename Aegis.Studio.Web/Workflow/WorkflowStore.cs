@@ -31,7 +31,20 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
     public object View(Guid job,ClaimsPrincipal u)
     {
         if(!access.HasPermission(u,job,"ViewJob"))throw new UnauthorizedAccessException();
-        using var c=database.OpenConnection();return new {data=Snapshot(c,null,job),canManage=CanManage(u,job),canReview=IsProductionManager(u),canFinance=IsFinance(u),canFrontDesk=IsFrontDesk(u),canOverride=IsOperations(u),canReopen=IsOperations(u),canAssignOwner=Manager(u,((JsonElement)Snapshot(c,null,job)).GetProperty("workspaceId").GetGuid()),userName=Name(u)};
+        using var c = database.OpenConnection();
+        var data = Snapshot(c, null, job);
+        var workspace = data.GetProperty("workspaceId").GetGuid();
+        var canFrontDesk = IsFrontDesk(u);
+        var stage = data.GetProperty("stage").GetString();
+        var bookingConfirmationBlocker = stage == "Pending"
+            ? canFrontDesk ? BookingConfirmationBlocker(c, null, job, workspace, stage) : "A Front Desk employee can confirm this booking."
+            : null;
+        return new
+        {
+            data, canManage = CanManage(u, job), canReview = IsProductionManager(u), canFinance = IsFinance(u),
+            canFrontDesk, canOverride = IsOperations(u), canReopen = IsOperations(u),
+            canAssignOwner = Manager(u, workspace), userName = Name(u), bookingConfirmationBlocker
+        };
     }
     public IReadOnlyList<object> Monitor(ClaimsPrincipal u)
     {
@@ -325,18 +338,10 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
                 if(request.Method=="Approved")Sql(c,tx,"insert into studio_workflow_overrides(id,job_id,kind,actor,reason,original_requirement) select $1,$2,'Deposit',$3,$4,coalesce((select (payload->>'requiredDeposit')::numeric from studio_frontdesk_requests where job_id=$2 limit 1),0)",request.AssignmentRequestId,job,actor,request.Reason);
                 Notify(c,tx,job,request.OperationId.ToString(),"Front Desk","Booking override "+request.Method);break;
             case "confirm":
-                CatalogWorkOrders.ConfirmAgreements(c,tx,job);
                 if(!IsFrontDesk(user))throw new UnauthorizedAccessException();
-                if(workspace==WorkflowRules.UnassignedWorkspaceId)throw new ArgumentException("Route the booking to a business workspace before confirmation.");
-                if(stage!="Pending")throw new ArgumentException("Only Pending Jobs may be confirmed.");
-                decimal requiredDeposit=Convert.ToDecimal(Scalar(c,tx,"select coalesce((select (payload->>'requiredDeposit')::numeric from studio_frontdesk_requests where job_id=$1 limit 1),0)",job));
-                decimal paidDeposit=Convert.ToDecimal(Scalar(c,tx,"select coalesce(sum(amount),0) from studio_financial_events where job_id=$1 and kind in ('Deposit','Payment','POS Sale','POS Refund','Refund','Reversal')",job));
-                bool deposit=WorkflowRules.DepositEligible(paidDeposit,requiredDeposit);
-                if(!deposit)
-                {
-                    if(!Exists(c,tx,"select exists(select 1 from studio_booking_override_requests r join studio_workflow_overrides o on o.id=r.id where r.job_id=$1 and r.status='Approved' and o.kind='Deposit' and o.original_requirement >= $2)",job,requiredDeposit))
-                        throw new ArgumentException("The required deposit is not satisfied. Request an Operations Manager override and obtain its approval before confirming.");
-                }
+                if (BookingConfirmationBlocker(c, tx, job, workspace, stage) is string blocker)
+                    throw new ArgumentException(blocker);
+                CatalogWorkOrders.ConfirmAgreements(c,tx,job);
                 Sql(c, tx, """
                     insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc)
                     select r.id,r.job_id,'Charge',(r.payload#>>'{priceSnapshot,priceMinor}')::numeric/100,
@@ -585,6 +590,25 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
         Sql(c,tx,"insert into studio_workflow_publications(id,job_id,submission_id,reference,provider,actor) values($1,$2,$3,$4,$5,$6)",operation,job,submission,publication.Reference,publication.Provider,actor);
         Notify(c,tx,job,operation.ToString(),"Front Desk","Approved gallery handoff recorded");
     }
+    private static string? BookingConfirmationBlocker(NpgsqlConnection c, NpgsqlTransaction? tx, Guid job, Guid workspace, string? stage)
+    {
+        if (workspace == WorkflowRules.UnassignedWorkspaceId) return "Route the booking to a business workspace before confirmation.";
+        if (stage != "Pending") return "Only Pending Jobs may be confirmed.";
+        var required = Convert.ToDecimal(Scalar(c, tx, """
+            select coalesce((select (payload->>'requiredDeposit')::numeric from studio_frontdesk_requests where job_id=$1 limit 1),0)
+            """, job));
+        var paid = Convert.ToDecimal(Scalar(c, tx, """
+            select coalesce(sum(amount),0) from studio_financial_events
+            where job_id=$1 and kind in ('Deposit','Payment','PaymentConfirmation','POS Sale','POS Refund','Refund','Reversal')
+            """, job));
+        if (WorkflowRules.DepositEligible(paid, required)) return null;
+        if (Exists(c, tx, """
+            select exists(select 1 from studio_booking_override_requests r join studio_workflow_overrides o on o.id=r.id
+                where r.job_id=$1 and r.status='Approved' and o.kind='Deposit' and o.original_requirement >= $2)
+            """, job, required)) return null;
+        return "The required deposit is not satisfied. Record the deposit or obtain an Operations Manager override before confirming.";
+    }
+
     public static JsonElement Snapshot(NpgsqlConnection c,NpgsqlTransaction? tx,Guid job)
     {
         var value=Scalar(c,tx,"""

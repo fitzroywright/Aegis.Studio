@@ -29,9 +29,9 @@ test('Jobs uses its inline status filter and the shared attention drawer without
  const need=w.document.querySelector('#studioAttentionDrawer [data-sj-job="job-0"]');assert.match(need.textContent,/Portrait 0.*Job owner needed/s);need.click();await settle();assert.equal(fixture.opened.at(-1),'job-0');
 });
 
-test('Job Details shows current status and stage age in the identity overlay without a rail',async t=>{
+test('Job Details shows workflow status separately from identity without a rail',async t=>{
  const {w}=require('./job-detail-fixture.cjs').environment(t);await w.openWorkspaceJob('job');await settle();
- const menu=w.document.querySelector('#jobIdentityMenu');assert.equal(menu.hidden,true);w.document.querySelector('.jd-job-name-toggle').click();assert.equal(menu.hidden,false);assert.match(menu.textContent,/Current StatusProduction.*Time in Stage.*Williams & Clarke/s);assert.equal(w.document.querySelector('#studioContextRail,.job-detail-right'),null);
+ const menu=w.document.querySelector('#jobIdentityMenu');assert.equal(menu.hidden,true);w.document.querySelector('.jd-job-name-toggle').click();assert.equal(menu.hidden,false);assert.match(menu.textContent,/ClientWilliams & Clarke/);assert.match(w.document.querySelector('.jd-job-stage-meta').textContent,/Current Job Stage.*Production.*Time in Stage/s);assert.equal(w.document.querySelector('#studioContextRail,.job-detail-right'),null);
 });
 
 test('retired Activity actions stay out of the avatar, footer and page',async t=>{

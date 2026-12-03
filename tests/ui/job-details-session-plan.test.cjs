@@ -39,7 +39,7 @@ test('collection and subject navigation share the gallery filters and clear an i
  assert.equal(f.q('[data-collection]').value,'Parents');
 });
 test('multi-photo subject assignment and collection moves retain production details and tags',async t=>{
- const f=environment(t);await f.mount();f.q('[data-jd-asset="b"]').click();assert.equal(f.q('[data-selection-count]').textContent,'2 selected');
+ const f=environment(t);await f.mount();f.q('[data-jd-asset="a"]').click();f.q('[data-jd-asset="b"]').click();assert.equal(f.q('[data-selection-count]').textContent,'2 selected');
  f.q('[data-assign-selected]').click();let form=f.q('dialog form');form.elements.target.options[2].selected=true;
  await form.onsubmit({preventDefault(){}});assert.ok(f.assets.every(a=>a.subjects.length===1&&a.subjects[0]==='child'));
  assert.equal(f.assets[0].status,'Needs Review');assert.equal(f.assets[0].assignedTo,'editor');assert.deepEqual(f.assets[0].tags,['Retake']);assert.equal(f.assets[0].captureAtUtc,'2026-10-30T12:00:00Z');
@@ -50,7 +50,7 @@ test('multi-photo subject assignment and collection moves retain production deta
 test('partial selection edits report progress and retry only the unsaved photo',async t=>{
  const f=environment(t),read=f.w.json;let fail=true;const writes=[];
  f.w.json=async(url,options)=>{if(options?.method==='PUT'){writes.push(url);if(url.endsWith('/b')&&fail){fail=false;throw Error('Offline');}}return read(url,options);};
- await f.mount();f.q('[data-jd-asset="b"]').click();f.q('[data-move-selected]').click();const form=f.q('dialog form');form.elements.target.value='Children';await form.onsubmit({preventDefault(){}});
+ await f.mount();f.q('[data-jd-asset="a"]').click();f.q('[data-jd-asset="b"]').click();f.q('[data-move-selected]').click();const form=f.q('dialog form');form.elements.target.value='Children';await form.onsubmit({preventDefault(){}});
  assert.match(form.querySelector('[role=alert]').textContent,/1 of 2 saved.*Offline/);assert.equal(form.elements.target.disabled,true);
  await form.onsubmit({preventDefault(){}});assert.equal(writes.filter(url=>url.endsWith('/a')).length,1);assert.equal(writes.filter(url=>url.endsWith('/b')).length,2);assert.ok(f.assets.every(a=>a.collection==='Children'));
 });
@@ -82,7 +82,7 @@ test('collapsed read failures stay visible and permission failures do not expose
 });
 
 test('disposing a job closes the selection editor and prevents changes to the previous job',async t=>{
- const f=environment(t),controller=await f.mount();f.q('[data-assign-selected]').click();const form=f.q('dialog form');form.elements.target.options[2].selected=true;
+ const f=environment(t),controller=await f.mount();f.q('[data-jd-asset="a"]').click();f.q('[data-assign-selected]').click();const form=f.q('dialog form');form.elements.target.options[2].selected=true;
  f.stop();controller.dispose();assert.equal(f.q('dialog'),null);await form.onsubmit({preventDefault(){}});assert.equal(f.calls.some(c=>c.options?.method==='PUT'),false);
 });
 

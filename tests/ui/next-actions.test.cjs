@@ -53,13 +53,18 @@ test('an enquiry converted by another user opens its linked job without offering
  const {w,actions}=setup(t),api=w.json;w.json=async(url,options)=>url==='/api/conversations/c'?{id:'c',jobId:'linked'}:url.endsWith('/sending-identities')?{identities:[]}:api(url,options);
  const dialog=await w.StudioNextActions.openEnquiry('c');assert.equal(dialog.querySelector('form'),null);dialog.querySelector('[data-linked-job]').click();assert.equal(actions[0][1].jobId,'linked');
 });
-test('Front Desk All view shows actions and filters responsible and due without replacing appointment controls',async t=>{
+test('Front Desk shows the selected appointment’s next action, responsibility and due date',async t=>{
  const setupFrontDesk=require('./frontdesk-reception-fixture.cjs'),{w,fixture,render}=setupFrontDesk(t);
  w.eval(read('studio-next-actions.js'));const actions=[row({entityId:'expected',jobId:'expected',assignedTo:'lisa'}),row({entityId:'arrived',jobId:'arrived',assignedTo:'paul',dueAtUtc:'2020-01-01T00:00:00Z'})];
  fixture.custom=async url=>url==='/api/work/next-actions'?actions:undefined;
- await render();w.document.querySelector('[data-fd-tab=all]').click();assert.match(w.document.querySelector('.fd-next-table thead').textContent,/Next required action.*Responsible.*Due/);
- assert.equal(w.document.querySelectorAll('[data-fd-row-open]').length,5);assert.equal(w.document.querySelector('.fd-selected-request'),null);
- const owner=w.document.querySelector('[data-fd-action-owner]');owner.value='paul';owner.dispatchEvent(new w.Event('change'));assert.equal(w.document.querySelectorAll('[data-fd-row-open]').length,1);assert.match(w.document.querySelector('tbody').textContent,/Overdue/);
+ await render();
+ const type=w.document.querySelector('[data-fd-type]');type.value='all';type.dispatchEvent(new w.Event('change'));
+ assert.equal(w.document.querySelectorAll('[data-fd-row-open]').length,5);
+ w.document.querySelector('[data-fd-row-open="booking-arrived"]').click();
+ const sidebar=w.document.querySelector('.fd-selected-request');
+ assert.match(sidebar.textContent,/paul/);
+ assert.match(sidebar.textContent,/Overdue/);
+ assert.ok(sidebar.querySelector('[data-fd-reception-action]'));
 });
 test('Needs Attention replaces duplicate status summaries with the actual next action',async t=>{
  const {w}=setup(t),current=row({action:{key:'review',title:'Review source photographs',reason:'Awaiting review'}});const api=w.json;

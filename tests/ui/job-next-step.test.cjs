@@ -45,7 +45,7 @@ test('a completed graph has no outstanding action and leaves no stale action lin
  w.StudioNextActions.mount(host,null);
  assert.equal(w.StudioJobDetails.workflowAction(graph(['Completed','Completed','Completed'])),null);assert.equal(host.querySelector('button'),null);
 });
-test('Job Details uses one display workflow and its next action opens the assigned task dialog',async t=>{
+test('Job Details uses one display workflow and its next action opens the assigned task panel',async t=>{
  const{environment}=require('./job-detail-fixture.cjs'),{w,fixture}=environment(t);
  w.studioDialog=(title,html)=>{const d=w.document.createElement('dialog');d.innerHTML='<div class="studio-dialog-body">'+html+'</div>';d.close=()=>d.remove();w.document.body.append(d);return d;};
  const api=w.json;w.json=(url,options)=>url.startsWith('/api/work/next-actions')?Promise.resolve([{kind:'job',entityId:'job',jobId:'job',canManage:true,assignedTo:'lisa',dueAtUtc:'2026-11-20T15:00:00Z',action:{key:'task:production',title:'Production',reason:'Production is in progress.',route:'task',taskId:'activity-production'}}]):api(url,options);
@@ -56,7 +56,7 @@ test('Job Details uses one display workflow and its next action opens the assign
  assert.equal(summary.querySelector('.jd-next-action').nextElementSibling,summary.querySelector('.jd-action-due'));assert.equal(summary.querySelector('[data-job-responsible]').textContent,'lisa');assert.equal(w.document.querySelector('#jobIdentityMenu [data-job-responsible]'),null);assert.match(summary.querySelector('[data-job-action-due]').textContent,/20.*Nov.*2026/);assert.equal(summary.querySelector('[data-job-action-due]').getAttribute('datetime'),'2026-11-20T15:00:00.000Z');assert.doesNotMatch(summary.querySelector('.jd-next-action').textContent,/Responsible:|Due:/);
  assert.ok(summary.querySelector('[data-job-action-due]').nextElementSibling.querySelector('[data-next-edit]'));assert.equal(summary.querySelector('.jd-next-action [data-next-edit]'),null);
  assert.ok(fixture.calls.some(c=>c.url.endsWith('/workflow-graph')));assert.equal(fixture.calls.some(c=>c.url.endsWith('/connected-workflow')),true);
- next.click();await new Promise(r=>setTimeout(r,20));assert.match(w.document.querySelector('dialog:not([id])').textContent,/Production/);
+ next.click();await new Promise(r=>setTimeout(r,20));assert.match(w.document.querySelector('.sg-next-action-slide[aria-label="Next required action"]').textContent,/Production/);
  assert.equal(w.document.querySelectorAll('.job-detail-workflow-dialog').length,0);
 });
 test('workflow load failure remains visible in the shared attention drawer and Retry reloads it',async t=>{
