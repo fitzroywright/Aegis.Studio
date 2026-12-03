@@ -170,8 +170,44 @@ test('private original retrieval needs its own integration credential and honors
  assert.equal(authorized.status,200);
  assert.deepEqual(Buffer.from(await authorized.arrayBuffer()),bytes);
  assert.equal(authorized.headers.get('cache-control'),'private, no-store');
+ const originalHeaders={Authorization:'Bearer '+keys[1].secret};
+ const ack=await fetch(path.replace(/original$/,'download-ack'),{method:'POST',headers:originalHeaders});
+ assert.equal(ack.status,409);
+ assert.equal((await ack.json()).code,'transfer_cleanup_disabled');
+ const retained=await fetch(path,{headers:originalHeaders});
+ assert.deepEqual(Buffer.from(await retained.arrayBuffer()),bytes);
  assert.equal((await fetch(api+'/galleries/'+gallery+'/revoke',{method:'POST',headers:pub,body:'{}'})).status,200);
  assert.equal((await fetch(path,{headers:{Authorization:'Bearer '+keys[1].secret}})).status,404);
+});
+test('gallery access expires from first publication without deleting photographs',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'studio-gallery-expiry-'));
+ const dbPath=join(directory,'intake.sqlite');
+ const secret='gallery-expiry-test-credential-only-01234567890';
+ const origin=await fixture(t,{INTAKE_DB_PATH:dbPath,PUBLIC_GALLERY_ACCESS_DAYS:'30',
+  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'gallery-test',secret,scopes:['gallery:publish','gallery:original:read']}])});
+ t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ const publication='11111111-1111-4111-8111-111111111111',client='22222222-2222-4222-8222-222222222222',
+  version='33333333-3333-4333-8333-333333333333';
+ const galleries=origin+'/api/v1/galleries',gallery=galleries+'/'+publication,media=gallery+'/media/'+version;
+ const headers={Authorization:'Bearer '+secret,'Content-Type':'application/json'};
+ const publish=()=>fetch(gallery+'/publish',{method:'POST',headers,body:'{}'});
+ assert.equal((await fetch(galleries,{method:'POST',headers,
+  body:JSON.stringify({id:publication,clientId:client,title:'Gallery access test',items:[{versionId:version,fileName:'portrait.jpg'}]})})).status,200);
+ assert.equal((await fetch(media,{method:'PUT',headers:{...headers,'Content-Type':'image/jpeg'},
+  body:Buffer.from([255,216,255,217])})).status,200);
+ assert.equal((await publish()).status,200);
+ const db=new DatabaseSync(dbPath);
+ t.after(()=>db.close());
+ const readGallery=()=>JSON.parse(db.prepare('select payload from galleries where id=?').get(publication).payload);
+ const expiry=readGallery().expiresAt;
+ assert.ok(Date.parse(expiry)>Date.now()+29*86400000);
+ assert.equal((await publish()).status,200);
+ assert.equal(readGallery().expiresAt,expiry);
+ const expired={...readGallery(),expiresAt:'2000-01-01T00:00:00.000Z'};
+ db.prepare('update galleries set payload=? where id=?').run(JSON.stringify(expired),publication);
+ assert.equal((await fetch(media+'/original',{headers})).status,404);
+ assert.equal((await publish()).status,409);
+ assert.equal(db.prepare('select count(*) as count from media where gallery_id=?').get(publication).count,1);
 });
 test('production hostnames require an explicit allowlist',()=>{
  assert.throws(()=>createServer({SESSION_SECRET:'test-only-session-secret-at-least-32-chars',

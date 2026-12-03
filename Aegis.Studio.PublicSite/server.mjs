@@ -1,4 +1,5 @@
 import { createIntakeApi } from './intake-api.mjs';
+import { galleryIsAvailable } from './intake-store.mjs';
 import { ClientAuthentication } from './client-auth.mjs';
 import http from 'node:http';
 import { pipeline } from 'node:stream/promises';
@@ -131,7 +132,7 @@ export function createServer(env = process.env) {
       if(req.method==='GET'&&url.pathname==='/api/client-galleries'){
         if(!user||!user.clientId){json(res,401,{message:'Verified client identity linking is required.'});return;}
         const rows=intake.store.db.prepare('SELECT id,payload FROM galleries WHERE client_id=?').all(user.clientId);
-        json(res,200,{items:rows.map(x=>JSON.parse(x.payload)).filter(x=>x.published).map(x=>({reference:x.id,title:x.title}))});return;
+        json(res,200,{items:rows.map(x=>JSON.parse(x.payload)).filter(x=>galleryIsAvailable(x)).map(x=>({reference:x.id,title:x.title,expiresAt:x.expiresAt??null}))});return;
       }
       if(req.method==='POST'&&url.pathname==='/api/v1/client-link-proofs/redeem'){
         requireSameOrigin(req,url);
@@ -155,10 +156,10 @@ export function createServer(env = process.env) {
         const row=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
         if(!row||row.client_id!==user.clientId){json(res,404,{message:'Gallery not found.'});return;}
         const gallery=JSON.parse(row.payload);
-        if(!gallery.published){json(res,404,{message:'Gallery is not published.'});return;}
+        if(!galleryIsAvailable(gallery)){json(res,404,{message:'Gallery is unavailable.'});return;}
         if(galleryPage&&req.method==='GET'){
           const selected=new Set(intake.store.db.prepare('SELECT id FROM selections WHERE gallery_id=? AND selected=1').all(galleryId).map(x=>x.id));
-          json(res,200,{reference:galleryId,publicationId:galleryId,title:gallery.title,finalDeliveryAvailable:false,
+          json(res,200,{reference:galleryId,publicationId:galleryId,title:gallery.title,expiresAt:gallery.expiresAt??null,finalDeliveryAvailable:false,
             items:gallery.items.map(x=>({...x,selected:selected.has(x.versionId)})),nextCursor:null});return;
         }
         if(galleryItem&&req.method==='GET'){

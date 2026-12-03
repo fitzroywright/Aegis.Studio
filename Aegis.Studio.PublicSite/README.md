@@ -20,6 +20,10 @@ See [the API guide](../docs/public-site-v1/INTEGRATION.md), [OpenAPI](public-sit
 
 Use a persistent writable volume for `INTAKE_DB_PATH`, including SQLite WAL files. The database stores intake, replay keys, roster drafts, attachment quarantine, payment events, gallery metadata, media, selection drafts and durable submitted selection snapshots. Back it up using SQLite's online backup mechanism or while the service is stopped. Do not copy only the main database file from an active WAL database. Restrict volume access and protect backups.
 
+Set `PUBLIC_GALLERY_ACCESS_DAYS` to expire newly published galleries after the configured number of days. Publication retries preserve the original expiry. Existing active galleries retain their recorded access policy. Expiration ends access and preserves the underlying files.
+
+Published gallery media is retained by default. `GALLERY_TEMPORARY_TRANSFER_CLEANUP_ENABLED=true` enables the legacy temporary transfer workflow, which deletes the public site's media copies seven days after upload or when an authorized integration acknowledges a durable copy. Keep the switch off for a customer-facing gallery installation. Review the storage backup before enabling it for a transfer-only installation.
+
 The Dockerfile uses Node 24 and runs as the unprivileged node user, listens on `0.0.0.0:8080`, and installs from the committed lockfile. Build the image on the MacBook, then deploy the resulting image behind HTTPS with a persistent `/app/data` volume. Pin deployment image tags to the reviewed revision.
 
 ## Identity and payment boundaries

@@ -2579,7 +2579,8 @@
     },
     "/galleries/{id}/publish": {
       "post": {
-        "summary": "Publish gallery; publishing requires every declared media item",
+        "summary": "Publish gallery after all declared media items are ready",
+        "description": "A configured access window starts at first publication and is preserved across retries. An expired publication requires a new publication. Expiration retains media.",
         "operationId": "post__galleries_id_publish",
         "security": [
           {
@@ -2649,7 +2650,7 @@
             }
           },
           "409": {
-            "description": "Conflicting revision or replay",
+            "description": "Media or protected previews are pending, or gallery access has expired",
             "content": {
               "application/json": {
                 "schema": {

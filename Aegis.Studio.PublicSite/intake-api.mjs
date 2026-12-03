@@ -3,7 +3,7 @@ import { BookingPromotionAssets } from './booking-promotion-assets.mjs';
 import { randomUUID, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { readRosterFile } from './roster-file.mjs';
-import { IntakeStore, validateRoster, fail } from './intake-store.mjs';
+import { IntakeStore, validateRoster, fail, galleryIsAvailable } from './intake-store.mjs';
 import { WorkDayExchangeStore } from './workday-exchange-store.mjs';
 import { createPreview } from './gallery-watermark.mjs';
 import { GalleryObjectStorage } from './gallery-object-storage.mjs';
@@ -15,6 +15,10 @@ import { execFile } from 'node:child_process';
 const run = promisify(execFile);
 const equal=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
 export function createIntakeApi(env,readBody,json) {
+  const accessPolicy=String(env.PUBLIC_GALLERY_ACCESS_DAYS ?? '').trim();
+  const accessDays=Number(accessPolicy);
+  if(accessPolicy && (!/^[0-9]+$/.test(accessPolicy) || accessDays<1 || accessDays>3650))
+    throw Error('PUBLIC_GALLERY_ACCESS_DAYS must be a whole number from 1 to 3650.');
   const store=new IntakeStore(env.INTAKE_DB_PATH || './data/intake.sqlite');
   const mediaStorage=new GalleryObjectStorage(env,store);
   const bookingMedia=new BookingPromotionAssets(env,store,mediaStorage);
@@ -24,7 +28,8 @@ export function createIntakeApi(env,readBody,json) {
   bookingRetentionTimer.unref();
   // Retain a tombstone even after the temporary media bytes have been removed.
   store.db.exec("CREATE TABLE IF NOT EXISTS gallery_media_retention(gallery_id TEXT NOT NULL,photo_id TEXT NOT NULL,uploaded_at_utc TEXT NOT NULL,deleted_at_utc TEXT,delete_reason TEXT,PRIMARY KEY(gallery_id,photo_id))");
-  let cleanupRunning=false;
+  const transferCleanupEnabled=env.GALLERY_TEMPORARY_TRANSFER_CLEANUP_ENABLED==='true';
+  let cleanupRunning=false,stopped=false;
   async function deleteTransferredImage(galleryId,photoId,reason){
     const record=store.db.prepare('SELECT deleted_at_utc FROM gallery_media_retention WHERE gallery_id=? AND photo_id=?').get(galleryId,photoId);
     if(!record||record.deleted_at_utc)return false;
@@ -40,20 +45,23 @@ export function createIntakeApi(env,readBody,json) {
     return true;
   }
   async function purgeExpiredGalleryMedia(){
-    if(cleanupRunning)return;
+    if(stopped||cleanupRunning)return;
     cleanupRunning=true;
     try{
       const cutoff=new Date(Date.now()-7*24*60*60*1000).toISOString();
       const rows=store.db.prepare('SELECT gallery_id,photo_id FROM gallery_media_retention WHERE deleted_at_utc IS NULL AND uploaded_at_utc<=? LIMIT 100').all(cutoff);
       for(const row of rows){
+        if(stopped)break;
         try{await deleteTransferredImage(row.gallery_id,row.photo_id,'Expired7Days');}
         catch(error){console.error('Gallery retention cleanup failed',row.gallery_id,row.photo_id,error);}
       }
     }finally{cleanupRunning=false;}
   }
-  const retentionTimer=setInterval(()=>{purgeExpiredGalleryMedia().catch(error=>console.error('Gallery retention cleanup error',error));},60*60*1000);
-  retentionTimer.unref?.();
-  queueMicrotask(()=>{purgeExpiredGalleryMedia().catch(error=>console.error('Gallery retention startup cleanup error',error));});
+  const logRetentionError=error=>console.error('Gallery retention cleanup failed',error.name);
+  const runRetentionCleanup=()=>{purgeExpiredGalleryMedia().catch(logRetentionError);};
+  const retentionTimer=transferCleanupEnabled?setInterval(runRetentionCleanup,60*60*1000):null;
+  retentionTimer?.unref();
+  if(transferCleanupEnabled)queueMicrotask(runRetentionCleanup);
   const workdayStore=new WorkDayExchangeStore(env.WORKDAY_EXCHANGE_DB_PATH||env.INTAKE_DB_PATH||'./data/intake.sqlite');
   function workdayToken(req){
     const header=String(req.headers['x-aegis-workday-token']||'');
@@ -114,7 +122,7 @@ export function createIntakeApi(env,readBody,json) {
     try{const path=join(dir,'upload');await writeFile(path,bytes,{mode:0o600});await run(env.MALWARE_SCANNER_PATH,['--no-summary',path],{timeout:30000,maxBuffer:4096});return {state:'Clean',type};}
     catch{return {state:'Quarantined',type};}finally{await rm(dir,{recursive:true,force:true});}
   }
-  return {store,workdayStore,mediaStorage,stopTimers(){clearInterval(bookingRetentionTimer);clearInterval(retentionTimer);},async handle(req,res,url){
+  return {store,workdayStore,mediaStorage,stopTimers(){stopped=true;clearInterval(bookingRetentionTimer);clearInterval(retentionTimer);},async handle(req,res,url){
     const route=url.pathname, method=req.method;
     if(route==='/api/v1/auth/login'&&method==='POST'){
       const p=await input(req,8192);
@@ -472,7 +480,19 @@ export function createIntakeApi(env,readBody,json) {
         if(publication[2]==='publish'&&env.PUBLIC_WATERMARK_PROCESSING_ENABLED==='true'&&
           p.items.some(x=>!store.db.prepare('SELECT 1 FROM gallery_previews WHERE gallery_id=? AND id=?').get(p.id,x.versionId)))
           fail(409,'preview_pending','Protected client previews must be generated before publication.');
-        p.published=publication[2]==='publish';store.db.prepare('UPDATE galleries SET payload=? WHERE id=?').run(JSON.stringify(p),p.id);});json(res,200,{state:publication[2]==='publish'?'Published':'Revoked'});return true;
+        const publishing=publication[2]==='publish';
+        if(publishing){
+          const now=Date.now();
+          if(p.expiresAt != null && !(Date.parse(p.expiresAt)>now))
+            fail(409,'gallery_expired','Prepare a new publication for this expired gallery.');
+          if(!Object.hasOwn(p,'expiresAt'))
+            p.expiresAt=!p.published&&accessDays>0?new Date(now+accessDays*86400000).toISOString():null;
+        }else if(p.published && !Object.hasOwn(p,'expiresAt')){
+          p.expiresAt=null;
+        }
+        p.published=publishing;
+        store.db.prepare('UPDATE galleries SET payload=? WHERE id=?').run(JSON.stringify(p),p.id);
+      });json(res,200,{state:publication[2]==='publish'?'Published':'Revoked'});return true;
     }
     const backfill=route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/previews\/backfill$/i);
     if(backfill&&method==='POST'){
@@ -522,6 +542,7 @@ export function createIntakeApi(env,readBody,json) {
     const downloadAck=route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/media\/([0-9a-f-]{36})\/download-ack$/i);
     if(downloadAck&&method==='POST'){
       authenticate(req,'gallery:original:read');
+      if(!transferCleanupEnabled)fail(409,'transfer_cleanup_disabled','This installation retains gallery media after transfer.');
       const record=store.db.prepare('SELECT deleted_at_utc,delete_reason FROM gallery_media_retention WHERE gallery_id=? AND photo_id=?').get(downloadAck[1],downloadAck[2]);
       if(!record)fail(404,'not_found','Gallery image not found.');
       if(!record.deleted_at_utc)await deleteTransferredImage(downloadAck[1],downloadAck[2],'ExternalDownloadConfirmed');
@@ -533,7 +554,7 @@ export function createIntakeApi(env,readBody,json) {
       authenticate(req,'gallery:original:read');
       const galleryRow=store.db.prepare('SELECT payload FROM galleries WHERE id=?').get(originalDownload[1]);
       const gallery=galleryRow&&JSON.parse(galleryRow.payload);
-      if(!gallery?.published||!gallery.items.some(x=>x.versionId===originalDownload[2]))
+      if(!galleryIsAvailable(gallery)||!gallery.items.some(x=>x.versionId===originalDownload[2]))
         fail(404,'not_found','Published photograph not found.');
       const legacy=store.db.prepare('SELECT type,content FROM media WHERE gallery_id=? AND id=?')
         .get(originalDownload[1],originalDownload[2]);

@@ -56,6 +56,10 @@ async function openGallery(reference) {
     if(!current())return;
     state.page=page; $('gallery-title').textContent = page.title;
     $('gallery-status').textContent = state.page.finalDeliveryAvailable ? 'Your finished photographs are ready.' : 'Your proofs are ready. Choose the photographs you love.';
+    if (page.expiresAt) {
+      const expiry = new Intl.DateTimeFormat(undefined, { dateStyle:'medium', timeStyle:'short', timeZone:'America/Jamaica' });
+      $('gallery-status').textContent += ' Access ends ' + expiry.format(new Date(page.expiresAt)) + ' Jamaica time.';
+    }
     for (const item of state.page.items) {
       const card = document.createElement('article'); card.className = 'proof';
       const image = document.createElement('img'); image.alt = item.fileName; image.loading = 'lazy'; image.src = `/api/galleries/${reference}/items/${item.versionId}/thumbnail`;

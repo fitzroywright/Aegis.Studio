@@ -8,6 +8,10 @@ export class IntakeError extends Error {
   constructor(status, code, message, fields = {}) { super(message); Object.assign(this, { status, code, fields }); }
 }
 export const fail = (status, code, message, fields) => { throw new IntakeError(status, code, message, fields); };
+export function galleryIsAvailable(gallery, now = Date.now()) {
+  return gallery?.published === true && (gallery.expiresAt == null || Date.parse(gallery.expiresAt) > now);
+}
+
 const defaultBookingLocations = [{code:'BK',name:'Kings Plaza'},{code:'BE',name:'East Queen Street'}];
 const bookingLocationCode = /^(?:BK|BE|LOC-[A-F0-9]{10})$/;
 const fingerprint = x => createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -364,7 +368,7 @@ export class IntakeStore {
   submitGallerySelections(identity,clientId,publicationId,key) {
     return this.replay('gallery:'+identity,key,{publicationId},()=>{
       const row=this.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(publicationId);
-      if(!row||row.client_id!==clientId||!JSON.parse(row.payload).published)fail(404,'not_found','Gallery unavailable.');
+      if(!row||row.client_id!==clientId||!galleryIsAvailable(JSON.parse(row.payload),this.now().getTime()))fail(404,'not_found','Gallery unavailable.');
       const gallery=JSON.parse(row.payload),allowed=new Set(gallery.items.map(x=>x.versionId));
       const versionIds=this.db.prepare('SELECT id FROM selections WHERE gallery_id=? AND selected=1 ORDER BY id').all(publicationId).map(x=>x.id).filter(id=>allowed.has(id));
       if(!versionIds.length)fail(400,'selection_required','Select at least one photograph before submitting.');

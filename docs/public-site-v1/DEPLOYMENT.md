@@ -74,7 +74,9 @@ Studio already has an Administrator-only Management UI and `/api/admin/gallery-c
 
 The signed-in client redeems the code with same-origin `POST /api/v1/client-link-proofs/redeem`. Ownership is checked using a server-side provider-subject/client binding. `CLIENT_BINDINGS_JSON` is a legacy server-side mapping, not a replacement for verified production identity.
 
-**Production social/OIDC sign-in is still unimplemented.** The session reader currently recognizes only fixed demo identities. Keep `PUBLIC_DEMO_MODE=false` publicly; startup rejects demo mode when `NODE_ENV=production`. Do not open real client galleries until production sign-in, provider-subject verification and two-client isolation are implemented and tested. Thumbnail/preview/download currently serve the same stored raster bytes; separate proof transformations are also unimplemented.
+The reference site supports configured Microsoft, Facebook, Yahoo and Google sign-in. The customer must also redeem a Studio-issued link code before accessing their galleries. Verify the selected identity provider and two-client isolation on the pilot host before inviting customers. Published gallery previews require configured watermark processing. The reference site currently reserves original-file reads for a separate integration credential. Customer-session download entitlements and gallery checkout are release blockers.
+
+Configure `PUBLIC_GALLERY_ACCESS_DAYS` if new galleries need an access deadline. The expiration is recorded at publication and leaves the photographs in storage. Keep `GALLERY_TEMPORARY_TRANSFER_CLEANUP_ENABLED` disabled for the customer-facing site. The legacy cleanup switch is intended for a transfer-only installation that can discard its gallery copies after an acknowledgement or seven days.
 
 ## Controlled acceptance before release
 
