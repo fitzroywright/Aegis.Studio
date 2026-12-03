@@ -5,6 +5,27 @@ const path=require('node:path');
 const root=path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
+function trackGalleryPolls(w){
+ const timers=new Map(),setTimeout=w.setTimeout.bind(w),clearTimeout=w.clearTimeout.bind(w);
+ let nextId=-1;
+ w.setTimeout=(callback,delay,...args)=>{
+  if(delay!==5000)return setTimeout(callback,delay,...args);
+  const id=nextId--;
+  timers.set(id,callback);
+  return id;
+ };
+ w.clearTimeout=id=>id<0?timers.delete(id):clearTimeout(id);
+ return {
+  get count(){return timers.size;},
+  async runNext(){
+   assert.equal(timers.size,1);
+   const [[id,callback]]=timers;
+   timers.delete(id);
+   callback();
+   await settle();
+  }
+ };
+}
 async function setup(t,readOnly=false,configure){
  const {w,fixture}=require('./job-detail-fixture.cjs').environment(t);
  for(const file of ['studio-page.js','notifications.js','job-workflow-display.js','job-workflow-graph.js'])w.eval(read(file));
@@ -15,19 +36,23 @@ async function setup(t,readOnly=false,configure){
  tile.dispatchEvent(new w.MouseEvent('dblclick',{bubbles:true}));
  return {w,fixture,tile,dialog:w.document.querySelector('dialog.jd-photo-viewer')};
 }
-test('Job Client Gallery prepares approved work and sends the exact published selection',async t=>{
+test('Job Client Gallery tracks transfer through readiness and sends the exact published selection',async t=>{
  const {w,fixture}=require('./job-detail-fixture.cjs').environment(t);
- let state;
+ const polls=trackGalleryPolls(w);
+ let state,offline=false;
  const photos=[{approvedVersionId:'version-12',fileName:'First.jpg'},{approvedVersionId:'version-39',fileName:'Last.jpg'}];
  const json=w.json;
  w.json=async(url,options)=>{
   if(url==='/api/jobs/job/access')return{permissions:{manageProduction:true,replyRequester:true,viewAttachments:true}};
   if(url==='/api/jobs/job/workflow')return{revision:9,actions:['publish'],galleryProvider:'Manifest',galleryPushEnabled:true};
-  if(url==='/api/jobs/job/media/publications')return state?[{isCurrent:true,state,photos:state==='Published'?photos:[]}]:[];
+  if(url==='/api/jobs/job/media/publications'){
+   if(offline)throw Error('Network unavailable');
+   return state?[{isCurrent:true,state,photos:state==='Published'?photos:[]}]:[];
+  }
   if(url==='/api/jobs/job/media/publication'){
    const request=JSON.parse(options.body);
    assert.equal(request.action,'publish');assert.equal(request.expectedRevision,9);assert.ok(request.operationId);
-   state='PendingReview';return{};
+   state='Pending';return{};
   }
   if(url==='/api/messages/jobs/job/send-photos'){
    fixture.gallerySend=JSON.parse(options.body);return{status:'Queued'};
@@ -38,17 +63,43 @@ test('Job Client Gallery prepares approved work and sends the exact published se
  w.document.querySelector('[data-client-gallery]').click();await settle();
  const stage=w.document.querySelector('[data-publication-stage]');
  const send=w.document.querySelector('[data-publication-send]');
+ const progress=w.document.querySelector('[data-publication-progress]');
+ const refresh=w.document.querySelector('[data-publication-refresh]');
  assert.equal(stage.hidden,false);assert.equal(send.hidden,true);
  stage.click();await settle();
+ assert.match(w.document.querySelector('[data-publication-status]').textContent,/Transferring the gallery/);
+ assert.equal(progress.hidden,false);assert.equal(progress.hasAttribute('value'),false);
+ assert.equal(refresh.hidden,true);
+ offline=true;await polls.runNext();
+ assert.match(w.document.querySelector('[data-publication-status]').textContent,/will check again/);
+ offline=false;state='Failed';await polls.runNext();
+ assert.match(w.document.querySelector('[data-publication-status]').textContent,/Waiting for Studio to retry/);
+ state='PendingReview';await polls.runNext();
  assert.match(w.document.querySelector('[data-publication-status]').textContent,/Ready for Front Desk/);
+ assert.equal(progress.hidden,true);assert.equal(polls.count,0);
  assert.equal(stage.hidden,true);assert.equal(send.hidden,true);
- state='Published';w.document.querySelector('[data-publication-refresh]').click();await settle();
+ state='Published';refresh.click();await settle();
  assert.equal(send.hidden,false);send.click();
  const form=w.document.querySelector('dialog select[name="method"]').closest('form');
  assert.equal(form.elements.method.value,'Gallery');
  form.dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();
  assert.deepEqual(fixture.gallerySend.versionIds,['version-12','version-39']);
  assert.equal(fixture.gallerySend.method,'Gallery');
+});
+test('Closing Client Gallery stops transfer checks',async t=>{
+ const {w}=require('./job-detail-fixture.cjs').environment(t);
+ const polls=trackGalleryPolls(w),json=w.json;
+ w.json=async(url,options)=>{
+  if(url==='/api/jobs/job/workflow')return{revision:9,actions:['publish'],galleryProvider:'Manifest',galleryPushEnabled:true};
+  if(url==='/api/jobs/job/media/publications')return[{isCurrent:true,state:'Pending'}];
+  return json(url,options);
+ };
+ await w.openWorkspaceJob('job');await settle();
+ w.document.querySelector('[data-client-gallery]').click();await settle();
+ assert.equal(polls.count,1);
+ const dialog=w.document.querySelector('[data-publication-progress]').closest('dialog');
+ dialog.querySelector('[data-close]').click();await settle();
+ assert.equal(polls.count,0);
 });
 test('image popup separates the full preview from file details without duplicating its title',async t=>{
  const {w,dialog}=await setup(t);assert.ok(dialog);

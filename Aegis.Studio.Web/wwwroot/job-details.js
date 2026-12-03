@@ -76,19 +76,27 @@
    const endpoint=`/api/jobs/${job.id}/media/publication`;
    const dialog=studioDialog('Client Gallery',`<div class="studio-compact-form">
     <div class="studio-dialog-context"><strong>${escape(job.title)} · ${escape(job.clientName||'Client')}</strong></div>
-    <p role="status" data-publication-status>Loading gallery status…</p><p role="alert" data-publication-error></p>
+    <p role="status" data-publication-status>Loading gallery status…</p>
+    <progress aria-label="Gallery preparation progress" data-publication-progress hidden></progress>
+    <p role="alert" data-publication-error></p>
     <div class="dialog-actions"><button type="button" class="action" data-publication-refresh>Refresh status</button>
     <button type="button" class="primary" data-publication-stage hidden>Prepare Client Gallery</button>
     <button type="button" class="primary" data-publication-send hidden>Send Gallery Link</button></div>
    </div>`,{size:'form'});
    const status=dialog.querySelector('[data-publication-status]'),error=dialog.querySelector('[data-publication-error]');
+   const progress=dialog.querySelector('[data-publication-progress]');
    const refresh=dialog.querySelector('[data-publication-refresh]'),stage=dialog.querySelector('[data-publication-stage]'),send=dialog.querySelector('[data-publication-send]');
    const live=()=>dialog.open&&current();
-   let workflow,publication,operationId;
-   async function load(){
+   let workflow,publication,operationId,pollTimer,tracking=false;
+   dialog.addEventListener('close',()=>clearTimeout(pollTimer),{once:true});
+   async function load(checkWorkflow){
+    clearTimeout(pollTimer);
     refresh.disabled=true;stage.hidden=true;send.hidden=true;error.textContent='';
     try{
-     const [summary,publications]=await Promise.all([json(`/api/jobs/${job.id}/workflow`),json(endpoint+'s')]);
+     const [summary,publications]=await Promise.all([
+      checkWorkflow?json(`/api/jobs/${job.id}/workflow`):workflow,
+      json(endpoint+'s')
+     ]);
      if(!live())return;
      if(workflow?.revision!==summary.revision)operationId=null;
      workflow=summary;
@@ -97,25 +105,48 @@
      const configured=workflow.galleryProvider==='Manifest'&&workflow.galleryPushEnabled;
      stage.hidden=Boolean(publication)||!ready||!configured;
      send.hidden=!canSend||publication?.state!=='Published'||!publication.photos?.length;
-     const labels={Pending:'Gallery queued for transfer. Refresh status after the transfer.',Failed:'Gallery transfer failed. Studio will retry the transfer.',PendingReview:'Ready for Front Desk to publish. Open Front Desk → Client Galleries.',Published:'Published on the reference site.',Revoked:'Gallery access was revoked.'};
-     status.textContent=publication?(labels[publication.state]||'Gallery publication status is unavailable.'):ready
+     tracking=publication?.state==='Pending'||publication?.state==='Failed';
+     const labels={Pending:'Transferring the gallery to the reference site.',Failed:'The transfer hit a problem. Waiting for Studio to retry.',PendingReview:'Ready for Front Desk to publish. Open Front Desk → Client Galleries.',Published:'Published on the reference site.',Revoked:'Gallery access was revoked.'};
+     const message=publication?(labels[publication.state]||'Gallery publication status is unavailable.'):ready
       ? configured?'Prepare the approved photographs for Front Desk to review and publish.':'The gallery provider and public-site transfer need to be enabled in Studio.'
       : 'Gallery preparation requires approved finished photographs and publication permission.';
-    }catch(problem){if(live()){status.textContent='Gallery status unavailable.';error.textContent=problem.message;}}
-    finally{if(live())refresh.disabled=false;}
+     if(status.textContent!==message)status.textContent=message;
+    }catch(problem){
+     if(live()){
+      const message=tracking?'Unable to check gallery status. Studio will check again.':'Gallery status unavailable.';
+      if(status.textContent!==message)status.textContent=message;
+      if(!tracking)error.textContent=problem.message;
+     }
+    }finally{
+     if(live()){
+      progress.hidden=!tracking;
+      refresh.hidden=tracking;
+      refresh.disabled=false;
+      if(tracking)pollTimer=setTimeout(()=>{if(live())void load(false);},5_000);
+     }
+    }
    }
-   refresh.onclick=load;
+   refresh.onclick=()=>load(true);
    stage.onclick=async()=>{
+    const previousStatus=status.textContent;
     stage.disabled=true;refresh.disabled=true;error.textContent='';
+    status.textContent='Preparing the approved photographs…';
+    progress.hidden=false;
     try{
      operationId??=crypto.randomUUID();
      await json(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'publish',expectedRevision:workflow.revision,operationId})});
-     if(live())await load();
-    }catch(problem){if(live())error.textContent=problem.message;}
+     if(live()){tracking=true;await load(false);}
+    }catch(problem){
+     if(live()){
+      status.textContent=previousStatus;
+      progress.hidden=true;
+      error.textContent=problem.message;
+     }
+    }
     finally{if(live()){stage.disabled=false;refresh.disabled=false;}}
    };
    send.onclick=()=>sendClientPhotos(job,publication.photos,message=>{if(live())status.textContent=message;},true);
-   void load();
+   void load(true);
    return dialog;
   }
   async function managePhotoLinks(job){
