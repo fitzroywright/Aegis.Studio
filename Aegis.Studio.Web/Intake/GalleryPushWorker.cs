@@ -99,7 +99,7 @@ public sealed class GalleryPushWorker(StudioDatabase database,IFileStorage stora
               left join studio_clients c on c.id=j.client_id
               left join studio_gallery_exports e on e.publication_id=p.id
               where s.kind='Finished' and s.status='Approved' and j.client_id is not null and j.status in ('Ready for Delivery','Delivered','Completed')
-              and ($1::uuid[] is null or p.id=any($1))
+              and (($1::uuid[] is null and p.provider<>'DemoSynthetic') or p.id=any($1))
               and coalesce(e.state,'Pending') not in ('Published','Revoked','PendingReview') order by coalesce(e.updated_at_utc,p.created_at_utc),p.id limit 10
               """,(object?)publications??DBNull.Value))using(var r=q.ExecuteReader())while(r.Read())work.Add((r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetGuid(3),r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7)));
             foreach(var p in work)

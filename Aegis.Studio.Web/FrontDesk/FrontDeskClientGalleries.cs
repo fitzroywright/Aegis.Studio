@@ -169,7 +169,7 @@ internal static class FrontDeskClientGalleries
         return gallery.Status;
     }
 
-    private static async Task<WebsiteGallery[]> WebsiteStatus(PublicSiteClient site, Guid clientId, Guid[] ids, CancellationToken ct) =>
+    internal static async Task<WebsiteGallery[]> WebsiteStatus(PublicSiteClient site, Guid clientId, Guid[] ids, CancellationToken ct) =>
         (await site.PostJson("/api/v1/galleries/status", new { clientId, ids }, ct))
             .Deserialize<WebsiteGallery[]>(JsonSerializerOptions.Web) ?? throw new JsonException();
 

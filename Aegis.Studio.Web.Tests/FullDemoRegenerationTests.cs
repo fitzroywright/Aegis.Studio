@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Security.Claims;
+using Aegis.Studio.Web.Galleries;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Workflow;
 using Common.Storage;
@@ -75,6 +77,8 @@ public class FullDemoRegenerationTests
         new WorkflowAutomationEngine(ctx.Database,new(ctx.Database,workspaces),null!,new(ctx.Database),new(ctx.Database),new(ctx.Database,workspaces),new ConfigurationBuilder().Build()).EnsureSchema();
         Aegis.Studio.Web.Crm.CrmStore.Migrate(ctx.Database);
         Sql(ctx.Connection,"create table studio_job_fulfillment(operation_id uuid primary key,job_id uuid not null unique references studio_jobs(id),method text not null,recipient text not null,recorded_by text not null,recorded_at timestamptz not null default now())");
+        new Aegis.Studio.Web.Reminders.ClientReminderStore(ctx.Database,new ConfigurationBuilder().Build(),[]).EnsureSchema();
+        Aegis.Studio.Web.Intake.IntakeSchema.Ensure(ctx.Database);
         new GlobalOperationalRoleStore(ctx.Database).EnsureSchema();
         new StudioEmployeeDirectoryStore(ctx.Database).EnsureSchema();
         var storage=new LocalFileStorage(ctx.Root);
@@ -127,7 +131,9 @@ public class FullDemoRegenerationTests
             Assert.Equal(2,Scalar(ctx.Connection,"""
                 select count(*)::int from (
                     select j.client_id from studio_workflow_submissions s join studio_jobs j on j.id=s.job_id
-                    where s.submitted_by='Demo gallery seed' and jsonb_array_length(s.manifest)=3
+                    where s.submitted_by='Demo gallery seed' and
+                        ((s.status='Approved' and jsonb_array_length(s.manifest)=3)
+                         or (s.status='Pending' and j.status='Awaiting Approval' and jsonb_array_length(s.manifest)>3))
                     group by j.client_id having count(distinct s.status)=2
                 ) demo_clients
                 """));
@@ -162,6 +168,13 @@ public class FullDemoRegenerationTests
             Assert.Equal(1,Scalar(ctx.Connection,"select count(*)::int from studio_public_booking_hours where location_code='BE' and day_of_week=6 and opens_at='09:00'::time and payload->>'closesAt'='16:00'"));
             Assert.Equal(0,Scalar(ctx.Connection,"select count(*)::int from studio_public_booking_hours where payload->>'slotStepMinutes'<>'30'"));
             Assert.True(Convert.ToInt32(Scalar(ctx.Connection,"select count(*) from studio_job_subjects where job_id='de000000-0000-4000-0041-000000000201' and name='Emily Carter'"))>0);
+            var reviewer = new ClaimsPrincipal(new ClaimsIdentity([new Claim("login_name", "demo.production")], "Demo"));
+            var workflow = new WorkflowStore(ctx.Database, new JobAccessService(ctx.Database), new WorkspaceAccessService(ctx.Database),
+                new ManifestClientGalleryPublisher(storage), configuration);
+            var job = Guid.Parse("de000000-0000-4000-0041-000000000201");
+            long revision = (long)Scalar(ctx.Connection, "select workflow_revision from studio_jobs where id='de000000-0000-4000-0041-000000000201'")!;
+            var result = workflow.Execute(job, new("approve-finished", revision, Guid.NewGuid()), reviewer);
+            Assert.Equal("Ready for Delivery", result.GetProperty("stage").GetString());
         }
         finally{Environment.SetEnvironmentVariable("AEGIS_STUDIO_DEMO_PHOTOS",previousPhotoRoot);if(Directory.Exists(photoRoot))Directory.Delete(photoRoot,true);}
     }

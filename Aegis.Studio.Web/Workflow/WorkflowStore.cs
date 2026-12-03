@@ -559,7 +559,7 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
         if(Exists(c,tx,"select exists(select 1 from studio_job_activities where job_id=$1 and workflow_node_id is null and activity_type in ('Cull','Edit','Retouch','Proof','Print','QC') and status not in ('Completed','Cancelled','Archived'))",job))throw new ArgumentException("Resolve required production tasks first.");
         if(Exists(c,tx,"select exists(select 1 from studio_media_assets a where a.job_id=$1 and (a.approved_version_id is null or exists(select 1 from studio_production_items i where i.asset_id=a.id and i.source_version_id=a.approved_version_id and i.qc_state not in ('Passed','Cancelled'))))",job))throw new ArgumentException("Pass current output quality checks before submission.");
     }
-    private static void CreateSubmission(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,string kind,string actor)
+    internal static void CreateSubmission(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,string kind,string actor)
     {
         var manifest=Scalar(c,tx,"select coalesce(jsonb_agg(jsonb_build_object('assetId',a.id,'versionId',v.id,'sha256',v.sha256)),'[]'::jsonb)::text from studio_media_assets a join lateral(select id,sha256 from studio_asset_versions v where v.job_id=a.job_id and v.asset_key=a.asset_key order by v.version_number desc limit 1) v on true where a.job_id=$1",job) as string;
         if(string.IsNullOrWhiteSpace(manifest)||manifest=="[]")throw new ArgumentException("No completed media is available.");
@@ -569,11 +569,16 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
     }
     private static void ApproveSubmission(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,string kind,string actor,string? note)
     {
+        string manifest = ReadCurrentPendingSubmission(c, tx, job, kind);
+        Sql(c,tx,"update studio_media_assets a set approved_version_id=(x->>'versionId')::uuid from jsonb_array_elements($2::jsonb) x where a.job_id=$1 and a.id=(x->>'assetId')::uuid",job,manifest);
+        Sql(c,tx,"update studio_workflow_submissions set status='Approved',reviewed_by=$3,reviewed_at_utc=now(),note=$4 where job_id=$1 and kind=$2 and status='Pending'",job,kind,actor,note);
+    }
+    internal static string ReadCurrentPendingSubmission(NpgsqlConnection c,NpgsqlTransaction? tx,Guid job,string kind)
+    {
         var manifest=Scalar(c,tx,"select manifest::text from studio_workflow_submissions where job_id=$1 and kind=$2 and status='Pending' order by revision desc limit 1",job,kind) as string??throw new ArgumentException("No pending review submission exists.");
         // New uploads must be resubmitted, not silently approved through an old manifest.
         if(Exists(c,tx,"select exists(select 1 from studio_media_assets a join lateral(select id from studio_asset_versions where job_id=a.job_id and asset_key=a.asset_key order by version_number desc limit 1) v on true where a.job_id=$1 and not exists(select 1 from jsonb_array_elements($2::jsonb) x where (x->>'assetId')::uuid=a.id and (x->>'versionId')::uuid=v.id))",job,manifest))throw new ArgumentException("Material changed after submission. Request corrections and resubmit the new versions.");
-        Sql(c,tx,"update studio_media_assets a set approved_version_id=(x->>'versionId')::uuid from jsonb_array_elements($2::jsonb) x where a.job_id=$1 and a.id=(x->>'assetId')::uuid",job,manifest);
-        Sql(c,tx,"update studio_workflow_submissions set status='Approved',reviewed_by=$3,reviewed_at_utc=now(),note=$4 where job_id=$1 and kind=$2 and status='Pending'",job,kind,actor,note);
+        return manifest;
     }
     private static void Publish(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,Guid operation,string actor,IClientGalleryPublisher publisher)
     {

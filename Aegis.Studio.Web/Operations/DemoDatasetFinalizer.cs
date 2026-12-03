@@ -53,13 +53,33 @@ internal static class DemoDatasetFinalizer
                   or j.status in ('Delivered','Completed')
                   or j.status in ('Awaiting Upload','Awaiting Production Review','Active Production','Awaiting Approval','Changes Requested') and a.workflow_node_id in ('review','capture/shoot')
                   or j.status in ('Awaiting Production Review','Active Production','Awaiting Approval','Changes Requested') and a.workflow_node_id='capture/ingest'
-                  or j.status='Awaiting Approval' and a.workflow_node_id in ('digital','retouch','print'));
+                  or j.status='Awaiting Approval' and a.workflow_node_id in ('digital','retouch','print','quality'));
                 update studio_jobs set correction_kind='Production',blocked_reason=coalesce(blocked_reason,'Client requested corrections to the edited photographs.') where status='Changes Requested';
                 insert into studio_media_collections(job_id,name)
                   select distinct job_id,collection_name from studio_job_subjects where not is_system and nullif(trim(collection_name),'') is not null on conflict do nothing;
                 insert into studio_media_collections(job_id,name)
                   select distinct job_id,collection_name from studio_job_asset_collections on conflict do nothing;
                 """);
+            var awaitingApproval = new List<(Guid Id, string Title)>();
+            using (var command = new NpgsqlCommand("select j.id,j.title from studio_jobs j where j.status='Awaiting Approval' and " + DemoJobScope.Predicate, connection, transaction))
+            using (var reader = command.ExecuteReader())
+                while (reader.Read()) awaitingApproval.Add((reader.GetGuid(0), reader.GetString(1)));
+            foreach (var job in awaitingApproval)
+            {
+                try
+                {
+                    JobGraphStore.GuardSourceReady(connection, transaction, job.Id);
+                    if (!WorkflowStore.Exists(connection, transaction, """
+                        select exists(select 1 from studio_workflow_submissions where job_id=$1 and kind='Finished' and status='Pending')
+                        """, job.Id))
+                        WorkflowStore.CreateSubmission(connection, transaction, job.Id, "Finished", actor);
+                    WorkflowStore.ReadCurrentPendingSubmission(connection, transaction, job.Id, "Finished");
+                }
+                catch (ArgumentException error)
+                {
+                    throw new InvalidOperationException($"Demo job '{job.Title}' cannot be reviewed: {error.Message}", error);
+                }
+            }
             // Populate the authoritative staff directory, including operational task
             // owners. Do not overwrite the staff accounts preserved by factory reset.
             Run("""
