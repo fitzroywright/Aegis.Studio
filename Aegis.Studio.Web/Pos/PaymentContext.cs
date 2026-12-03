@@ -16,9 +16,9 @@ public sealed record PaymentContext(bool ManagementEnabled, RegisterSession? Ses
     internal static PaymentContext Read(NpgsqlConnection connection, NpgsqlTransaction? transaction,
         IConfiguration? configuration, string actor, Guid? workspace, string? terminal = null)
     {
-        var (session, registerWorkspace) = AccountingStore.FindPostingRegister(connection, transaction, terminal, actor);
+        var (session, registerWorkspace) = AccountingStore.FindPostingRegister(connection, transaction, terminal, actor, workspace);
         if (terminal is not null && session is null)
-            throw new InvalidOperationException("The selected register is closed or unavailable to you.");
+            throw new InvalidOperationException("The selected register is closed or unavailable for this payment.");
 
         var settings = configuration?.GetSection("Studio:Payments");
         var location = workspace ?? registerWorkspace;
@@ -26,7 +26,6 @@ public sealed record PaymentContext(bool ManagementEnabled, RegisterSession? Ses
         {
             settings,
             location is Guid target ? settings?.GetSection($"Locations:{target:D}") : null,
-            registerWorkspace is Guid site && site != location ? settings?.GetSection($"Locations:{site:D}") : null,
             session is not null ? settings?.GetSection($"Registers:{session.TerminalId}") : null
         };
         var management = !scopes.Any(scope => scope?.GetValue<bool?>("RegisterManagementEnabled") == false);
@@ -87,7 +86,7 @@ public sealed record PaymentContext(bool ManagementEnabled, RegisterSession? Ses
                 if (bookingId is Guid booking)
                 {
                     var request = new FrontDeskBookingRequestStore(db).Get(booking) ?? throw new KeyNotFoundException();
-                    if (!FrontDeskBookingRequestEndpoints.Allowed(user, db)) return Results.Forbid();
+                    if (!FrontDeskBookingRequestEndpoints.CanAccessBooking(user, db, request)) return Results.Forbid();
                     workspace = request.Request.WorkspaceId;
                 }
                 else if (jobId is Guid job)

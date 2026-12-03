@@ -113,7 +113,7 @@
 }
 
 .studio-payment-dialog {
-    --studio-dialog-width: 520px;
+    --studio-dialog-width: 420px;
     --studio-dialog-body-padding: 12px 16px;
 }
 .studio-payment-context { display: grid; gap: 2px; margin-bottom: 10px; overflow-wrap: anywhere; }

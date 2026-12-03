@@ -43,6 +43,22 @@ public sealed class PaymentConsolidationTests
     }
 
     [StudioPostgresFact]
+    public async Task RegisterAssignedToOneLocationCannotPostForAnother()
+    {
+        await using var fixture = await FrontDeskBookingRequestTests.DatabaseFixture.Create();
+        fixture.Accounting.SaveTerminal(new RegisterConfiguration("Portraits", true, fixture.Workspace));
+        var register = fixture.Accounting.OpenRegister("Portraits", "cashier", 0);
+        using var connection = fixture.Database.OpenConnection();
+
+        var context = PaymentContext.Read(connection, null, null, "cashier", fixture.Workspace, register.TerminalId);
+        Assert.Equal(register.Id, context.Session?.Id);
+        var otherWorkspace = Guid.NewGuid();
+        Assert.Throws<InvalidOperationException>(() =>
+            PaymentContext.Read(connection, null, null, "cashier", otherWorkspace, register.TerminalId));
+        Assert.False(PaymentContext.Read(connection, null, null, "cashier", otherWorkspace).CanPost);
+    }
+
+    [StudioPostgresFact]
     public async Task CashlessAndUnmanagedPoliciesApplyAtPostingAndConcurrentPaymentsCannotOverdraw()
     {
         using var fixture = new IntegratedWorkflowTests.WorkflowContext();

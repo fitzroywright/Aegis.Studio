@@ -90,17 +90,18 @@ public sealed partial class AccountingStore
     }
 
     internal static (RegisterSession? Session, Guid? Workspace) FindPostingRegister(NpgsqlConnection c,
-        NpgsqlTransaction? tx, string? terminal, string actor)
+        NpgsqlTransaction? tx, string? terminal, string actor, Guid? workspace = null)
     {
         using var q = Command(c, tx, $"""
             select {SessionColumns},(select t.workspace_id from studio_register_terminals t where t.terminal_id=s.terminal_id)
             from studio_register_sessions s
             where ($1::text is null or terminal_id=$1) and closed_at_utc is null and status='Open'
               and lower(cashier_user_id)=lower($2)
-              and exists(select 1 from studio_register_terminals t where t.terminal_id=s.terminal_id and t.enabled)
+              and exists(select 1 from studio_register_terminals t where t.terminal_id=s.terminal_id and t.enabled
+                and ($3::uuid is null or t.workspace_id is null or t.workspace_id=$3))
               and not exists(select 1 from studio_register_handovers h where h.session_id=s.id and h.accepted_at_utc is null and h.cancelled_at_utc is null)
             order by opened_at_utc desc,s.id limit 1
-            """, terminal, actor);
+            """, terminal, actor, workspace);
         using var r = q.ExecuteReader();
         return r.Read() ? (ReadSession(r), r.IsDBNull(10) ? null : r.GetGuid(10)) : (null, null);
     }

@@ -36,6 +36,21 @@ public sealed class FrontDeskBookingRequestTests
         Assert.Throws<ArgumentException>(()=>FrontDeskRequestRules.Validate(request with{PriceSnapshot=snapshot with{SetupBufferMinutes=481}}));
     }
 
+    [Fact]
+    public void StaffBookingCreationRequiresServerWorkflowForFinancialSnapshots()
+    {
+        var request = new PendingBookingRequest(Guid.NewGuid(), "Client", "client@example.invalid", "Portrait",
+            DateOnly.FromDateTime(DateTime.Today.AddDays(2)), 50, "JMD", null, Source: "Staff Entry");
+        FrontDeskRequestRules.ValidateStaffEntry(request);
+
+        var published = new BookingPriceSnapshot("portrait", "Portrait", 3, 12500, 5000, "JMD",
+            new Dictionary<string,int>());
+        Assert.Throws<ArgumentException>(() => FrontDeskRequestRules.ValidateStaffEntry(request with { PriceSnapshot = published }));
+        Assert.Throws<ArgumentException>(() => FrontDeskRequestRules.ValidateStaffEntry(request with { QuotationId = Guid.NewGuid() }));
+        Assert.Throws<ArgumentException>(() => FrontDeskRequestRules.ValidateStaffEntry(request with { AgreedLines = [] }));
+        Assert.Throws<ArgumentException>(() => FrontDeskRequestRules.ValidateStaffEntry(request with { ExternalBookingId = "website-001" }));
+    }
+
     [StudioPostgresFact]
     public async Task PendingJobExistsBeforeDepositAndConcurrentReceiptReplayDoesNotConfirm()
     {

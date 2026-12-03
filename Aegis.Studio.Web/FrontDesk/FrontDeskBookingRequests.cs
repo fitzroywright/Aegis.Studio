@@ -11,6 +11,7 @@ using Npgsql;
 using Aegis.Studio.Web.Workflow;
 using Aegis.Studio.Web.Production;
 using Aegis.Studio.Web.Intake;
+using Aegis.Studio.Web.Crm;
 
 namespace Aegis.Studio.Web.FrontDesk;
 
@@ -24,6 +25,14 @@ public sealed record GalleryRequestResolution(Guid ClientId,Guid? PublicationId=
 
 public static class FrontDeskRequestRules
 {
+    internal static void ValidateStaffEntry(PendingBookingRequest request)
+    {
+        if (request.PriceSnapshot is not null || request.AgreedPricing is not null || request.AgreedLines is not null ||
+            request.QuotationId is not null || request.QuotationReference is not null ||
+            request.ExternalBookingId is not null || request.BookingSource != "FrontDesk")
+            throw new ArgumentException("Use the published booking or quotation workflow to create bookings with agreed pricing.");
+    }
+
     public static void Validate(PendingBookingRequest request)
     {
         if(request.Source is not null) BookingSources.RequireSelectable(request.Source);
@@ -432,11 +441,19 @@ public static class FrontDeskBookingRequestEndpoints
                 {
                     var store=new FrontDeskBookingRequestStore(db);
                     var booking=store.Get(id)??throw new KeyNotFoundException();
-                    if(!Allowed(user,db)&&(booking.JobId is not Guid job||!access.HasPermission(user,job,"ViewFinancials")))
+                    new CrmAccess(db,user).Workspace(booking.Request.WorkspaceId);
+                    if (!Allowed(user,db) && (booking.JobId is not Guid job || !access.HasPermission(user,job,"ViewFinancials")))
                         return Results.Forbid();
                     return Results.Ok(store.GetReceipt(id,operation));
                 }));
-        group.MapGet("/booking-requests",(ClaimsPrincipal user,StudioDatabase db)=>Allowed(user,db)?Results.Ok(new FrontDeskBookingRequestStore(db).GetAll()):Results.Forbid());
+        group.MapGet("/booking-requests",(ClaimsPrincipal user,StudioDatabase db)=>
+        {
+            if (!Allowed(user,db)) return Results.Forbid();
+            var scope = new CrmAccess(db,user);
+            var workspaces = scope.Workspaces.ToHashSet();
+            return Results.Ok(new FrontDeskBookingRequestStore(db).GetAll()
+                .Where(request => workspaces.Contains(request.Request.WorkspaceId)).ToArray());
+        });
         group.MapGet("/intake-options",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration)=>
             Allowed(user,db)?Results.Ok(new{sources=BookingSources.Selectable,timeZone=configuration["Studio:TimeZoneId"]??"America/Jamaica"}):Results.Forbid());
         group.MapGet("/intake",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration,StudioSystemMessages messages,string? received,DateOnly? from,DateOnly? to,string? source)=>
@@ -614,7 +631,14 @@ public static class FrontDeskBookingRequestEndpoints
         group.MapGet("/workspaces",(ClaimsPrincipal user,StudioDatabase db)=>
         {
             if(!Allowed(user,db))return Results.Forbid();
-            using var connection=db.OpenConnection();using var command=new NpgsqlCommand("select id,name from studio_workspaces where is_enabled order by sort_order,name",connection);using var reader=command.ExecuteReader();var result=new List<object>();while(reader.Read())result.Add(new{id=reader.GetGuid(0),name=reader.GetString(1)});return Results.Ok(result);
+            var scope = new CrmAccess(db,user);
+            using var connection = db.OpenConnection();
+            using var command = new NpgsqlCommand("select id,name from studio_workspaces where is_enabled and id=any($1) order by sort_order,name",connection);
+            command.Parameters.AddWithValue(scope.Workspaces);
+            using var reader = command.ExecuteReader();
+            var result = new List<object>();
+            while (reader.Read()) result.Add(new { id=reader.GetGuid(0), name=reader.GetString(1) });
+            return Results.Ok(result);
         });
         group.MapGet("/enquiries",(ClaimsPrincipal user,StudioDatabase db)=>
         {
@@ -652,10 +676,18 @@ public static class FrontDeskBookingRequestEndpoints
             }
             try
             {
+                var scope = new CrmAccess(db,user);
+                scope.Workspace(request.WorkspaceId);
+                if (request.ClientId is Guid clientId) scope.Client(clientId);
+                FrontDeskRequestRules.ValidateStaffEntry(request);
                 FrontDeskRequest saved=new FrontDeskBookingRequestStore(db).Create(request,actor);
                 started.Stop();
                 logger.LogInformation("Front Desk pending booking save succeeded. TraceId={TraceId} RequestId={RequestId} JobId={JobId} WorkspaceId={WorkspaceId} ConversationId={ConversationId} EventDate={EventDate} ElapsedMs={ElapsedMs}",traceId,saved.Id,saved.JobId,request.WorkspaceId,request.ConversationId,saved.Request.EventDate,started.ElapsedMilliseconds);
                 return Results.Ok(saved);
+            }
+            catch(UnauthorizedAccessException)
+            {
+                return Results.Forbid();
             }
             catch(ArgumentException ex)
             {
@@ -679,22 +711,41 @@ public static class FrontDeskBookingRequestEndpoints
         group.MapGet("/deposit-delivery-channels",(ClaimsPrincipal user,StudioDatabase db,IEnumerable<Common.Messaging.IExternalMessageChannel> channels)=>
             Allowed(user,db)?Results.Ok(channels.Where(x=>x.Channel is Common.Messaging.MessageChannel.MsEmail or Common.Messaging.MessageChannel.WhatsApp).Select(x=>x.Channel==Common.Messaging.MessageChannel.MsEmail?"Email":"WhatsApp").Distinct().ToArray()):Results.Forbid());
         group.MapPost("/booking-requests/{id:guid}/deposit-requested",(Guid id,string? channel,bool? reminder,ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration,IEnumerable<Common.Messaging.IExternalMessageChannel> channels)=>
-        {
-            if(!Allowed(user,db))return Results.Forbid();
-            string chosen=channel??"Email";
-            if(chosen is not ("Email" or "WhatsApp"))return Results.BadRequest(new{error="Choose Email or WhatsApp."});
-            var kind=chosen=="Email"?Common.Messaging.MessageChannel.MsEmail:Common.Messaging.MessageChannel.WhatsApp;
-            if(!channels.Any(x=>x.Channel==kind))return Results.Json(new{error=$"Configure the {chosen} delivery provider before sending deposit requests."},statusCode:503);
-            return Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db).MarkRequested(id,Name(user),chosen,configuration,reminder==true)));
-        });
-        group.MapGet("/booking-requests/{id:guid}/deposit-delivery",(Guid id,ClaimsPrincipal user,StudioDatabase db)=>Allowed(user,db)?Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db).DepositDelivery(id))):Results.Forbid());
+            WithBooking(id,user,db,store=>
+            {
+                var chosen = channel ?? "Email";
+                if (chosen is not ("Email" or "WhatsApp")) return Results.BadRequest(new { error="Choose Email or WhatsApp." });
+                var kind = chosen=="Email" ? Common.Messaging.MessageChannel.MsEmail : Common.Messaging.MessageChannel.WhatsApp;
+                if (!channels.Any(x=>x.Channel==kind))
+                    return Results.Json(new { error=$"Configure the {chosen} delivery provider before sending deposit requests." },statusCode:503);
+                return Results.Ok(store.MarkRequested(id,Name(user),chosen,configuration,reminder==true));
+            }));
+        group.MapGet("/booking-requests/{id:guid}/deposit-delivery",(Guid id,ClaimsPrincipal user,StudioDatabase db)=>
+            WithBooking(id,user,db,store=>Results.Ok(store.DepositDelivery(id))));
         group.MapPost("/booking-requests/{id:guid}/deposits",(Guid id,VerifiedDepositRequest request,ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration)=>
-            RegisterEndpoints.CanOperate(user,db)&&Allowed(user,db)?RegisterEndpoints.Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db)
-                .RecordDeposit(id,request,WorkflowStore.Name(user),configuration:configuration))):Results.Forbid());
+            PostPayment(id,new([request]),user,db,configuration));
         group.MapPost("/booking-requests/{id:guid}/deposits/batch",(Guid id,BookingPaymentBatch request,ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration)=>
-            RegisterEndpoints.CanOperate(user,db)&&Allowed(user,db)?RegisterEndpoints.Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db)
-                .RecordPayments(id,request,WorkflowStore.Name(user),configuration:configuration))):Results.Forbid());
+            PostPayment(id,request,user,db,configuration));
     }
+
+    private static IResult PostPayment(Guid id, BookingPaymentBatch request, ClaimsPrincipal user, StudioDatabase db,
+        IConfiguration configuration) => RegisterEndpoints.CanOperate(user,db)
+            ? WithBooking(id,user,db,store=>Results.Ok(store.RecordPayments(id,request,WorkflowStore.Name(user),configuration:configuration)))
+            : Results.Forbid();
+
+    private static IResult WithBooking(Guid id, ClaimsPrincipal user, StudioDatabase db,
+        Func<FrontDeskBookingRequestStore,IResult> action) => RegisterEndpoints.Run(() =>
+    {
+        if (!Allowed(user,db)) return Results.Forbid();
+        var store = new FrontDeskBookingRequestStore(db);
+        var booking = store.Get(id) ?? throw new KeyNotFoundException();
+        new CrmAccess(db,user).Workspace(booking.Request.WorkspaceId);
+        return action(store);
+    });
+
+    internal static bool CanAccessBooking(ClaimsPrincipal user, StudioDatabase db, FrontDeskRequest booking)
+        => Allowed(user,db) && new CrmAccess(db,user).Workspaces.Contains(booking.Request.WorkspaceId);
+
     internal static bool Allowed(ClaimsPrincipal user,StudioDatabase db)=>user.IsInRole("Administrator") || (new GlobalOperationalRoleStore(db).HasPermission(user,"ViewAllJobs") && new GlobalOperationalRoleStore(db).HasPermission(user,"Billing"));
     private static string Name(ClaimsPrincipal user)=>user.FindFirstValue("login_name")??user.Identity?.Name??throw new UnauthorizedAccessException();
     private static IResult Run(Func<IResult> action)
