@@ -12,7 +12,7 @@ namespace Aegis.Studio.Web.FrontDesk;
 internal static class FrontDeskClientGalleries
 {
     internal sealed record Gallery(Guid Id, Guid JobId, string JobTitle, int PhotoCount, string Status, DateTimeOffset? PublishedAtUtc, bool HasPublication);
-    internal sealed record WebsiteGallery(Guid Id, string State, string Title, int PhotoCount, DateTimeOffset? PublishedAtUtc);
+    internal sealed record WebsiteGallery(Guid Id, string State, string Title, int PhotoCount, DateTimeOffset? PublishedAtUtc, bool? PreviewsReady = null);
     internal sealed record GalleryAction(string Action, Guid RequestId);
 
     internal static void MapFrontDeskClientGalleries(this WebApplication app)
@@ -22,12 +22,22 @@ internal static class FrontDeskClientGalleries
         {
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             try { return await next(context); }
-            catch (UnauthorizedAccessException) { return Results.Forbid(); }
-            catch (KeyNotFoundException) { return Results.NotFound(); }
-            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
-            catch (Exception ex) when (WebsiteUnavailable(ex) && !context.HttpContext.RequestAborted.IsCancellationRequested)
+            catch (ArgumentException ex) { return StudioError.Validation(ex.Message); }
+            catch (Exception ex) when (!context.HttpContext.RequestAborted.IsCancellationRequested &&
+                (GalleryProblems.IsReferenceFailure(ex) || ex is InvalidOperationException &&
+                    ExternalIntegrationIsolation.Enabled(context.HttpContext.RequestServices.GetRequiredService<IConfiguration>())))
             {
-                return Results.Json(new { error = "The gallery service is temporarily unavailable." }, statusCode: 502);
+                var config = context.HttpContext.RequestServices.GetRequiredService<IConfiguration>();
+                var action = context.Arguments.OfType<GalleryAction>().FirstOrDefault()?.Action;
+                string failure = action switch
+                {
+                    "preview" => "Studio could not open the gallery preview.",
+                    "open" => "Studio could not open the live gallery.",
+                    "publish" => "Studio could not publish the gallery.",
+                    "email" or "instructions" => "Studio could not confirm the gallery before queuing email.",
+                    _ => "Studio could not check the gallery."
+                };
+                return GalleryProblems.ForReferenceFailure(ex,config,failure);
             }
         });
         group.MapGet("", async (Guid clientId, ClaimsPrincipal user, StudioDatabase db, JobAccessService access,
@@ -35,7 +45,7 @@ internal static class FrontDeskClientGalleries
         {
             var galleries = Read(db, user, access, clientId);
             var confirmed = new Dictionary<Guid, WebsiteGallery>();
-            bool statusAvailable = true;
+            StudioError? statusIssue = null;
             try
             {
                 foreach (var ids in galleries.Where(CanCheckWebsite).Select(g => g.Id).Chunk(500))
@@ -44,8 +54,13 @@ internal static class FrontDeskClientGalleries
                     foreach (var row in await WebsiteStatus(site, clientId, ids, ct)) confirmed[row.Id] = row;
                 }
             }
-            catch (Exception ex) when (WebsiteUnavailable(ex) && !ct.IsCancellationRequested) { statusAvailable = false; }
+            catch (Exception ex) when (!ct.IsCancellationRequested && (GalleryProblems.IsReferenceFailure(ex) ||
+                ex is InvalidOperationException && ExternalIntegrationIsolation.Enabled(config)))
+            {
+                statusIssue = GalleryProblems.ForReferenceFailure(ex,config,"Studio could not check the gallery status.");
+            }
 
+            bool statusAvailable = statusIssue is null;
             var items = galleries.Select(g =>
             {
                 var website = confirmed.GetValueOrDefault(g.Id);
@@ -53,10 +68,12 @@ internal static class FrontDeskClientGalleries
                 return new { g.Id, g.JobId, g.JobTitle, title = website?.Title ?? g.JobTitle,
                     photoCount = website?.PhotoCount ?? g.PhotoCount, publishedAtUtc = website?.PublishedAtUtc ?? g.PublishedAtUtc,
                     status, canPreview = g.Status == "Ready to Publish" && website?.State == "Staged",
+                    previewsReady = website?.PreviewsReady,
                     canPublish = (g.Status is "Ready to Publish" or "Publication Failed") && (website?.State is "Staged" or "Published"),
                     isLive = status == "Published / Live" && website?.State == "Published" };
             });
-            return Results.Ok(new { items, statusAvailable });
+            return Results.Ok(new { items, statusAvailable,
+                statusMessage = statusIssue is null ? null : statusIssue.Error + " " + statusIssue.NextStep });
         });
         group.MapPost("/{galleryId:guid}/actions", async (Guid clientId, Guid galleryId, GalleryAction request,
             ClaimsPrincipal user, StudioDatabase db, JobAccessService access, IConfiguration config, StudioUnifiedMessaging router,
@@ -64,22 +81,31 @@ internal static class FrontDeskClientGalleries
         {
             if (request.RequestId == Guid.Empty || request.Action is not ("open" or "preview" or "copy" or "email" or "whatsapp" or "instructions" or "publish"))
                 return Results.BadRequest(new { error = "Choose a gallery action." });
-            var gallery = Read(db, user, access, clientId, galleryId).SingleOrDefault() ?? throw new KeyNotFoundException();
+            var gallery = Read(db, user, access, clientId, galleryId).SingleOrDefault();
+            if (gallery is null) return new StudioError(404, "gallery_not_found", "warning", "Studio could not find this gallery for the selected client.",
+                "Reopen the client’s gallery list. If the gallery is missing, check its job and client assignment.");
             if (!CanCheckWebsite(gallery) || !GalleryPushWorker.CanPublish(db, galleryId))
-                return Results.Conflict(new { error = "This gallery is no longer approved for this client." });
-            var origin = new Uri(JobPhotoDelivery.GalleryUrl(config["PublicSite:WebBaseUrl"] ?? "https://web.bryanstudiosltd.com"));
+                return StudioError.Conflict("The gallery is not ready for this action. Check that the current finished submission is approved, prepared and linked to this client.",
+                    "gallery_not_ready");
+            var origin = WebsiteOrigin(config);
             using var site = new PublicSiteClient(config);
             var website = (await WebsiteStatus(site, clientId, [galleryId], ct)).SingleOrDefault();
             if (request.Action == "publish")
             {
                 if (!await GalleryPushWorker.PublishReviewed(db, site, gallery.Id, WorkflowStore.Name(user), ct))
-                    return Results.Conflict(new { error = "The current approved gallery must be staged before publication." });
+                    return StudioError.Conflict("The current approved gallery must be staged before publication.", "gallery_not_staged");
                 return Results.Ok(new { status = "Published" });
             }
             bool staged = request.Action == "preview";
             var status = ConfirmStatus(gallery, website, true);
             if (staged ? status != "Ready to Publish" || website?.State != "Staged" : status != "Published / Live")
-                return Results.Conflict(new { error = "This gallery is unavailable for that action." });
+                return status switch
+                {
+                    "Revoked" or "Expired" => StudioError.Conflict(
+                        "The gallery’s access has ended. Ask a Studio administrator to review the publication before sharing it.", "gallery_access_ended"),
+                    _ => StudioError.Conflict(
+                        "The reference site does not have this gallery in the required state. Refresh the gallery status in Studio. If it is still missing, ask a Studio administrator to check the transfer.", "gallery_state_changed")
+                };
 
             if (request.Action is "open" or "preview")
             {
@@ -178,16 +204,21 @@ internal static class FrontDeskClientGalleries
         (await site.PostJson("/api/v1/galleries/status", new { clientId, ids }, ct))
             .Deserialize<WebsiteGallery[]>(JsonSerializerOptions.Web) ?? throw new JsonException();
 
+    internal static Uri WebsiteOrigin(IConfiguration config)
+    {
+        try { return new Uri(JobPhotoDelivery.GalleryUrl(config["PublicSite:WebBaseUrl"] ?? "https://web.bryanstudiosltd.com")); }
+        catch (ArgumentException) { throw new PublicSiteConfigurationException("Configure the reference website as an HTTPS origin."); }
+    }
+
     internal static async Task<string> StaffUrl(PublicSiteClient site, Uri origin, Guid client, Guid gallery, bool staged, CancellationToken ct)
     {
         var grant = await site.PostJson($"/api/v1/galleries/{gallery:D}/staff-grant", new { clientId = client, staged }, ct);
-        string token = grant.GetProperty("token").GetString() ?? throw new JsonException();
-        if (token.Length != 64 || !token.All(Uri.IsHexDigit)) throw new JsonException();
+        if (grant.ValueKind != JsonValueKind.Object || !grant.TryGetProperty("token",out var value)
+            || value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: 64 } token
+            || !token.All(Uri.IsHexDigit))
+            throw new JsonException("The reference site returned an invalid staff preview grant.");
         return new Uri(origin,$"/staff-gallery/{gallery:D}/#grant={token}").AbsoluteUri;
     }
-
-    private static bool WebsiteUnavailable(Exception ex) => ex is HttpRequestException or OperationCanceledException
-        or JsonException or InvalidOperationException or UriFormatException;
 
     private static void Audit(StudioDatabase db, Guid job, Guid gallery, GalleryAction request, ClaimsPrincipal user)
     {

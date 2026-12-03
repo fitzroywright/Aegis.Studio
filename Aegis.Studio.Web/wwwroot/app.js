@@ -2,21 +2,56 @@ let selectedWorkspace = null;
 let selectedConversation = null;
 let workspaceCache = [];
 
+async function studioResponseError(response) {
+    let body;
+    try { body=await response.json(); } catch {}
+    const status=response.status;
+    const knownKinds=['validation','warning','permission','system'];
+    const structured=response.headers?.get?.('content-type')?.startsWith('application/problem+json') &&
+        knownKinds.includes(body?.kind) && typeof body.error==='string' &&
+        typeof body.code==='string' && /^[a-z0-9_-]{1,80}$/i.test(body.code);
+    const fallback={
+        400:'Check the required fields and submit again.',
+        401:'Your Studio session is unavailable. Sign in again from a new tab.',
+        403:'You do not have permission for this action. Ask a Studio administrator to review your access.',
+        404:'Studio could not find this item. Open it again from the current list.',
+        409:'Studio could not apply the change. Review the current record before saving again.',
+        429:'Too many requests reached Studio. Wait briefly before trying again.'
+    }[status] || 'Studio could not confirm this request. Check the record for changes and contact a Studio administrator if it remains unresolved.';
+    if(!structured){
+        const message=status<500&&[body?.error,body?.detail].find(value=>typeof value==='string'&&value.trim());
+        return Object.assign(new Error(message||fallback),{status,
+            kind:[401,403].includes(status)?'permission':status===400?'validation':status>=500?'system':'warning',
+            code:status===401?'sign_in_required':undefined});
+    }
+    const nextStep=typeof body.nextStep==='string'?body.nextStep:null;
+    const referenceId=typeof body.referenceId==='string'&&/^[a-z0-9:._-]{1,100}$/i.test(body.referenceId)?body.referenceId:null;
+    const diagnostics=referenceId && body.diagnostics?.code===body.code &&
+        body.diagnostics?.status===status && body.diagnostics?.referenceId===referenceId
+        ? {code:body.code,status,referenceId} : null;
+    const message=[body.error,nextStep,referenceId?'Reference '+referenceId+'.':null].filter(Boolean).join(' ');
+    return Object.assign(new Error(message),{status,code:body.code,kind:body.kind,referenceId,diagnostics,
+        retryable:body.retryable===true,administratorRequired:body.administratorRequired===true});
+}
+
 async function json(url, options) {
     const {onResponse,...requestOptions}=options||{};
-    const response = await fetch(url, requestOptions);
-    onResponse?.(response);
-    if (!response.ok) {
-        let error=null;try{error=await response.json();}catch{}
-        const fallback=response.status===403?'You do not have permission for this action.':response.status===401?'Your session has expired. Sign in again.':response.status===404?'This item is no longer available.':'This action could not be completed. Please retry.';
-        const failure=new Error(response.status>=500?fallback:(error?.error||error?.detail||fallback));
-        failure.status=response.status;
-        throw failure;
+    let response;
+    try { response=await fetch(url,requestOptions); }
+    catch(error){
+        if(error.name==='AbortError'||requestOptions.signal?.aborted)throw error;
+        const read=!requestOptions.method||['GET','HEAD'].includes(requestOptions.method.toUpperCase());
+        const message=read
+            ? 'Studio could not load this information. Check your connection and try again.'
+            : 'Studio did not receive confirmation. Check the current record before submitting again.';
+        throw Object.assign(new Error(message),{kind:'system',code:'connection_unavailable',retryable:read});
     }
-
-    if (response.status === 204 || response.status === 205) return null;
-    const body = await response.text();
-    return body.trim() ? JSON.parse(body) : null;
+    onResponse?.(response);
+    if(!response.ok)throw await studioResponseError(response);
+    if(response.status===204||response.status===205)return null;
+    const body=await response.text();
+    try { return body.trim()?JSON.parse(body):null; }
+    catch { throw Object.assign(new Error('Studio returned an unreadable response. Check the current record and contact a Studio administrator if it persists.'),{kind:'system',code:'unreadable_response'}); }
 }
 
 let workspaceLoadPromise = null;

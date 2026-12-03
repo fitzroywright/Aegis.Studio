@@ -18,12 +18,12 @@ public static class SecurityAdministrationEndpoints
         group.MapPost("/roles", (StudioRoleRequest request) =>
         {
             try { return Results.Ok(roles.Save(null, request)); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         });
         group.MapPut("/roles/{id:guid}", (Guid id, StudioRoleRequest request) =>
         {
             try { return Results.Ok(roles.Save(id, request)); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         });
         group.MapDelete("/roles/{id:guid}", (Guid id) => { roles.Delete(id); return Results.NoContent(); });
 

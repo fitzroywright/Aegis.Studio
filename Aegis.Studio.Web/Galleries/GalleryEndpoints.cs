@@ -83,7 +83,9 @@ public static class GalleryEndpoints
                         businessId: gallery.Id.ToString("D"),
                         detail: "PublishedGalleryReadbackFailed",
                         failed: true);
-                    return Results.Problem("The gallery was published but verification failed.", statusCode: StatusCodes.Status503ServiceUnavailable);
+                    return new StudioError(503,"gallery_readback_failed","system",
+                        "Studio saved the publication but could not verify the gallery afterward.",
+                        "Check the gallery’s current status before publishing again. Share the reference if it remains unavailable.");
                 }
 
                 operationsFlows.TryEnqueueGallery(correlationId, "Verification", businessId: gallery.Id.ToString("D"));

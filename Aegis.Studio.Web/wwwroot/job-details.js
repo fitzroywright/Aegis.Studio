@@ -84,7 +84,7 @@
     <div data-finished-content></div>
     <div class="dialog-actions" data-finished-actions></div>
     <form class="studio-compact-form" data-finished-form hidden></form>
-    <p role="alert" data-publication-error></p>
+    <div role="alert" data-publication-error></div>
    </div>`;
    const status=host.querySelector('[data-publication-status]'),error=host.querySelector('[data-publication-error]');
    const content=host.querySelector('[data-finished-content]'),actions=host.querySelector('[data-finished-actions]');
@@ -93,7 +93,7 @@
    function button(label,run,primary=false){
     const control=document.createElement('button');
     control.type='button';control.className=primary?'primary':'action';control.textContent=label;
-    control.onclick=async()=>{control.disabled=true;error.textContent='';try{await run();}catch(problem){error.textContent=problem.message;}finally{control.disabled=false;}};
+    control.onclick=async()=>{control.disabled=true;studioReportError(error,null);try{await run();}catch(problem){studioReportError(error,problem);}finally{control.disabled=false;}};
     actions.append(control);
    }
    async function command(fields,holder=pending){
@@ -105,8 +105,8 @@
     form.innerHTML=fields+`<button type="submit" class="primary">${label}</button>`;
     form.hidden=false;form.querySelector('input,textarea,select')?.focus();
     form.onsubmit=async event=>{
-     event.preventDefault();const save=form.querySelector('[type=submit]');save.disabled=true;error.textContent='';
-     try{await run(new FormData(form));}catch(problem){error.textContent=problem.message;}finally{save.disabled=false;}
+     event.preventDefault();const save=form.querySelector('[type=submit]');save.disabled=true;studioReportError(error,null);
+     try{await run(new FormData(form));}catch(problem){studioReportError(error,problem);}finally{save.disabled=false;}
     };
    }
    function review(){
@@ -218,9 +218,10 @@
      if(!actions.childElementCount)button('Refresh Status',load);
     }catch(problem){
      if(!live())return;
-     status.textContent=tracking?'Gallery status is temporarily unavailable. Studio will retry.':'Finished work status is unavailable.';
-     error.textContent=problem.message;actions.replaceChildren();
-     if(tracking)schedulePoll();else button('Retry',load);
+     const polling=tracking&&problem.retryable!==false;
+     status.textContent=polling?'Gallery status is temporarily unavailable. Studio will retry.':'Finished work status is unavailable.';
+     studioReportError(error,problem);actions.replaceChildren();
+     if(polling)schedulePoll();else button('Refresh Status',load);
     }
    }
    void load();
@@ -317,7 +318,7 @@
     const snapshot=await json(`/api/jobs/${job.id}/media?${params}`,{signal:abort.signal});
     if(!live())return;
     const batch=snapshot.assets||[],next=batch.at(-1)?.id;
-    if(snapshot.hasMore&&(!next||next===cursor))throw Error('Photo navigation could not advance. Please retry.');
+    if(snapshot.hasMore&&(!next||next===cursor))throw Error('Studio could not load the next photo page. Reopen the gallery to refresh its photo list.');
     const known=new Set(items.map(photo=>photo.id));items.push(...batch.filter(photo=>isPreviewable(photo)&&!known.has(photo.id)));
     cursor=next||cursor;more=!!snapshot.hasMore;
    }

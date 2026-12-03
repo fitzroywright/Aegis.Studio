@@ -74,16 +74,17 @@ public static class CommercialEndpoints
             try { return Results.Ok(new { url = await DemoClientGalleries.Preview(database,config,jobId,user,context.RequestAborted) }); }
             catch (KeyNotFoundException) { return Results.NotFound(); }
             catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested &&
-                ex is HttpRequestException or OperationCanceledException or ArgumentException or InvalidOperationException or JsonException)
+                GalleryProblems.IsReferenceFailure(ex))
             {
-                return Results.Json(new { error = "The reference site could not open the demo preview. Check the demo preview settings and gallery integration." }, statusCode:502);
+                return GalleryProblems.ForReferenceFailure(ex,config,"Studio could not open the demo gallery preview.");
             }
         }).RequireAuthorization(policy => policy.RequireRole(StudioRoleNames.Administrator));
         app.MapPost("/api/jobs/{jobId:guid}/media/publication",(Guid jobId,WorkflowCommand request,ClaimsPrincipal user,WorkflowStore workflow,IConfiguration configuration)=>Run(()=>
         {
             if(request.Action!="publish")throw new ArgumentException("Choose publication.");
             if(!configuration.GetValue<bool>("PublicSite:GalleryPushEnabled"))
-                throw new InvalidOperationException("Enable Public Site gallery transfer before preparing this publication.");
+                return new StudioError(409,"gallery_transfer_disabled","warning","Studio could not prepare the gallery because reference site transfer is disabled.",
+                    "Ask a Studio administrator to enable gallery transfer.",AdministratorRequired:true);
             return Results.Ok(workflow.Execute(jobId,request,user));
         })).RequireAuthorization();
         app.MapGet("/api/commercial/templates/{kind}", (string kind, StudioDatabase database) => Results.Ok(new CommercialTemplateStore(database).List(kind))).RequireAuthorization();

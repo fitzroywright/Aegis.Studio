@@ -77,7 +77,7 @@ test('FrontDesk search preserves focus and separates enquiry and booking queues'
 test('shared request helper accepts empty successful responses',async()=>{
  const {w,panel}=environment();
  const source=fs.readFileSync(path.join(root,'app.js'),'utf8');
- const helper=source.slice(source.indexOf('async function json('),source.indexOf('async function loadWorkspaces('));
+ const helper=source.slice(source.indexOf('async function studioResponseError('),source.indexOf('async function loadWorkspaces('));
  w.eval(helper);
  for(const status of [200,204,205]){
   w.fetch=async()=>new Response(null,{status});

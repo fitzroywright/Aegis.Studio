@@ -44,13 +44,13 @@ function offerPaymentReceipt(dialog,openReceipt,message){
     const body=dialog.querySelector('.studio-dialog-body');
     body.innerHTML=`<p role="status">${esc(message)}</p><div class="dialog-actions">
         <button type="button" data-dismiss>Done</button><button type="button" class="primary" data-receipt>View receipt</button>
-        </div><p role="alert"></p>`;
+        </div><div role="alert"></div>`;
     body.querySelector('[data-dismiss]').onclick=()=>dialog.close();
     const receipt=body.querySelector('[data-receipt]');
     receipt.onclick=async()=>{
         receipt.disabled=true;
         try{await openReceipt(dialog);}
-        catch(error){body.querySelector('[role=alert]').textContent=error.message;receipt.disabled=false;}
+        catch(error){studioReportError(body.querySelector('[role=alert]'),error);receipt.disabled=false;}
     };
     receipt.focus();
 }
@@ -61,7 +61,7 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
     const dialog=studioDialog(title,`<form class="studio-compact-form studio-payment-form">
         <div data-payment-context class="studio-payment-context" hidden></div>
         <fieldset>${picker}<div data-billing></div><div data-payment-entry hidden></div>${extra}</fieldset>
-        <p role="status"></p><p role="alert"></p>
+        <p role="status"></p><div role="alert"></div>
         <footer class="dialog-actions"><small class="studio-payment-register"></small>
         <button type="button" data-cancel>Cancel</button><button type="submit" class="primary" disabled>${esc(action)}</button></footer>
     </form>`);
@@ -132,7 +132,7 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
                 const focused=document.activeElement;
                 if(focused===document.body||focused===close)entryHost.querySelector('[data-amount]').focus();
             }
-        }catch(error){if(revision===version)alert.textContent=error.message;}
+        }catch(error){if(revision===version)studioReportError(alert,error);}
         finally{if(revision===version)status.textContent='';}
     }
     if(pickerControl)pickerControl.onchange=()=>void select(pickerControl.value);
@@ -160,7 +160,7 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
             busy=cancel.disabled=close.disabled=false;
             fields.disabled=Boolean(attempt);
             dialog.removeAttribute('aria-busy');
-            alert.textContent=error.message;
+            studioReportError(alert,error);
             button.textContent=attempt?'Retry payment':action;
             paint();
         }
@@ -248,7 +248,7 @@ async function refundPosSale(saleId) {
         <div class="studio-dialog-table"><table class="pos-grid"><thead><tr><th>Item</th><th>Refund quantity</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table></div>
         <output data-refund-summary aria-live="polite"></output>
         <label>Refund reason<textarea name="reason" maxlength="500" required rows="2" autofocus></textarea></label>
-        <p role="alert"></p><footer><button class="primary" type="submit" disabled>Request Refund</button></footer></form>`);
+        <div role="alert"></div><footer><button class="primary" type="submit" disabled>Request Refund</button></footer></form>`);
     const form=dialog.querySelector('form'),button=form.querySelector('[type=submit]'),alert=form.querySelector('[role=alert]');
     let preview=null,selection=[],revision=0;
     async function update(){
@@ -271,7 +271,7 @@ async function refundPosSale(saleId) {
             summary.textContent=`Refund ${money(priced.total)} · Tax reversal ${money(priced.tax)} · Discount reversal ${money(priced.discount)}`;
             alert.textContent='';
             button.disabled=priced.total<=0;
-        }catch(error){if(version===revision){summary.textContent='';alert.textContent=error.message;}}
+        }catch(error){if(version===revision){summary.textContent='';studioReportError(alert,error);}}
     }
     form.querySelectorAll('[data-quantity]').forEach(input=>input.onchange=()=>void update());
     form.onsubmit=async event=>{
@@ -288,7 +288,7 @@ async function refundPosSale(saleId) {
             genericView.innerHTML='<h2>Refund request submitted</h2>';
         }catch(error){
             if(error.status>=400&&error.status<500)posRefundAttempts.delete(saleId);
-            alert.textContent=error.message;
+            studioReportError(alert,error);
             button.disabled=false;
         }
     };

@@ -429,8 +429,11 @@ test('quotation bridge scopes bearer tokens to the three Studio quotation endpoi
 
 test('staff opens the real proof gallery with a single-use, read-only grant scoped to one publication',async t=>{
  const secret='test-gallery-publisher-at-least-32-characters';
- const origin=await fixture(t,{PUBLIC_WATERMARK_PROCESSING_ENABLED:'true',
+ const folder=mkdtempSync(join(tmpdir(),'studio-preview-grant-'));
+ const databasePath=join(folder,'intake.sqlite');
+ const origin=await fixture(t,{INTAKE_DB_PATH:databasePath,PUBLIC_WATERMARK_PROCESSING_ENABLED:'true',
   PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'publisher',secret,scopes:['gallery:publish']}])});
+ t.after(()=>rmSync(folder,{recursive:true,force:true}));
  const id='40000000-0000-4000-8000-000000000001',other='40000000-0000-4000-8000-000000000002';
  const client='50000000-0000-4000-8000-000000000001',version='60000000-0000-4000-8000-000000000001';
  const integration={Authorization:'Bearer '+secret,'Content-Type':'application/json'};
@@ -441,7 +444,9 @@ test('staff opens the real proof gallery with a single-use, read-only grant scop
  }
  const grant=staged=>post(api+'/'+id+'/staff-grant',{clientId:client,staged});
  const browser={Origin:origin,'Content-Type':'application/json'};
- assert.equal((await grant(true)).status,404);
+ const pending=await grant(true);
+ assert.equal(pending.status,409);
+ assert.equal((await pending.json()).code,'preview_media_pending');
  const image=await sharp({create:{width:160,height:160,channels:3,background:'#cdf'}}).png().toBuffer();
  const upload=await fetch(origin+api+'/'+id+'/media/'+version,{method:'PUT',
   headers:{...integration,'Content-Type':'image/png'},body:image});
@@ -450,6 +455,13 @@ test('staff opens the real proof gallery with a single-use, read-only grant scop
  assert.equal((await post(api+'/'+id+'/staff-grant',{clientId:other,staged:true})).status,404);
  const stagedToken=(await (await grant(true)).json()).token;
  const exchange=token=>post(staff+'authorize',{token},browser);
+ const expiredToken=(await (await grant(true)).json()).token;
+ const grants=new DatabaseSync(databasePath);
+ grants.prepare('UPDATE gallery_staff_grants SET expires=0 WHERE hash=?').run(createHash('sha256').update(expiredToken).digest('hex'));
+ grants.close();
+ const expiredGrant=await exchange(expiredToken);
+ assert.equal(expiredGrant.status,401);
+ assert.equal((await expiredGrant.json()).code,'staff_preview_expired');
  assert.equal((await post('/staff-gallery/'+other+'/authorize',{token:stagedToken},browser)).status,401);
  const stagedSession=(await exchange(stagedToken)).headers.get('set-cookie').split(';')[0];
  const read=(path,cookie=stagedSession)=>fetch(origin+path,{headers:{Cookie:cookie}});
@@ -458,6 +470,7 @@ test('staff opens the real proof gallery with a single-use, read-only grant scop
  assert.equal((await exchange(stagedToken)).status,401);
  const status=async()=> (await (await post(api+'/status',{clientId:client,ids:[id]})).json())[0];
  assert.equal((await status()).state,'Staged');
+ assert.equal((await status()).previewsReady,true);
  assert.equal((await post(api+'/'+id+'/publish',{})).status,200);
  assert.equal((await read(staff+'api')).status,401);
  const metadata=await status();

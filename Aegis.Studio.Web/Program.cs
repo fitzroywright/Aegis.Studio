@@ -301,22 +301,44 @@ StudioOperationsEnhancements.EnsureSchema(
     app.Services.GetRequiredService<WorkspaceStore>());
 
 
-app.Use(async(context,next)=>
+app.Use(async (context, next) =>
 {
-    try{
-        await next();
-        if(context.Request.Path.StartsWithSegments("/api/public/v1")&&context.Response.StatusCode==404&&!context.Response.HasStarted)
-            await context.Response.WriteAsJsonAsync(new Aegis.Studio.Web.PublicApi.PublicV1Error("not_found","Unknown V1 resource.",context.TraceIdentifier));
-    }
-    catch(Exception error) when (!context.Response.HasStarted && !context.RequestAborted.IsCancellationRequested)
+    bool api = context.Request.Path.StartsWithSegments("/api");
+    bool publicApi = context.Request.Path.StartsWithSegments("/api/public/v1");
+    try
     {
-        app.Logger.LogError(error,"Studio request failed: {Method} {Path}",context.Request.Method,context.Request.Path);
+        await next();
+        if (!api || context.Response.HasStarted || context.Response.ContentType is not null) return;
+        if (publicApi)
+        {
+            if(context.Response.StatusCode==404)
+                await context.Response.WriteAsJsonAsync(new Aegis.Studio.Web.PublicApi.PublicV1Error("not_found","Unknown V1 resource.",context.TraceIdentifier));
+            return;
+        }
+        if (StudioError.ForStatus(context.Response.StatusCode) is { } problem)
+            await problem.ExecuteAsync(context);
+    }
+    catch (Exception error) when (!context.Response.HasStarted && !context.RequestAborted.IsCancellationRequested)
+    {
         context.Response.Clear();
-        context.Response.StatusCode=error is ArgumentException?400:error is KeyNotFoundException?404:503;
-        if(error is Npgsql.PostgresException {SqlState:"55000"}) context.Response.StatusCode=409;
-        if(context.Request.Path.StartsWithSegments("/api/public/v1"))
-            await context.Response.WriteAsJsonAsync(new Aegis.Studio.Web.PublicApi.PublicV1Error("temporarily_unavailable","The action could not be completed. Retry with the same idempotency key.",context.TraceIdentifier));
-        else await context.Response.WriteAsJsonAsync(new{error=error is ArgumentException?error.Message:error is Npgsql.PostgresException {SqlState:"55000"}?"This Job is closed. Obtain Operations Manager reopening before editing operational records.":"This action could not be completed. Your saved data is retained; refresh and retry."});
+        var problem = error switch
+        {
+            BadHttpRequestException => StudioError.Validation("Studio could not read this request. Check the required fields and submit again."),
+            ArgumentException => StudioError.Validation("One or more request values are invalid. Check the fields and submit again."),
+            UnauthorizedAccessException => StudioError.ForStatus(403)!,
+            KeyNotFoundException => StudioError.ForStatus(404)!,
+            Npgsql.PostgresException {SqlState:"55000"} => StudioError.Conflict(
+                "This job is closed. Ask an Operations Manager to reopen it before editing its records.", "job_closed"),
+            _ => StudioError.Unexpected(error)
+        };
+        if (publicApi)
+        {
+            app.Logger.LogError(error,"Studio public API request failed ReferenceId={ReferenceId}",context.TraceIdentifier);
+            context.Response.StatusCode = problem.StatusCode == 500 ? 503 : problem.StatusCode;
+            await context.Response.WriteAsJsonAsync(new Aegis.Studio.Web.PublicApi.PublicV1Error(
+                "temporarily_unavailable","Studio could not finish the request. Use the reference when contacting support.",context.TraceIdentifier));
+        }
+        else await problem.ExecuteAsync(context);
     }
 });
 app.Use(async (context, next) =>
@@ -329,9 +351,10 @@ app.Use(async (context, next) =>
     using var operation = DemoMaintenance.TryEnterOperation(context.RequestServices.GetRequiredService<StudioDatabase>());
     if (operation is null)
     {
-        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
         context.Response.Headers.RetryAfter = "2";
-        await context.Response.WriteAsJsonAsync(new { error = "Studio data is being cleared and recreated. Please wait for completion." });
+        await new StudioError(503, "demo_maintenance", "warning",
+            "Studio is rebuilding the demo data.", "Wait until the demo loader reports completion, then reopen the record.",
+            Retryable: true).ExecuteAsync(context);
         return;
     }
     await next();
@@ -762,7 +785,7 @@ app.MapPost("/api/pos/sales/{saleId:guid}/void", (Guid saleId, VoidStudioSaleReq
     Sale? sale = pos.Get(saleId); if (sale is null) return Results.NotFound();
     if (StudioPosStore.GetJobId(sale) is Guid jobId && !access.HasPermission(user, jobId, "RefundVoidPos")) return Results.Forbid();
     if (string.IsNullOrWhiteSpace(request.Reason)) return Results.BadRequest(new { error = "Void reason is required." });
-    try { return Results.Ok(pos.Void(saleId, context.User.Identity?.Name ?? "Studio", request.Reason)); } catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+    return RegisterEndpoints.Run(() => Results.Ok(pos.Void(saleId, context.User.Identity?.Name ?? "Studio", request.Reason)));
 });
 app.MapPost("/api/pos/sales/{saleId:guid}/refunds", (Guid saleId, RefundStudioSaleRequest request, ClaimsPrincipal user, StudioPosStore pos, StudioDatabase database) =>
     RegisterEndpoints.CanOperate(user, database)
@@ -800,7 +823,7 @@ app.MapPost("/api/conversations/{id:guid}/attachments", async (Guid id, IFormFil
     catch (Exception exception) when (exception is InvalidOperationException or Common.Storage.StorageException)
     {
         operationsFlows.TryEnqueueAttachment(id.ToString("D"), "Storage", businessId: id.ToString("D"), detail: $"Attachment persistence failed ({exception.GetType().Name}).", failed: true);
-        return Results.BadRequest(new { error = exception.Message });
+        throw;
     }
 }).DisableAntiforgery();
 app.MapGet("/api/attachments/{id:guid}", (Guid id, ClaimsPrincipal user, AttachmentStore attachments, StudioStore store, WorkspaceAccessService workspaceAccess, JobAccessService jobAccess) =>

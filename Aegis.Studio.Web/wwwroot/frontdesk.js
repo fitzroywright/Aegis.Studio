@@ -361,7 +361,7 @@ function frontDeskSelectedMarkup(entry){
    <section class="fd-context-section"><dl class="fd-context-facts">${facts.map(([label,value,markup])=>frontDeskPanelFact(label,markup?value:esc(value||'—'))).join('')}</dl></section>
    <div class="fd-customer-actions fd-context-actions"><button type="button" class="primary" data-fd-system-open>View in Unified Inbox</button>
    ${message.canManage?'<button type="button" class="action" data-fd-system-manage>Manage message</button>':''}</div>
-   <p role="alert" data-fd-selection-error></p></section>`;
+   <div role="alert" data-fd-selection-error></div></section>`;
  }
  const next=frontDeskNextRow(entry),due=window.StudioNextActions?.due(next);
  const dueMarkup='<span class="'+(due?.overdue?'fd-due-overdue':'fd-due-label')+'">'+esc(frontDeskActionError?'Unavailable':due?.label||'No due date')+'</span>';
@@ -385,7 +385,7 @@ function frontDeskSelectedMarkup(entry){
    </div></section>
    <section class="fd-context-section"><h3>Enquiry details</h3><div class="fd-enquiry-body-layout"><p class="fd-enquiry-message">${esc(original)}</p><div class="fd-customer-actions fd-context-actions fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button></div></div></section>
    ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
-   <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${next?.canManage?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.'}</div></section><p role="alert" data-fd-selection-error></p></section>`;
+   <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${next?.canManage?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.'}</div></section><div role="alert" data-fd-selection-error></div></section>`;
  }
  const detail=frontDeskDetails.get(String(entry.jobId)),job=detail?.job||entry.job||{},request=entry.request?.request||{};
  const client=frontDeskClients.find(c=>String(c.id)===String(job.clientId||request.clientId));
@@ -445,7 +445,7 @@ function frontDeskSelectedMarkup(entry){
  ${entry.jobId?`<details class="fd-production-context fd-context-section"><summary>Booking and session details</summary><dl class="fd-context-facts">${fact('Photographer',esc(crew.join(', ')||'Not assigned'))}${fact('Job owner',esc(snapshot.owner||job.jobOwner||job.jobLead||'Not assigned'))}${fact('Subjects',subjects?esc(subjects.length):'Unavailable')}${fact('Session plan','<button type="button" class="fd-text-action" data-fd-session-plan>View session plan →</button>')}</dl></details>`:''}
  ${frontDeskClientGallerySection(client?.id||job.clientId||request.clientId)}
  <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${entry.jobId&&(access.editJob||access.manageProduction)?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):detail?.loading?'Loading notes…':'No notes recorded.'}</div></section>
- ${detail?.error?'<p role="alert">'+esc(detail.error)+'</p><button type="button" class="fd-text-action" data-fd-detail-retry>Retry details</button>':''}<p role="alert" data-fd-selection-error></p></section>`;
+ ${detail?.error?'<p role="alert">'+esc(detail.error)+'</p><button type="button" class="fd-text-action" data-fd-detail-retry>Retry details</button>':''}<div role="alert" data-fd-selection-error></div></section>`;
 
 }
 function bindFrontDeskSelection(entry){
@@ -545,7 +545,7 @@ async function loadFrontDeskEnquiryDetails(entry){
  if(frontDeskDetails.get(key)===state&&document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)&&genericView.querySelector('.fd-selected-request')){genericView.querySelector('.fd-selected-request').outerHTML=frontDeskSelectedMarkup(entry);bindFrontDeskSelection(entry);}
 }
 async function frontDeskAddContextNote(entry){
- const dialog=studioDialog('Add note','<form class="subject-form"><label>Internal note<textarea name="body" required maxlength="10000"></textarea></label><p role="alert"></p><button type="submit" class="primary">Save note</button></form>');
+ const dialog=studioDialog('Add note','<form class="subject-form"><label>Internal note<textarea name="body" required maxlength="10000"></textarea></label><div role="alert"></div><button type="submit" class="primary">Save note</button></form>');
  const form=dialog.querySelector('form'),id=crypto.randomUUID();
  form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;try{
   const body=form.elements.body.value.trim();if(!body)throw Error('Enter a note.');
@@ -553,7 +553,7 @@ async function frontDeskAddContextNote(entry){
   else await json('/api/jobs/'+encodeURIComponent(entry.jobId)+'/notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,body})});
   dialog.close();
   if(entry.kind==='enquiry')await loadFrontDeskEnquiryDetails(entry);else await loadFrontDeskSelectedDetails(entry);
- }catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
+ }catch(error){studioReportError(form.querySelector('[role=alert]'),error);button.disabled=false;}};
 }
 async function loadFrontDeskSelectedDetails(entry){
  const key=String(entry.jobId),state={loading:true};frontDeskDetails.set(key,state);
@@ -607,7 +607,7 @@ async function renderFrontDeskClientContext(){
 async function createFrontDeskClientJob(clientId){
     const client=frontDeskClients.find(c=>c.id===clientId);if(!client)return;
     const dialog=frontDeskDialog('New Job',`<p>${esc(client.displayName)}</p><button type="button" data-template-preview disabled>Preview workflow</button><div data-template-services class="sg-service-list"></div><label>Workspace<select name="workspace" required>${frontDeskWorkspaces.filter(w=>String(w.routeKey||'').toLowerCase()!=='accounts-finance').map(w=>`<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label><label>Job title<input name="title" required maxlength="200"></label><label>Event date<input name="date" type="date"></label>`);
-    dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget;try{await json('/api/frontdesk/clients/'+clientId+'/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspaceId:form.elements.workspace.value,title:form.elements.title.value,eventDate:form.elements.date.value||null})});dialog.close();await showFrontDesk();frontDeskSelectedClientId=clientId;renderFrontDeskClientResults();renderFrontDeskClientContext();}catch(error){form.querySelector('[role=alert]').textContent=error.message;}};
+    dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget;try{await json('/api/frontdesk/clients/'+clientId+'/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspaceId:form.elements.workspace.value,title:form.elements.title.value,eventDate:form.elements.date.value||null})});dialog.close();await showFrontDesk();frontDeskSelectedClientId=clientId;renderFrontDeskClientResults();renderFrontDeskClientContext();}catch(error){studioReportError(form.querySelector('[role=alert]'),error);}};
 }
 async function takeFrontDeskClientPayment(clientId){
     const jobs=frontDeskJobs.filter(job=>job.clientId===clientId&&job.status!=='Completed');
@@ -619,7 +619,7 @@ async function takeFrontDeskClientPayment(clientId){
 function frontDeskClientGallerySection(clientId,all=false){
     return clientId? `<section class="fd-context-section fd-client-galleries" data-fd-client-galleries="${esc(clientId)}">
       ${all?'':'<div class="fd-context-title"><h3>Client Galleries</h3><a href="#client-galleries" data-fd-view-galleries hidden>View All Client Galleries</a></div>'}
-      <div data-fd-gallery-list>Loading galleries…</div><p role="status" data-fd-gallery-status></p>
+      <div data-fd-gallery-list>Loading galleries…</div><div role="status" data-fd-gallery-status></div>
     </section>`:'';
 }
 const frontDeskGalleryActions=[
@@ -636,7 +636,7 @@ function frontDeskOpenGallery(clientId,galleryId,action){
 }
 async function openGalleryTab(getUrl){
     const tab=window.open('about:blank','_blank');
-    if(!tab)throw Error('Allow pop-ups to open the gallery.');
+    if(!tab)throw Object.assign(new Error('Your browser blocked the gallery tab. Allow pop-ups for Studio, then open the gallery again.'),{kind:'warning'});
     tab.opener=null;
     try{
         const {url}=await getUrl();
@@ -672,10 +672,16 @@ function bindFrontDeskClientGalleries(host,clientId,all=false){
                 return `<article><div class="fd-context-title"><strong>${esc(g.title)}</strong>${frontDeskStatusPill(g.status)}</div>
                   <p class="fd-context-reference">Job · ${esc(g.jobTitle)} · ${g.photoCount} ${g.photoCount===1?'photograph':'photographs'}</p>
                   <p class="fd-context-reference">Published · ${g.publishedAtUtc?frontDeskReceivedMarkup(g.publishedAtUtc):'—'}</p>
+                  ${g.previewsReady===false?'<p class="muted">The reference site is missing protected previews. Open Preview Gallery for guidance.</p>':''}
                   ${actions.length?`<div class="fd-gallery-actions">${actions.map(([action,label])=>`<button type="button" class="fd-text-action" data-gallery-action="${action}" data-gallery-id="${esc(g.id)}">${label}</button>`).join('')}</div>`:''}
                 </article>`;
             }).join('')||'<p class="muted">No client galleries yet.</p>';
-            if(response.statusAvailable===false)list.insertAdjacentHTML('beforeend','<p class="muted">Live status is temporarily unavailable.</p>');
+            if(response.statusAvailable===false){
+                const notice=document.createElement('p');
+                notice.className='muted';
+                notice.textContent=response.statusMessage||'Studio could not check the live gallery status. Open the job to review the publication.';
+                list.append(notice);
+            }
         }catch{
             if(active()){snapshot='';list.textContent='Gallery status is unavailable. Retrying…';if(viewAll)viewAll.hidden=true;}
         }finally{if(active())timer=setTimeout(refresh,15000);}
@@ -687,7 +693,7 @@ function bindFrontDeskClientGalleries(host,clientId,all=false){
         if(!gallery)return;
         const action=button.dataset.galleryAction;
         button.disabled=busy=true;
-        feedback.textContent='';
+        studioReportError(feedback,null);
         try{
             if(['open','preview','whatsapp'].includes(action))await frontDeskOpenGallery(clientId,gallery.id,action);
             else if(action==='publish'){
@@ -712,7 +718,7 @@ function bindFrontDeskClientGalleries(host,clientId,all=false){
                 delete button.dataset.requestId;
                 feedback.textContent=status==='Queued'?'Email queued. Check Job Messages for delivery status.':'Recorded in Job Messages. Check delivery status there.';
             }
-        }catch(error){feedback.textContent=error.message;}
+        }catch(error){studioReportError(feedback,error);}
         finally{button.disabled=busy=false;}
     };
     void refresh();
@@ -735,7 +741,7 @@ async function reviewFrontDeskGalleryRequest(conversationId){
     if(request.publicationUpdate){
         const dialog=frontDeskDialog('Publish Client Gallery',`<p><strong>${esc(request.title)}</strong> · ${esc(request.request?.clientName||'Client')}</p><p>Publish the approved photographs to this client’s private gallery on the reference site.</p><button type="button" class="action" data-fd-preview-publication>Preview Gallery</button>`,'Publish');
         const form=dialog.querySelector('form');
-        form.querySelector('[data-fd-preview-publication]').onclick=()=>frontDeskOpenGallery(request.clientId,request.publicationId,'preview').catch(error=>{form.querySelector('[role=alert]').textContent=error.message;});
+        form.querySelector('[data-fd-preview-publication]').onclick=()=>frontDeskOpenGallery(request.clientId,request.publicationId,'preview').catch(error=>studioReportError(form.querySelector('[role=alert]'),error));
         form.onsubmit=async event=>{event.preventDefault();await publishFrontDeskGallery(conversationId,dialog,form.querySelector('[type=submit]'));};
         return;
     }
@@ -762,7 +768,7 @@ async function reviewFrontDeskGalleryRequest(conversationId){
         const available=await json('/api/frontdesk/gallery-publications?clientId='+encodeURIComponent(client.value));
         for(const p of available)publication.add(new Option(p.title+' · '+p.state,p.id));
         publication.value=request.clientId===client.value?(request.publicationId||''):'';
-      }catch(error){form.querySelector('[role=alert]').textContent=error.message;}
+      }catch(error){studioReportError(form.querySelector('[role=alert]'),error);}
     }
     client.onchange=loadPublications;await loadPublications();
     form.querySelector('[data-gallery-publish]')?.addEventListener('click',event=>publishFrontDeskGallery(conversationId,dialog,event.currentTarget));
@@ -776,7 +782,7 @@ async function reviewFrontDeskGalleryRequest(conversationId){
           })
         });
         dialog.close();await showFrontDesk({workspaceId:frontDeskDashboardWorkspace});
-      }catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}
+      }catch(error){studioReportError(form.querySelector('[role=alert]'),error);button.disabled=false;}
     };
 }
 async function publishFrontDeskGallery(conversationId,dialog,button){
@@ -791,7 +797,7 @@ async function publishFrontDeskGallery(conversationId,dialog,button){
     if(document.body.dataset.studioView==='frontdesk')await showFrontDesk({workspaceId:frontDeskDashboardWorkspace});
 }
 function frontDeskDialog(title, contents, action = 'Save', size = 'form'){
-    const dialog=studioDialog(title,`<form class="studio-compact-form">${contents}<p role="alert"></p>${studioDialogActions(action)}</form>`,{size});
+    const dialog=studioDialog(title,`<form class="studio-compact-form">${contents}<div role="alert"></div>${studioDialogActions(action)}</form>`,{size});
     dialog.classList.add('frontdesk-dialog');
     dialog.querySelector('[data-close]').setAttribute('data-cancel','');
     return dialog;
@@ -936,12 +942,12 @@ async function showFrontDeskClients(openNew=false,selectedClientId=null){
 async function linkFrontDeskClient(jobId){
  const clients=await json('/api/frontdesk/clients'),job=frontDeskJobs.find(j=>j.id===jobId);
  const dialog=frontDeskDialog('Link client',`<label>Client<select name="client"><option value="">Not linked</option>${clients.map(c=>`<option value="${c.id}" ${job.clientId===c.id?'selected':''}>${esc(c.displayName)}</option>`).join('')}</select></label><p>Clients can have jobs in any workspace. Existing client correspondence is preserved.</p>`);
- dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();try{await json(`/api/frontdesk/clients/job/${jobId}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({clientId:e.currentTarget.elements.client.value||null})});dialog.close();await showFrontDesk();}catch(error){e.currentTarget.querySelector('[role=alert]').textContent=error.message;}};
+ dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();try{await json(`/api/frontdesk/clients/job/${jobId}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({clientId:e.currentTarget.elements.client.value||null})});dialog.close();await showFrontDesk();}catch(error){studioReportError(e.currentTarget.querySelector('[role=alert]'),error);}};
 }
 async function invoiceClientJobs(clientId){
  const jobs=frontDeskJobs.filter(j=>j.clientId===clientId);
  const dialog=frontDeskDialog('Client invoice',`<p>Select jobs for this client. Enter the agreed charge for each selected job; this creates a draft invoice.</p>${jobs.map(j=>`<label><input type="checkbox" name="jobs" value="${j.id}">${esc(j.title)}<input type="number" data-charge="${j.id}" min="0" max="999999999" step="0.01" value="0" aria-label="Charge for ${esc(j.title)}"></label>`).join('')}<label>Tax %<input name="tax" type="number" min="0" max="100" step="0.01" value="0"></label><label>Due date<input name="due" type="date" required></label>`);
- dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget;const ids=Array.from(form.querySelectorAll('[name=jobs]:checked'),x=>x.value);if(!ids.length){form.querySelector('[role=alert]').textContent='Select at least one job.';return;}try{const invoice=await json('/api/frontdesk/clients/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jobIds:ids,invoice:{lines:ids.map(id=>({description:jobs.find(j=>j.id===id).title,quantity:1,unitPrice:Number(form.querySelector(`[data-charge="${id}"]`).value)})),taxRatePercent:Number(form.elements.tax.value),dueAtUtc:new Date(form.elements.due.value+'T12:00:00').toISOString(),currency:'JMD'}})});dialog.close();alert('Draft invoice '+invoice.invoiceNumber+' created.');}catch(error){form.querySelector('[role=alert]').textContent=error.message;}};
+ dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget;const ids=Array.from(form.querySelectorAll('[name=jobs]:checked'),x=>x.value);if(!ids.length){form.querySelector('[role=alert]').textContent='Select at least one job.';return;}try{const invoice=await json('/api/frontdesk/clients/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jobIds:ids,invoice:{lines:ids.map(id=>({description:jobs.find(j=>j.id===id).title,quantity:1,unitPrice:Number(form.querySelector(`[data-charge="${id}"]`).value)})),taxRatePercent:Number(form.elements.tax.value),dueAtUtc:new Date(form.elements.due.value+'T12:00:00').toISOString(),currency:'JMD'}})});dialog.close();alert('Draft invoice '+invoice.invoiceNumber+' created.');}catch(error){studioReportError(form.querySelector('[role=alert]'),error);}};
 }
 async function showClientQuotes(clientId){return StudioQuotations.render({clientId});}
 
@@ -1012,7 +1018,7 @@ async function messageFrontDeskJob(jobId, mode) {
             }
             dialog.close();
             await messageFrontDeskJob(jobId,mode);
-        }catch(error){form.querySelector('[role=alert]').textContent=error.message;}
+        }catch(error){studioReportError(form.querySelector('[role=alert]'),error);}
     };
 }
 
@@ -1021,7 +1027,7 @@ async function recordFrontDeskFulfillment(jobId,refresh=showFrontDesk){
  const workflow=await json(`/api/jobs/${jobId}/workflow-graph`);
  const job=frontDeskJobs.find(j=>j.id===jobId),operationId=crypto.randomUUID();
  const dialog=frontDeskDialog('Confirm collection / delivery',`<p>${esc(job?.title||'Job')} · ${esc(job?.clientName||'')}</p><label>Method<select name="method"><option value="Collected">Client collected</option><option value="Delivered">Delivered to client</option></select></label><label>Received by<input name="recipient" required maxlength="200"></label>`);
- dialog.querySelector('form').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('[type=submit]');button.disabled=true;try{await json(`/api/frontdesk/jobs/${jobId}/fulfillment`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operationId,expectedRevision:workflow.revision,method:form.elements.method.value,recipient:form.elements.recipient.value})});dialog.close();await refresh();}catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
+ dialog.querySelector('form').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('[type=submit]');button.disabled=true;try{await json(`/api/frontdesk/jobs/${jobId}/fulfillment`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operationId,expectedRevision:workflow.revision,method:form.elements.method.value,recipient:form.elements.recipient.value})});dialog.close();await refresh();}catch(error){studioReportError(form.querySelector('[role=alert]'),error);button.disabled=false;}};
 }
 
 

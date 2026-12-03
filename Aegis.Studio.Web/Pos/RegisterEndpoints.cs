@@ -129,7 +129,7 @@ public static class RegisterEndpoints
         try { return action(); }
         catch (UnauthorizedAccessException) { return Results.Forbid(); }
         catch (KeyNotFoundException) { return Results.NotFound(); }
-        catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
-        catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
+        catch (ArgumentException ex) { return StudioError.Validation(ex.Message); }
+        catch (InvalidOperationException ex) { return StudioError.Conflict(ex.Message,"register_or_payment_precondition"); }
     }
 }

@@ -39,3 +39,50 @@ async function studioDialogReason(title, label, action, {required = true, danger
         action, {danger});
     return result ? result.reason : null;
 }
+
+
+function studioReportError(output, error) {
+    if (!output) return;
+    output.replaceChildren();
+    if (!error) {
+        delete output.dataset.studioErrorKind;
+        return;
+    }
+    output.dataset.studioErrorKind = error.kind || 'validation';
+    output.textContent = error.message || String(error);
+    if (error.code === 'sign_in_required') {
+        const signIn = document.createElement('a');
+        signIn.href = '/login';
+        signIn.target = '_blank';
+        signIn.rel = 'noopener';
+        signIn.textContent = 'Open sign-in';
+        output.append(' ', signIn);
+    }
+    if (error.diagnostics && output.tagName !== 'P') {
+        const disclosure = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Diagnostic details';
+        const data = document.createElement('small');
+        data.textContent = error.diagnostics.code + ' · HTTP ' + error.diagnostics.status + ' · ' + error.diagnostics.referenceId;
+        disclosure.append(summary, data);
+        output.append(disclosure);
+    }
+}
+
+function studioShowError(error) {
+    const active = [...document.querySelectorAll('dialog[open]')].at(-1);
+    if (active) {
+        let output = active.querySelector('[role=alert]');
+        if (!output) {
+            output = document.createElement('div');
+            output.setAttribute('role', 'alert');
+            (active.querySelector('.studio-dialog-body') || active).append(output);
+        }
+        studioReportError(output, error);
+        return;
+    }
+    const title = {permission:'Access required',validation:'Check your entry',warning:'Action blocked',system:'Studio request failed'}[error.kind] ||
+        'Studio request failed';
+    const dialog = studioDialog(title, '<div role="alert"></div>', {size:'small'});
+    studioReportError(dialog.querySelector('[role=alert]'), error);
+}

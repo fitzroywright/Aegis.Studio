@@ -505,7 +505,8 @@ export function createIntakeApi(env,readBody,json) {
         if(row?.client_id!==clientId)return [];
         const g=JSON.parse(row.payload);
         const state=g.revoked?'Revoked':galleryIsAvailable(g)?'Published':g.published?'Expired':'Staged';
-        return [{id,state,title:g.title,photoCount:g.items.length,publishedAtUtc:g.publishedAtUtc??null}];
+        return [{id,state,title:g.title,photoCount:g.items.length,publishedAtUtc:g.publishedAtUtc??null,
+          previewsReady:previewCount.get(id).count===g.items.length}];
       });
       json(res,200,items);return true;
     }
@@ -514,8 +515,12 @@ export function createIntakeApi(env,readBody,json) {
       authenticate(req,'gallery:publish');
       const {clientId,staged}=await input(req,1024),id=staffGrant[1];
       const gallery=typeof clientId==='string'&&typeof staged==='boolean'&&staffGallery(id,clientId,staged);
-      if(!gallery || (staged && previewCount.get(id).count!==gallery.items.length))
-        fail(404,'not_found','Gallery is unavailable for staff viewing.');
+      if(!gallery)fail(404,'gallery_unavailable','This gallery is unavailable for staff viewing.');
+      if(previewCount.get(id).count!==gallery.items.length){
+        if(env.PUBLIC_WATERMARK_PROCESSING_ENABLED!=='true')
+          fail(503,'watermark_disabled','Protected preview processing is disabled.');
+        fail(409,'preview_media_pending','Protected previews are missing for this gallery.');
+      }
       const token=randomBytes(32).toString('hex');
       store.db.prepare('DELETE FROM gallery_staff_grants WHERE expires<=?').run(Date.now());
       store.db.prepare('INSERT INTO gallery_staff_grants VALUES(?,?,?,?,?)')

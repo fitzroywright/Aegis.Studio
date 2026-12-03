@@ -39,7 +39,8 @@ public static class WorkflowAutomationEndpoints
             app.Services.GetRequiredService<WorkspaceAccessService>(),
             app.Services.GetRequiredService<JobAccessService>(),
             app.Services.GetRequiredService<OutboundEmailStore>(),
-            app.Services.GetRequiredService<IConfiguration>());
+            app.Services.GetRequiredService<IConfiguration>(),
+            app.Services.GetRequiredService<ILogger<WorkflowAutomationEngine>>());
         engine.EnsureSchema();
         WorkflowAutomationRuntime.Initialize(engine);
 
@@ -49,13 +50,13 @@ public static class WorkflowAutomationEndpoints
         {
             if (!context.User.IsInRole("Administrator")) return Results.Forbid();
             try { return Results.Ok(engine.SaveDefinition(null, request)); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         });
         group.MapPut("/{id:guid}", (Guid id, WorkflowDefinitionRequest request, HttpContext context) =>
         {
             if (!context.User.IsInRole("Administrator")) return Results.Forbid();
             try { return Results.Ok(engine.SaveDefinition(id, request)); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         });
         group.MapDelete("/{id:guid}", (Guid id, HttpContext context) =>
         {
@@ -68,13 +69,13 @@ public static class WorkflowAutomationEndpoints
         {
             if (!context.User.IsInRole("Administrator")) return Results.Forbid();
             try { return Results.Ok(engine.PreviewDefinition(id, jobId)); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         });
         group.MapPost("/{id:guid}/test/{jobId:guid}", (Guid id, Guid jobId, HttpContext context) =>
         {
             if (!context.User.IsInRole("Administrator")) return Results.Forbid();
             try { return Results.Ok(engine.RunDefinition(id, jobId, "ManualTest", new { manual = true })); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         });
 
         CancellationToken token = app.Lifetime.ApplicationStopping;
@@ -125,6 +126,7 @@ public sealed class WorkflowAutomationEngine
     private readonly JobAccessService jobAccess;
     private readonly OutboundEmailStore outbox;
     private readonly IConfiguration configuration;
+    private readonly ILogger<WorkflowAutomationEngine>? logger;
     private readonly string instanceId = Guid.NewGuid().ToString("N");
 
     public WorkflowAutomationEngine(
@@ -134,7 +136,8 @@ public sealed class WorkflowAutomationEngine
         WorkspaceAccessService workspaceAccess,
         JobAccessService jobAccess,
         OutboundEmailStore outbox,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        ILogger<WorkflowAutomationEngine>? logger = null)
     {
         this.database = database;
         this.studio = studio;
@@ -143,6 +146,7 @@ public sealed class WorkflowAutomationEngine
         this.jobAccess = jobAccess;
         this.outbox = outbox;
         this.configuration = configuration;
+        this.logger = logger;
     }
 
     public void EnsureSchema()
@@ -395,8 +399,10 @@ public sealed class WorkflowAutomationEngine
             }
             catch (Exception exception)
             {
-                Log(runId, index, type, "Failed: " + exception.Message);
-                SetRun(runId, "Failed", index, null, exception.Message, false);
+                logger?.LogError(exception,"Studio workflow action failed RunId={RunId} Step={Step} Action={Action}",runId,index,type);
+                string message = $"Studio could not finish this workflow step. Check the workflow rule and job record. Reference {runId:D}.";
+                Log(runId, index, type, message);
+                SetRun(runId, "Failed", index, null, message, false);
                 return;
             }
         }

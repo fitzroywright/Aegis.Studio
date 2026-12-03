@@ -299,12 +299,14 @@ async function startStaffPreview(){
   try{
     if(staffGrant)await api(location.pathname+'authorize',{method:'POST',body:JSON.stringify({token:staffGrant}),signal:AbortSignal.timeout(15000)});
     showAuth({name:'Staff',provider:'Studio',linked:true,staffPreview:true});
-  }catch{
+  }catch(error){
     $('signed-out').hidden=true;
     $('signed-in').hidden=false;
     $('sign-out').hidden=true;
     $('client-link-form').hidden=true;
-    $('gallery-status').textContent='This preview is unavailable. Open a new staff preview from Studio.';
+    $('gallery-status').textContent=error.status===401
+      ? 'This staff preview link is expired or has already been opened. Open a new preview from Studio.'
+      : 'The reference site could not authorize this preview. Check the connection and open a new preview from Studio.';
   }
 }
 

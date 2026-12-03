@@ -122,7 +122,7 @@ async function openFrontDeskNewSale(jobId=''){
     const cancel=form.querySelector('[data-cancel]');
     const close=dialog.querySelector('[data-close]');
     let catalog=[], agreements=[], assets=[], lines=[], pendingJob=false, jobRevision=0, busy=false, attempt=null;
-    const showError=message=>{alert.hidden=!message;alert.textContent=message;};
+    const showError=error=>{alert.hidden=!error;studioReportError(alert,error);};
     const requiresJob=item=>item.requiresProduction||item.bundle?.some(part=>catalog.find(entry=>entry.id===part.catalogItemId)?.requiresProduction);
     const discountControls=form.querySelector('[data-commercial-discounts]');
     const breakdown=form.querySelector('[data-sale-breakdown]');
@@ -185,7 +185,7 @@ async function openFrontDeskNewSale(jobId=''){
                 showError('');
             }catch(error){
                 if(sequence!==previewSequence||!dialog.open)return;
-                showError(error.message);
+                showError(error);
             }
             paintPrices();
         },150);
@@ -263,7 +263,7 @@ async function openFrontDeskNewSale(jobId=''){
             if(revision!==jobRevision||!dialog.open)return;
             job.value='';
             job.dispatchEvent(new Event('change',{bubbles:true}));
-            showError(error.message);
+            showError(error);
         }finally{
             if(revision===jobRevision&&dialog.open){
                 pendingJob=false;
@@ -338,7 +338,7 @@ async function openFrontDeskNewSale(jobId=''){
             context=value;
             checkout.setContext(value);
             register.textContent=StudioPayment.registerLabel(value);
-        }catch(error){if(revision===contextRevision){register.textContent='';showError(error.message);}}
+        }catch(error){if(revision===contextRevision){register.textContent='';showError(error);}}
     };
     job.addEventListener('change',()=>void loadContext());
     const warnBeforeLeaving=event=>{if(busy||attempt)event.preventDefault();};
@@ -388,7 +388,7 @@ async function openFrontDeskNewSale(jobId=''){
                                 submit.disabled=false;
                                 return;
                             }
-                        }catch(error){showError(error.message);}
+                        }catch(error){showError(error);}
                         approvalTimer=setTimeout(poll,3500);
                     };
                     approvalTimer=setTimeout(poll,3500);
@@ -414,11 +414,11 @@ async function openFrontDeskNewSale(jobId=''){
             cancel.disabled=close.disabled=false;
             submit.disabled=!canComplete();
             submit.textContent=attempt?'Retry Sale':'Complete Sale';
-            showError(error.message);
+            showError(error);
             if(canEdit&&error.status===400){
                 try{await loadCatalog();await loadJob();}
                 catch{ /* Keep the checkout error visible if prices cannot be reloaded. */ }
-                showError(error.message);
+                showError(error);
             }
         }
     };
@@ -434,7 +434,7 @@ async function openFrontDeskNewSale(jobId=''){
         }
         if(dialog.open&&job.value)await loadJob();
     }
-    catch(error){if(dialog.open){items.textContent='';showError(error.message);}}
+    catch(error){if(dialog.open){items.textContent='';showError(error);}}
     return dialog;
 }
 
@@ -450,8 +450,8 @@ async function pickFrontDeskFinancialAction(action,bookingId){
     if(action==='NewSale')return openFrontDeskNewSale();
     if(action==='WalkInSales')return openFrontDeskWalkInSales();
     const jobs=frontDeskJobs.filter(j=>!frontDeskSelectedClientId||j.clientId===frontDeskSelectedClientId);
-    const d=studioDialog(action==='TakePayment'?'Take Payment':action==='IssueRefund'?'Request refund':'Payment history',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'transaction'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><p role="alert"></p></form>`);
-    const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(action==='IssueRefund'){await pickFrontDeskSale(action,id);}else if(action==='PaymentHistory'){await window.StudioRegister.paymentHistory(id);}else{const request=frontDeskRequests.find(b=>String(b.jobId)===String(id)&&!['Confirmed','Cancelled'].includes(b.status));await takeFrontDeskPayment({jobId:id,request});}d.close();}catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
+    const d=studioDialog(action==='TakePayment'?'Take Payment':action==='IssueRefund'?'Request refund':'Payment history',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'transaction'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><div role="alert"></div></form>`);
+    const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(action==='IssueRefund'){await pickFrontDeskSale(action,id);}else if(action==='PaymentHistory'){await window.StudioRegister.paymentHistory(id);}else{const request=frontDeskRequests.find(b=>String(b.jobId)===String(id)&&!['Confirmed','Cancelled'].includes(b.status));await takeFrontDeskPayment({jobId:id,request});}d.close();}catch(error){studioReportError(form.querySelector('[role=alert]'),error);button.disabled=false;}};
 }
 async function pickFrontDeskSale(action,jobId){
     const sales=await json(`/api/jobs/${jobId}/pos/sales`);const d=studioDialog('Request refund',sales.filter(s=>s.status==='Completed').map(s=>`<button class="action" data-sale="${s.id}">${esc(new Date(s.createdAtUtc).toLocaleString())} · ${money(s.total)} · ${esc(s.id.slice(0,8))}</button>`).join('')||'<p>No completed sales.</p>');
@@ -496,14 +496,14 @@ async function openFrontDeskWalkInSales(){
             host.insertAdjacentHTML('beforeend',`<div class="dialog-actions">
                 ${offset?'<button type="button" data-previous>Previous</button>':''}
                 ${hasMore?'<button type="button" data-next>Next</button>':''}
-                <p role="alert"></p>
+                <div role="alert"></div>
             </div>`);
             host.querySelector('[data-previous]')?.addEventListener('click',()=>load(offset-50));
             host.querySelector('[data-next]')?.addEventListener('click',()=>load(offset+50));
             host.querySelectorAll('[data-receipt-sale]').forEach(button=>button.onclick=()=>showPosReceipt(button.dataset.receiptSale)
-                .catch(error=>{host.querySelector('[role=alert]').textContent=error.message;}));
+                .catch(error=>{studioReportError(host.querySelector('[role=alert]'),error);}));
             host.querySelectorAll('[data-refund-sale]').forEach(button=>button.onclick=()=>launchFrontDeskPos('IssueRefund',{saleId:button.dataset.refundSale})
-                .then(()=>dialog.close()).catch(error=>{host.querySelector('[role=alert]').textContent=error.message;}));
+                .then(()=>dialog.close()).catch(error=>{studioReportError(host.querySelector('[role=alert]'),error);}));
         }catch(error){host.textContent=error.message;}
     };
     await load(0);

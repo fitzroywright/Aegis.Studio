@@ -155,3 +155,14 @@
   .studio-dialog-pair { grid-template-columns:minmax(0,1fr); }
   .studio-compact-form :is(input:not([type=checkbox],[type=radio]),select,textarea,.dialog-actions button) { min-height:36px; }
 }
+
+[data-studio-error-kind]:not(:empty) {
+  border-inline-start: 3px solid var(--studio-error-accent,#a13b3b);
+  padding-inline-start: 8px;
+  overflow-wrap: anywhere;
+}
+[data-studio-error-kind="warning"] { --studio-error-accent:#9c650a; }
+[data-studio-error-kind="permission"] { --studio-error-accent:#315d88; }
+[data-studio-error-kind="system"] { --studio-error-accent:#8e385b; }
+[data-studio-error-kind] details { margin-block-start: 4px; }
+[data-studio-error-kind] summary { cursor:pointer; }

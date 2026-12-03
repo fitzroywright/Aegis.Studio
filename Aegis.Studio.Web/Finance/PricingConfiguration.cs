@@ -55,7 +55,7 @@ public sealed record PricingConfiguration(long Revision, TaxSettings Tax, Studio
         if (!Tax.Enabled)
             return new(TaxTreatment.Unrecorded);
         var category = Tax.Categories.SingleOrDefault(c => c.Id == (item.TaxCategoryId ?? Tax.DefaultCategoryId))
-            ?? throw new InvalidOperationException("The product's tax category is unavailable.");
+            ?? throw new InvalidOperationException("The product’s tax category is unavailable. Ask a pricing administrator to assign an active tax category before checkout.");
         var inclusive = item.TaxInclusive ?? Tax.InclusivePrices;
         if (category.Treatment != TaxTreatment.Taxable)
             return new(category.Treatment, Inclusive: inclusive, CategoryId: category.Id, CategoryName: category.Name);
@@ -63,7 +63,7 @@ public sealed record PricingConfiguration(long Revision, TaxSettings Tax, Studio
         var rate = Tax.Rates.Where(r => r.Active && r.CategoryId == category.Id && (r.WorkspaceId == null || r.WorkspaceId == workspace)
                 && r.StartsOn <= date && (r.EndsOn == null || r.EndsOn >= date))
             .OrderByDescending(r => r.WorkspaceId.HasValue).FirstOrDefault()
-            ?? throw new InvalidOperationException($"No effective tax rate is configured for {category.Name}.");
+            ?? throw new InvalidOperationException($"No tax rate for {category.Name} is active on this sale date. Ask a pricing administrator to configure the rate before checkout.");
         return new(category.Treatment, rate.Percent, inclusive, category.Id, category.Name, rate.Id, rate.Name);
     }
 

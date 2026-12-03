@@ -593,9 +593,10 @@ public static class FrontDeskBookingRequestEndpoints
                 return Results.Ok(new{published=true,galleryId});
             }
             catch(ArgumentException ex) { return Results.Conflict(new {error=ex.Message}); }
-            catch(Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException && !ct.IsCancellationRequested)
+            catch(Exception ex) when (!ct.IsCancellationRequested && (GalleryProblems.IsReferenceFailure(ex) ||
+                ex is InvalidOperationException && ExternalIntegrationIsolation.Enabled(configuration)))
             {
-                return Results.Json(new{error="The Public Site could not publish the gallery. Check that all gallery media is staged, then retry."},statusCode:502);
+                return GalleryProblems.ForReferenceFailure(ex,configuration,"Studio could not publish the gallery.");
             }
         });
         group.MapGet("/workspaces",(ClaimsPrincipal user,StudioDatabase db)=>
@@ -663,7 +664,7 @@ public static class FrontDeskBookingRequestEndpoints
             {
                 started.Stop();
                 logger.LogWarning(ex,"Front Desk pending booking save rejected. TraceId={TraceId} WorkspaceId={WorkspaceId} ConversationId={ConversationId} EventDate={EventDate} ElapsedMs={ElapsedMs}",traceId,request.WorkspaceId,request.ConversationId,request.EventDate,started.ElapsedMilliseconds);
-                return Results.BadRequest(new{error=ex.Message});
+                return StudioError.Validation(ex.Message);
             }
             catch(KeyNotFoundException ex)
             {
@@ -719,7 +720,7 @@ public static class FrontDeskBookingRequestEndpoints
     internal static bool Allowed(ClaimsPrincipal user,StudioDatabase db)=>user.IsInRole("Administrator") || (new GlobalOperationalRoleStore(db).HasPermission(user,"ViewAllJobs") && new GlobalOperationalRoleStore(db).HasPermission(user,"Billing"));
     private static string Name(ClaimsPrincipal user)=>user.FindFirstValue("login_name")??user.Identity?.Name??throw new UnauthorizedAccessException();
     private static IResult Run(Func<IResult> action)
-    {try{return action();}catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}catch(KeyNotFoundException){return Results.NotFound();}}
+    {try{return action();}catch(ArgumentException e){return StudioError.Validation(e.Message);}catch(KeyNotFoundException){return Results.NotFound();}}
 }
 
 

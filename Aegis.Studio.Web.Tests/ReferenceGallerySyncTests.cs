@@ -89,7 +89,9 @@ public sealed class ReferenceGallerySyncTests
         using var f = new GalleryFixture();
         f.Export("PendingReview");
         using var failed=new PublicSiteClient(Config(),new Handler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict))));
-        await Assert.ThrowsAsync<HttpRequestException>(()=>GalleryPushWorker.PublishReviewed(f.Context.Database,failed,f.Publication,"desk",CancellationToken.None));
+        var rejected = await Assert.ThrowsAsync<PublicSiteResponseException>(() =>
+            GalleryPushWorker.PublishReviewed(f.Context.Database,failed,f.Publication,"desk",CancellationToken.None));
+        Assert.Equal(HttpStatusCode.Conflict,rejected.StatusCode);
         Assert.Equal("PendingReview",f.Scalar("select state from studio_gallery_exports where publication_id=$1",f.Publication));
         Assert.Equal("PublicationFailed",f.Scalar("select last_error from studio_gallery_exports where publication_id=$1",f.Publication));
         using var published=new PublicSiteClient(Config(),new Handler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(new{state="Published"})})));

@@ -55,7 +55,7 @@ internal static class DemoClientGalleries
                 ?? throw new InvalidOperationException("A bundled synthetic demo photograph is missing.");
             await site.PutFile($"/api/v1/galleries/{gallery:D}/media/{item.versionId:D}",image,"image/png",ct);
         }
-        var origin = new Uri(Aegis.Studio.Web.Messaging.JobPhotoDelivery.GalleryUrl(config["PublicSite:WebBaseUrl"]));
+        var origin = FrontDeskClientGalleries.WebsiteOrigin(config);
         string url=await FrontDeskClientGalleries.StaffUrl(site,origin,client,gallery,true,ct);
         WorkflowStore.Sql(c,null,"""
             insert into studio_operational_audit(id,job_id,action,user_name,detail,created_at_utc)

@@ -20,23 +20,58 @@ public static class IntakeSchema
         using var r=new StreamReader(input);WorkflowStore.Sql(c,null,r.ReadToEnd());
     }
 }
+internal sealed class PublicSiteConfigurationException(string message) : InvalidOperationException(message);
+
+internal sealed class PublicSiteResponseException(System.Net.HttpStatusCode status, string? code)
+    : HttpRequestException("The reference site rejected the request.", null, status)
+{
+    internal string? Code { get; } = code;
+}
+
 public sealed class PublicSiteClient : IDisposable
 {
     readonly HttpClient http;readonly Uri root;
     public PublicSiteClient(IConfiguration config,HttpMessageHandler? handler=null)
     {
         ExternalIntegrationIsolation.RequireExternalIntegrations(config);
-        root=new Uri(config["PublicSite:BaseUrl"]??throw new InvalidOperationException("Configure PublicSite:BaseUrl."));
-        if(root.Scheme!="https"||!string.IsNullOrEmpty(root.UserInfo)||root.AbsolutePath!="/")throw new InvalidOperationException("PublicSite:BaseUrl must be an HTTPS origin.");
+        if(!Uri.TryCreate(config["PublicSite:BaseUrl"],UriKind.Absolute,out var origin)||origin.Scheme!="https"
+            ||origin.UserInfo.Length!=0||origin.PathAndQuery!="/"||origin.Fragment.Length!=0)
+            throw new PublicSiteConfigurationException("Configure the reference site API as an HTTPS origin.");
+        root=origin;
+        string secret=config["PublicSite:IntegrationToken"]??"";
+        if(secret.Length<32||secret.Any(char.IsWhiteSpace))
+            throw new PublicSiteConfigurationException("Configure the reference site integration credential.");
         http=new HttpClient(handler??new HttpClientHandler{AllowAutoRedirect=false}){BaseAddress=root,Timeout=TimeSpan.FromSeconds(45)};
-        string secret=config["PublicSite:IntegrationToken"]??"";if(secret.Length<32)throw new InvalidOperationException("Configure a scoped public site integration token.");
         http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",secret);
     }
     public async Task<JsonElement> Get(string path,CancellationToken ct)
     {using var r=await http.GetAsync(path,ct);r.EnsureSuccessStatusCode();return await r.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);}
     public async Task Post(string path,object data,CancellationToken ct){_ = await PostJson(path,data,ct);}
     public async Task<JsonElement> PostJson(string path,object data,CancellationToken ct)
-    {using var r=await http.PostAsJsonAsync(path,data,ct);r.EnsureSuccessStatusCode();return await r.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);}
+    {
+        using var response=await http.PostAsJsonAsync(path,data,ct);
+        if(!response.IsSuccessStatusCode)
+        {
+            string? code=null;
+            if(response.Content.Headers.ContentType?.MediaType=="application/json")
+            {
+                try
+                {
+                    var error=await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);
+                    if(error.ValueKind==JsonValueKind.Object&&error.TryGetProperty("code",out var value)&&value.ValueKind==JsonValueKind.String)
+                        code=value.GetString() switch
+                        {
+                            "preview_media_pending" or "watermark_disabled" or "media_pending" or
+                            "gallery_unavailable" or "demo_preview_disabled" or "preview_only" => value.GetString(),
+                            _ => null
+                        };
+                }
+                catch(JsonException) { }
+            }
+            throw new PublicSiteResponseException(response.StatusCode,code);
+        }
+        return await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);
+    }
     public async Task<JsonElement> PostJson(string path,object data,string idempotencyKey,CancellationToken ct)
     {using var request=new HttpRequestMessage(HttpMethod.Post,path){Content=JsonContent.Create(data)};request.Headers.Add("Idempotency-Key",idempotencyKey);using var r=await http.SendAsync(request,ct);r.EnsureSuccessStatusCode();return await r.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);}
     public async Task<JsonElement> DeleteJson(string path,CancellationToken ct)

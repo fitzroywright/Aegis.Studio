@@ -4,7 +4,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {JSDOM}=require('jsdom');
 
-const code=fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/demo-loader.js'),'utf8');
+const root=path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot');
+const code=fs.readFileSync(path.join(root,'demo-loader.js'),'utf8');
+const app=fs.readFileSync(path.join(root,'app.js'),'utf8');
+const requestHelper=app.slice(app.indexOf('async function studioResponseError('),app.indexOf('let workspaceLoadPromise'));
 
 function response(status,body){
  return {
@@ -25,6 +28,7 @@ function setup(sequence){
   assert.equal(url,next.url);
   return response(next.status??200,next.body);
  };
+ w.eval(requestHelper);
  w.eval(code);
  return {w,dom,calls};
 }
@@ -98,9 +102,9 @@ test('active-run conflict retains the wait instruction',async()=>{
  await assert.rejects(w.studioLoadDemoData(()=>{},{reset:true}),{message:reason});dom.window.close();
 });
 
-test('unstructured rejection retains an HTTP fallback',async()=>{
+test('unstructured rejection explains that Studio could not confirm the rebuild',async()=>{
  const {w,dom}=setup([{url:'/api/admin/connected-workflow/demo-data/reset-and-generate',status:502,body:null}]);
- await assert.rejects(w.studioLoadDemoData(()=>{}),/Demo loader returned HTTP 502/);dom.window.close();
+ await assert.rejects(w.studioLoadDemoData(()=>{}),/Studio could not confirm this request/);dom.window.close();
 });
 
 test('status failures also show the server reason',async()=>{

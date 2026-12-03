@@ -118,8 +118,8 @@ public static class WorkflowEndpoints
             }
             catch(Exception e) when(e is InvalidOperationException or IOException or NpgsqlException)
             {
-                return Results.Conflict(new{error=e.Message,complete=false,
-                    warning="Reset did not complete. Some storage objects may already have been purged. Correct the failure and retry."});
+                return StudioError.Unexpected(e) with { Code = "demo_clear_failed", Error = "Studio could not finish clearing the demo data.",
+                    NextStep = "Ask a Studio administrator to review the run reference and storage state before clearing again." };
             }
         });
         admin.MapPost("/demo-data/reset-and-generate",(DemoSeedCoordinator coordinator,ClaimsPrincipal user,IWebHostEnvironment environment,IConfiguration config,DemoResetConfirmation request)=>
@@ -131,10 +131,11 @@ public static class WorkflowEndpoints
                 var run=coordinator.Start(WorkflowStore.Name(user));
                 return Results.Accepted($"/api/admin/demo/seed/{run.RunId}",run);
             }
-            catch(Exception e) when(e is InvalidOperationException or IOException or NpgsqlException)
+            catch (InvalidOperationException e) { return StudioError.Conflict(e.Message,"demo_start_blocked"); }
+            catch(Exception e) when(e is IOException or NpgsqlException)
             {
-                return Results.Conflict(new{error=e.Message,complete=false,
-                    warning="Reset/regeneration did not complete. Storage may already have been purged. Correct the failure and retry."});
+                return StudioError.Unexpected(e) with { Code = "demo_start_failed", Error = "Studio could not start the demo rebuild.",
+                    NextStep = "Check the current demo run before requesting another rebuild. Share the reference if the issue persists." };
             }
         });
         admin.MapPut("/thresholds",(WorkflowThreshold request,ClaimsPrincipal user,StudioDatabase db)=>Run(()=>
@@ -152,7 +153,14 @@ public static class WorkflowEndpoints
         }));
     }
     internal static IResult Run(Func<IResult> action)
-    {try{return action();}catch(WorkflowConflictException e){return Results.Conflict(new{error=e.Message});}catch(UnauthorizedAccessException){return Results.Forbid();}catch(KeyNotFoundException){return Results.NotFound();}catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}}
+    {
+        try { return action(); }
+        catch (WorkflowConflictException e) { return StudioError.Conflict(e.Message,"workflow_changed"); }
+        catch (UnauthorizedAccessException) { return Results.Forbid(); }
+        catch (KeyNotFoundException) { return Results.NotFound(); }
+        catch (ArgumentException e) { return StudioError.Validation(e.Message); }
+        catch (InvalidOperationException e) { return StudioError.Conflict(e.Message,"workflow_prerequisite"); }
+    }
 }
 public sealed record WorkflowAudience(string Audience,IReadOnlyList<string> Users);
 

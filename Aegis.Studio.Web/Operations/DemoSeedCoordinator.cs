@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.FrontDesk;
 using Aegis.Studio.Web.Authentication;
 using Aegis.Studio.Web.Persistence;
 using Common.Security.Abstractions;
@@ -195,8 +196,14 @@ public sealed class DemoSeedCoordinator
             }
             DateTimeOffset now = DateTimeOffset.UtcNow;
             var last = Get(id);
+            var galleryFailure = GalleryProblems.IsReferenceFailure(error)
+                ? GalleryProblems.ForReferenceFailure(error,configuration,"Studio could not complete the gallery handoff.")
+                : null;
+            var explanation = galleryFailure is null
+                ? "Studio could not finish the demo rebuild. Ask a Studio administrator to check the failed stage using the run reference before starting another rebuild."
+                : galleryFailure.Error + " " + galleryFailure.NextStep;
             Write(new DemoSeedRunStatus(id, "Failed", last?.Percent ?? 0, last?.Stage ?? "Failed", last?.Current ?? 0, last?.Total ?? 0,
-                "Demo recreation failed. Clear and recreate again: " + error.Message + cleanup,
+                explanation + cleanup + " Reference " + id.ToString("D") + ".",
                 started, now, now));
         }
         finally

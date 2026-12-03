@@ -382,6 +382,7 @@ public static class ProductionReadiness
     public static ProductionReadinessReport Check(IServiceProvider services, IWebHostEnvironment environment, IConfiguration configuration)
     {
         List<ProductionReadinessCheck> checks = [];
+        var logger = services.GetRequiredService<ILogger<ProductionReadinessReport>>();
         StudioDatabase database = services.GetRequiredService<StudioDatabase>();
         try
         {
@@ -393,7 +394,8 @@ public static class ProductionReadiness
         }
         catch (Exception exception)
         {
-            checks.Add(new ProductionReadinessCheck("PostgreSQL", false, exception.Message));
+            logger.LogWarning(exception,"Studio readiness database check failed.");
+            checks.Add(new ProductionReadinessCheck("PostgreSQL", false, "Studio could not connect to the database. Ask a Studio administrator to check the database service and access."));
         }
 
         BookingApiSecurityStatus booking = services.GetRequiredService<BookingApiAuthenticator>().GetStatus();
@@ -412,15 +414,16 @@ public static class ProductionReadiness
                 "Common.Storage target",
                 health.Available && health.Writable,
                 health.Available && health.Writable
-                    ? $"{health.Provider} is available and writable at {health.Root}."
-                    : health.Error ?? $"{health.Provider} storage is not ready."));
+                    ? "File storage is available and writable."
+                    : "File storage is unavailable or read-only. Ask a Studio administrator to check the configured storage and permissions."));
         }
         catch (Exception exception)
         {
-            checks.Add(new ProductionReadinessCheck("Common.Storage target", false, exception.Message));
+            logger.LogWarning(exception,"Studio readiness file storage check failed.");
+            checks.Add(new ProductionReadinessCheck("Common.Storage target", false, "Studio could not verify file storage. Ask a Studio administrator to check the configured storage."));
         }
 
-        checks.Add(CheckStorage("Media archive", configuration["Storage:MediaArchivePath"], Path.Combine(environment.ContentRootPath,"Storage","media")));
+        checks.Add(CheckStorage("Media archive", configuration["Storage:MediaArchivePath"], Path.Combine(environment.ContentRootPath,"Storage","media"), logger));
 
         bool production = !environment.IsDevelopment();
         bool requireHttps = configuration.GetValue("Security:RequireHttps", true);
@@ -429,21 +432,22 @@ public static class ProductionReadiness
         return new ProductionReadinessReport(checks.All(x => x.Passed), environment.EnvironmentName, DateTimeOffset.UtcNow, checks);
     }
 
-    private static ProductionReadinessCheck CheckStorage(string name, string? configuredPath, string fallback)
+    private static ProductionReadinessCheck CheckStorage(string name, string? configuredPath, string fallback, ILogger logger)
     {
-        string path = string.IsNullOrWhiteSpace(configuredPath) ? fallback : Path.GetFullPath(configuredPath);
         try
         {
+            string path = string.IsNullOrWhiteSpace(configuredPath) ? fallback : Path.GetFullPath(configuredPath);
             Directory.CreateDirectory(path);
             string probe = Path.Combine(path, ".studio-write-probe-" + Guid.NewGuid().ToString("N"));
             File.WriteAllText(probe, "ok");
             File.Delete(probe);
-            string detail = string.IsNullOrWhiteSpace(configuredPath) ? $"Writable using local fallback {path}. Configure an explicit production path for multi-server deployment." : $"Writable at {path}.";
+            string detail = string.IsNullOrWhiteSpace(configuredPath) ? "Writable using the local fallback. Configure shared storage for multi-server deployments." : "The configured archive is writable.";
             return new ProductionReadinessCheck(name, true, detail);
         }
         catch (Exception exception)
         {
-            return new ProductionReadinessCheck(name, false, exception.Message);
+            logger.LogWarning(exception,"Studio readiness check failed for {StorageCheck}.",name);
+            return new ProductionReadinessCheck(name, false, "Studio could not write to the archive. Ask a Studio administrator to check the archive settings and permissions.");
         }
     }
 }

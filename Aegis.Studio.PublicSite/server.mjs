@@ -171,7 +171,7 @@ export function createServer(env = process.env) {
           requireSameOrigin(req,url);
           const body=JSON.parse((await readBody(req,1024)).toString());
           const session=intake.exchangeStaffGrant(id,body.token);
-          if(!session){json(res,401,{message:'Open a new staff preview from Studio.'});return;}
+          if(!session){json(res,401,{code:'staff_preview_expired',message:'This staff preview link is expired or has already been opened. Open a new preview from Studio.'});return;}
           const secure=env.NODE_ENV==='production'||!['localhost','127.0.0.1','[::1]'].includes(host)?'; Secure':'';
           json(res,200,{authorized:true},{'Set-Cookie':`StudioStaffGallery=${session}; Path=/staff-gallery/${id}/api; HttpOnly; SameSite=Strict; Max-Age=300${secure}`});return;
         }

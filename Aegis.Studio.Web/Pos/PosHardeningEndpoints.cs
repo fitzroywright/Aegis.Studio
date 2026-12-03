@@ -61,15 +61,11 @@ public static class PosHardeningEndpoints
             }));
         catalogAdmin.MapPost("/", (PosCatalogItemRequest request, PosCatalogStore catalog) =>
         {
-            try
+            return Finance.PricingEndpoints.Run(() =>
             {
                 PosCatalogItem item = catalog.Save(request);
                 return Results.Created($"/api/admin/pos/catalog/{item.Id}", item);
-            }
-            catch (Exception exception)
-            {
-                return Results.BadRequest(new { error = exception.Message });
-            }
+            });
         });
         catalogAdmin.MapPut("/{id:guid}", (Guid id, PosCatalogItemRequest request, PosCatalogStore catalog) =>
         {
@@ -77,14 +73,7 @@ public static class PosHardeningEndpoints
             {
                 return Results.NotFound();
             }
-            try
-            {
-                return Results.Ok(catalog.Save(request, id));
-            }
-            catch (Exception exception)
-            {
-                return Results.BadRequest(new { error = exception.Message });
-            }
+            return Finance.PricingEndpoints.Run(() => Results.Ok(catalog.Save(request, id)));
         });
 
         app.MapGet("/api/pos/diagnostics", (StudioPosStore pos, PosAuditStore audit) => Results.Ok(new
@@ -133,14 +122,11 @@ public static class PosHardeningEndpoints
         accountingAdmin.MapGet("/mappings", (AccountingStore accounting) => Results.Ok(accounting.GetMappings()));
         accountingAdmin.MapPut("/mappings", (AccountMapping mapping, AccountingStore accounting) =>
         {
-            try { return Results.Ok(accounting.SaveMapping(mapping)); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            return RegisterEndpoints.Run(() => Results.Ok(accounting.SaveMapping(mapping)));
         });
         accountingAdmin.MapPost("/batches/register/{sessionId:guid}", (Guid sessionId, AccountingStore accounting) =>
         {
-            try { return Results.Ok(accounting.GenerateBatch(sessionId)); }
-            catch (KeyNotFoundException) { return Results.NotFound(); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            return RegisterEndpoints.Run(() => Results.Ok(accounting.GenerateBatch(sessionId)));
         });
         accountingAdmin.MapGet("/batches/{batchId:guid}", (Guid batchId, AccountingStore accounting) =>
             accounting.GetBatch(batchId) is AccountingBatch batch ? Results.Ok(batch) : Results.NotFound());
@@ -152,7 +138,7 @@ public static class PosHardeningEndpoints
                 return result.Success ? Results.Ok(result) : Results.Conflict(result);
             }
             catch (KeyNotFoundException) { return Results.NotFound(); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (ArgumentException exception) { return Operations.StudioError.Validation(exception.Message); }
         });
     }
     private static IReadOnlyList<PosCatalogItem> PriceCatalogue(PosCatalogStore catalog, Persistence.StudioDatabase db)

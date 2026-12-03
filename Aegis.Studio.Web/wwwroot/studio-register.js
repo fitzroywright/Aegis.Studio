@@ -31,7 +31,7 @@
 
     function formDialog(title, fields, submit, save, refresh = render) {
         const dialog = studioDialog(title, '<form class="studio-compact-form">' + fields +
-            '<p role="alert"></p>' + studioDialogActions(submit) + '</form>', {size:'small'});
+            '<div role="alert"></div>' + studioDialogActions(submit) + '</form>', {size:'small'});
         const form = dialog.querySelector('form');
         form.onsubmit = async event => {
             event.preventDefault();
@@ -42,8 +42,8 @@
                 dialog.close();
                 if (document.body.dataset.studioView === 'register') await refresh();
             } catch (error) {
-                if (dialog.open) form.querySelector('[role=alert]').textContent = error.message;
-                else alert(error.message);
+                if (dialog.open) studioReportError(form.querySelector('[role=alert]'),error);
+                else studioShowError(error);
                 button.disabled = false;
             }
         };
@@ -74,14 +74,14 @@
                      ${row.bookingReceiptId?`<button type="button" class="action" data-booking-receipt="${esc(row.bookingReceiptId)}" data-booking="${esc(row.bookingId)}">View receipt</button>`:''}
                      ${row.canRequestPaymentRefund?`<button type="button" class="action" data-request-payment-refund="${esc(row.id)}">Request refund</button>`:''}`
                 ] : [])
-            ])), 'No transactions recorded.') + '<p role="alert"></p>');
+            ])), 'No transactions recorded.') + '<div role="alert"></div>');
         dialog.querySelectorAll('[data-receipt],[data-booking-receipt]').forEach(button => {
             button.onclick = async () => {
                 try {
                     if(button.dataset.bookingReceipt)await showBookingReceipt(button.dataset.booking,button.dataset.bookingReceipt);
                     else await showPosReceipt(button.dataset.receipt);
                 } catch (error) {
-                    dialog.querySelector('[role=alert]').textContent = error.message;
+                    studioReportError(dialog.querySelector('[role=alert]'),error);
                 }
             };
         });
@@ -154,7 +154,7 @@
         const signed = report.dailyClose;
         const dialog = studioDialog('Register reports',
             '<header class="fd-grid-toolbar"><label>Business date <input type="date" data-report-date value="' +
-            esc(date) + '"></label></header><p role="alert"></p><section class="fd-context-section"><h3>Daily sales</h3>' + facts([
+            esc(date) + '"></label></header><div role="alert"></div><section class="fd-context-section"><h3>Daily sales</h3>' + facts([
                 ['Customer charges',amount(report.grossSales)],['Sales refunds',amount(report.salesRefunds)],['Net customer charges',amount(report.netSales)],
                 ...financialRows(report.financials),
                 ['Deposits',amount(report.deposits)],['Balance payments',amount(report.settlements)],
@@ -173,7 +173,7 @@
                 await showReport(event.target.value || today());
                 dialog.close();
             } catch (error) {
-                dialog.querySelector('[role=alert]').textContent = error.message;
+                studioReportError(dialog.querySelector('[role=alert]'),error);
             }
         };
         dialog.querySelector('[data-action=sign]')?.addEventListener('click', () => {
@@ -223,10 +223,10 @@
                 ['Net customer charges',amount(reconciliation.netSales)]
             ]) + (reconciliation.isLegacy ? '<p class="muted">Historical count. Register attribution uses matching records available at migration.</p>' : '') +
             '</section>' : '') + '<section class="fd-context-section"><div class="fd-new-actions">' +
-            [...actions,action('transactions','Transaction history')].join(' ') + '</div><p role="alert"></p></section>';
+            [...actions,action('transactions','Transaction history')].join(' ') + '</div><div role="alert"></div></section>';
 
         const bind = (key, run) => panel.querySelector('[data-action=' + key + ']')?.addEventListener('click', () =>
-            Promise.resolve().then(run).catch(error => panel.querySelector('[role=alert]').textContent = error.message));
+            Promise.resolve().then(run).catch(error => studioReportError(panel.querySelector('[role=alert]'),error)));
         const movement = (kind,title) => {
             const operationId = crypto.randomUUID();
             formDialog(title, cashField('Amount (JMD)') +
@@ -293,7 +293,7 @@
             showDetails(sessions.find(session => session.id === id),data,placeholder).catch(error => placeholder.textContent = error.message);
         };
         const bind = (key, runAction) => genericView.querySelector('[data-action=' + key + ']')?.addEventListener('click', () =>
-            Promise.resolve().then(runAction).catch(error => alert(error.message)));
+            Promise.resolve().then(runAction).catch(error => studioShowError(error)));
         bind('new-sale', () => openFrontDeskNewSale());
         bind('discount-approvals', () => window.StudioCommercialUI.approvals());
         bind('open', () => formDialog('Open register',
@@ -307,7 +307,7 @@
         bind('refresh',render);
         bind('refunds',() => refundQueue(data));
         bind('reports',showReport);
-        genericView.querySelector('[data-day]').onchange = event => { day = event.target.value || today(); void render().catch(error => alert(error.message)); };
+        genericView.querySelector('[data-day]').onchange = event => { day = event.target.value || today(); void render().catch(error => studioShowError(error)); };
         genericView.querySelectorAll('[data-session]').forEach(row => {
             const choose = () => select(row.dataset.session);
             row.onclick = choose;
@@ -332,7 +332,7 @@
                 ['Front Desk','Operate assigned registers, request refunds and execute approved refunds.'],
                 ['Operations Manager and Finance Manager','Review refunds and discrepancies, run reports and sign off Daily Close.'],
                 ['Administrator','Manage register configuration and role assignments.']
-            ]) + action('roles','Staff and Roles') + '<p role="alert"></p></section>');
+            ]) + action('roles','Staff and Roles') + '<div role="alert"></div></section>');
         const save = async (terminalId,enabled,workspaceId=null) => {
             await json('/api/admin/register/terminals',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({terminalId,enabled,workspaceId,clearWorkspace:!workspaceId})});
             dialog.close();
@@ -341,7 +341,7 @@
         dialog.querySelectorAll('[data-terminal]').forEach((row,index)=>{
             const terminal=terminals[index];
             row.querySelector('[data-action=toggle]').onclick=()=>
-                save(terminal.terminalId,!terminal.enabled,terminal.workspaceId).catch(error=>dialog.querySelector('[role=alert]').textContent=error.message);
+                save(terminal.terminalId,!terminal.enabled,terminal.workspaceId).catch(error=>studioReportError(dialog.querySelector('[role=alert]'),error));
             row.querySelector('[data-action=location]').onclick=()=>formDialog('Register workspace',workspaceField(terminal.workspaceId),
                 'Save workspace',fields=>save(terminal.terminalId,terminal.enabled,fields.workspace||null),()=>{});
         });

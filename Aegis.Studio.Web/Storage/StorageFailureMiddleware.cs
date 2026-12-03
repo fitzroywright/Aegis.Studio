@@ -1,4 +1,5 @@
 using Common.Storage;
+using Aegis.Studio.Web.Operations;
 
 namespace Aegis.Studio.Web.Storage;
 
@@ -16,10 +17,16 @@ public sealed class StorageFailureMiddleware(RequestDelegate next, ILogger<Stora
             int status = error.Code == "STORAGE-MISSING-001" ? StatusCodes.Status404NotFound
                 : error.Code.Contains("INTEGRITY", StringComparison.OrdinalIgnoreCase) ? StatusCodes.Status409Conflict
                 : StatusCodes.Status503ServiceUnavailable;
-            string message = status == 404 ? "This file is unavailable. Retry the demo load for seeded photos, or restore the original file from storage."
-                : "Storage is temporarily unavailable or the file failed its integrity check. Retry after checking storage.";
-            await Results.Problem(statusCode: status, title: "File unavailable", detail: message,
-                extensions: new Dictionary<string, object?> { ["code"] = error.Code, ["traceId"] = context.TraceIdentifier }).ExecuteAsync(context);
+            var problem = status switch
+            {
+                404 => new StudioError(status,error.Code,"warning","Studio could not find this file.",
+                    "Ask a Studio administrator to restore the original file.",AdministratorRequired:true),
+                409 => new StudioError(status,error.Code,"warning","Studio could not verify this file’s integrity.",
+                    "Ask a Studio administrator to restore and verify the original file.",AdministratorRequired:true),
+                _ => new StudioError(status,error.Code,"system","Studio could not reach file storage.",
+                    "Check the record and try once more. Share the reference if storage remains unavailable.",Retryable:true,Cause:error)
+            };
+            await problem.ExecuteAsync(context);
         }
     }
 }

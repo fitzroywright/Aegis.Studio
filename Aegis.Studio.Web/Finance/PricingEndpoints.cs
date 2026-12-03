@@ -121,7 +121,7 @@ public static class PricingEndpoints
         try { return action(); }
         catch (UnauthorizedAccessException) { return Results.Forbid(); }
         catch (KeyNotFoundException) { return Results.NotFound(); }
-        catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
-        catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
+        catch (ArgumentException e) { return StudioError.Validation(e.Message); }
+        catch (InvalidOperationException e) { return StudioError.Conflict(e.Message,"pricing_precondition"); }
     }
 }

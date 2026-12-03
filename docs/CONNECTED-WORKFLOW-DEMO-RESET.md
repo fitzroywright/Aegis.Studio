@@ -49,3 +49,18 @@ The administrator-only **Open Demo Preview** action requires
 bundled synthetic proofs in the customer gallery renderer through a time-limited
 staff session. The Public Site rejects publication of these preview-only proofs.
 The external integration emergency stop disables both preview and publication.
+
+### Preview deployment check
+
+Deploy the matching Studio and Public Site releases. A reachable homepage alone
+does not confirm staff preview support. After deploying, check that the website
+serves `/staff-gallery/{gallery-id}/` and that an unauthenticated POST to the API’s
+`/api/v1/galleries/status` returns an authentication error. A route-level 404
+indicates that the configured reference site is running an older release or
+routing the request to the wrong service.
+
+Studio issues a single-use staff link after verifying the client, current
+approval and publication state. The reference site exchanges the link for a
+short read-only session. If a staged gallery lacks protected previews after
+an upgrade, enable protected preview processing and use the reference site’s
+existing gallery preview backfill operation before opening the preview again.

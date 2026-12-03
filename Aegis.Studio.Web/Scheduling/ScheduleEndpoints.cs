@@ -101,13 +101,13 @@ public static class ScheduleEndpoints
         {
             if (!user.IsInRole("Administrator")) return Results.Forbid();
             try { ScheduleResource value = store.SaveResource(request); return Results.Created($"/api/schedule/resources/{value.Id}", value); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         }).RequireAuthorization();
         app.MapPut("/api/schedule/resources/{id:guid}", (Guid id, ScheduleResourceRequest request, ClaimsPrincipal user, ScheduleStore store) =>
         {
             if (!user.IsInRole("Administrator")) return Results.Forbid();
             try { return Results.Ok(store.SaveResource(request, id)); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         }).RequireAuthorization();
 
         app.MapGet("/api/schedule/entries", (DateTimeOffset? from, DateTimeOffset? to, Guid? jobId, ClaimsPrincipal user, ScheduleStore store, JobAccessService access) =>
@@ -225,7 +225,7 @@ public static class ScheduleEndpoints
                 return Results.Created($"/api/schedule/entries/{value.Id}", value);
             }
             catch (ScheduleConflictException exception) { return Results.Conflict(new { error = exception.Message, conflicts = exception.Conflicts }); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         }).RequireAuthorization();
 
         app.MapPut("/api/schedule/entries/{id:guid}", (
@@ -275,7 +275,7 @@ public static class ScheduleEndpoints
             }
             catch (KeyNotFoundException) { return Results.NotFound(); }
             catch (ScheduleConflictException exception) { return Results.Conflict(new { error = exception.Message, conflicts = exception.Conflicts }); }
-            catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); }
         }).RequireAuthorization();
     }
 

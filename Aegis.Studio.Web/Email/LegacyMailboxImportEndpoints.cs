@@ -32,9 +32,12 @@ public static class LegacyMailboxImportEndpoints
                 LegacyMailboxImportResult result = await importer.ImportAsync(workspace, request, cancellationToken, context.User);
                 return Results.Ok(result);
             }
-            catch (Exception exception)
+            catch (ArgumentException exception) { return StudioError.Validation(exception.Message); }
+            catch (Exception exception) when (exception is IOException or MailKit.Security.AuthenticationException)
             {
-                return Results.BadRequest(new { error = exception.Message });
+                return StudioError.Unexpected(exception) with { Code = "mailbox_import_unavailable",
+                    Error = "Studio could not import messages from the mailbox.",
+                    NextStep = "Ask a Studio administrator to check the mailbox connection and access before importing again." };
             }
         }).RequireAuthorization();
     }
