@@ -230,6 +230,11 @@
 .fd-context-panel .fd-context-section{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--fd-border);min-width:0}
 .fd-context-panel h3{font-size:14px;margin:0;color:var(--fd-ink)}
 .fd-context-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.fd-client-galleries{min-width:0;overflow-wrap:anywhere}
+.fd-client-galleries article+article{border-top:1px solid var(--theme-border);padding-top:8px;margin-top:8px}
+.fd-client-galleries :is([data-fd-gallery-list],[data-fd-gallery-status],[data-fd-view-galleries]){font-size:.8rem}
+.fd-client-galleries [data-fd-gallery-status]:empty{display:none}
+.fd-client-galleries .fd-gallery-actions{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px}
 .fd-context-reference{font-size:11px;color:var(--fd-muted);margin:0;overflow-wrap:anywhere}
 .fd-context-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px;row-gap:10px;margin:0}
 .fd-context-facts>div{min-width:0}

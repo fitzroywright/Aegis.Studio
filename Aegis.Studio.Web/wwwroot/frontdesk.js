@@ -35,9 +35,9 @@ function frontDeskIntakeUrl(){
 function frontDeskIntakeFor(entry){if(entry.systemMessage)return entry.intake;return frontDeskIntake.find(item=>entry.jobId?String(item.jobId)===String(entry.jobId):String(item.conversationId)===String(entry.conversationId));}
 function frontDeskStatusTone(status){
  const value=String(status).toLowerCase();
- if(/cancel|declin/.test(value))return 'cancelled';
+ if(/cancel|declin|fail|revoked|expired/.test(value))return 'cancelled';
  if(/progress|shoot|photograph|production|upload|review/.test(value))return 'progress';
- if(/confirm|complete|closed|scheduled|delivery/.test(value))return 'confirmed';
+ if(/confirm|complete|closed|scheduled|delivery|published/.test(value))return 'confirmed';
  return 'pending';
 }
 function frontDeskReceivedMarkup(value){
@@ -384,6 +384,7 @@ function frontDeskSelectedMarkup(entry){
     <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${nextMarkup}</section>
    </div></section>
    <section class="fd-context-section"><h3>Enquiry details</h3><div class="fd-enquiry-body-layout"><p class="fd-enquiry-message">${esc(original)}</p><div class="fd-customer-actions fd-context-actions fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button></div></div></section>
+   ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
    <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${next?.canManage?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.'}</div></section><p role="alert" data-fd-selection-error></p></section>`;
  }
  const detail=frontDeskDetails.get(String(entry.jobId)),job=detail?.job||entry.job||{},request=entry.request?.request||{};
@@ -442,6 +443,7 @@ function frontDeskSelectedMarkup(entry){
  ${access.usePos?`<div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Send deposit request</button>':'<span>Deposit requirement met</span>'}</div>`:''}
  </section>`:''}
  ${entry.jobId?`<details class="fd-production-context fd-context-section"><summary>Booking and session details</summary><dl class="fd-context-facts">${fact('Photographer',esc(crew.join(', ')||'Not assigned'))}${fact('Job owner',esc(snapshot.owner||job.jobOwner||job.jobLead||'Not assigned'))}${fact('Subjects',subjects?esc(subjects.length):'Unavailable')}${fact('Session plan','<button type="button" class="fd-text-action" data-fd-session-plan>View session plan →</button>')}</dl></details>`:''}
+ ${frontDeskClientGallerySection(client?.id||job.clientId||request.clientId)}
  <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${entry.jobId&&(access.editJob||access.manageProduction)?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):detail?.loading?'Loading notes…':'No notes recorded.'}</div></section>
  ${detail?.error?'<p role="alert">'+esc(detail.error)+'</p><button type="button" class="fd-text-action" data-fd-detail-retry>Retry details</button>':''}<p role="alert" data-fd-selection-error></p></section>`;
 
@@ -449,6 +451,8 @@ function frontDeskSelectedMarkup(entry){
 function bindFrontDeskSelection(entry){
  if(!entry)return;const host=genericView.querySelector('.fd-selected-request');if(!host)return;
  if(window.StudioNextActions&&host.querySelector('[data-fd-selected-next]'))StudioNextActions.mount(host.querySelector('[data-fd-selected-next]'),frontDeskNextRow(entry),{compact:true,showResponsibility:false,showDue:false,editHost:host.querySelector('[data-fd-due-edit]')});
+ const galleries=host.querySelector('[data-fd-client-galleries]');
+ if(galleries)bindFrontDeskClientGalleries(galleries,galleries.dataset.fdClientGalleries);
  const fail=error=>{if(host.isConnected)host.querySelector('[data-fd-selection-error]').textContent=error.message||String(error);};
  if(entry.systemMessage){
   const message=entry.systemMessage;
@@ -592,9 +596,11 @@ async function renderFrontDeskClientContext(){
     host.innerHTML=`<div class="frontdesk-client-heading"><div><h2>${esc(client.displayName)}</h2><p>${esc(client.email||'')}${client.phone?' · '+esc(client.phone):''}</p><small>${associated.length?esc(associated.join(' · ')):'No associated workspaces yet'}</small></div><button class="action" onclick="showFrontDeskClients()">Open Client</button></div>
     <div class="frontdesk-context-actions"><button class="primary" onclick="createFrontDeskClientJob('${client.id}')">New Job</button><button class="action" onclick="openPendingBookingForm(null,frontDeskClients.find(c=>c.id==='${client.id}'))">New Booking</button><button class="action" onclick="showClientQuotes('${client.id}')">Create / Send Quote</button><button class="action" onclick="takeFrontDeskClientPayment('${client.id}')">Take Payment</button></div>
     <div class="frontdesk-client-summary"><span><b>${jobs.filter(j=>j.status!=='Completed').length}</b> current jobs</span><span><b>${upcoming.length}</b> upcoming bookings / shoots</span><span><b>${quotes.filter(q=>!['Converted'].includes(q.status)).length}</b> open quotes</span><span><b>${outstanding.length}</b> outstanding invoices</span><span><b>${money(jobs.reduce((sum,j)=>sum+studioFinancials(j).balance,0))}</b> outstanding</span></div>
+    ${frontDeskClientGallerySection(client.id)}
     <h3>Jobs → Workspaces</h3><div class="frontdesk-client-jobs">${jobs.map(job=>`<article class="front-desk-row"><div><strong>${esc(job.title)}</strong><small>${esc(frontDeskWorkspaces.find(w=>w.id===job.workspaceId)?.name||'Workspace')} · ${esc(job.status)}${job.eventDate?' · '+esc(job.eventDate):''}</small></div><div class="front-desk-actions"><button class="action" onclick="showFrontDeskFlow('${job.id}')">Next action / Flow</button><button class="action" onclick="messageFrontDeskJob('${job.id}','workspace')">Message Workspace</button><button class="action" onclick="messageFrontDeskJob('${job.id}','escalate')">Escalate</button><button class="action" onclick="messageFrontDeskJob('${job.id}','finance')">Accounts / Finance</button><button class="primary" data-frontdesk-job="${job.id}">Open</button></div></article>`).join('')||'<p class="muted">No linked jobs yet.</p>'}</div>
     ${upcoming.length?`<h3>Upcoming</h3><div class="frontdesk-client-jobs">${upcoming.slice(0,8).map(entry=>`<article class="front-desk-row"><div><strong>${esc(entry.title)}</strong><small>${esc(new Date(entry.startsAtUtc).toLocaleString())} · ${esc(entry.location||'Location not set')}</small></div>${entry.jobId?`<button type="button" class="action" data-frontdesk-job="${entry.jobId}">Open job</button>`:''}</article>`).join('')}</div>`:''}
     ${quotes.length?`<h3>Quotes</h3><div class="frontdesk-client-jobs">${quotes.slice(0,5).map(q=>`<article class="front-desk-row"><div><strong>${esc(q.request?.title||'Quote')}</strong><small>${esc(q.status)} · ${money(q.total)}</small></div></article>`).join('')}</div>`:''}`;
+    bindFrontDeskClientGalleries(host.querySelector('[data-fd-client-galleries]'),client.id);
     host.querySelectorAll('[data-confirm-booking]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const v=await json('/api/jobs/'+b.dataset.confirmBooking+'/workflow-graph');const reason='';if(reason===null){b.disabled=false;return;}await json('/api/jobs/'+b.dataset.confirmBooking+'/workflow-graph/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'confirm-booking',expectedRevision:v.revision,operationId:crypto.randomUUID(),reason})});await showFrontDesk();}catch(error){alert(error.message);b.disabled=false;}});
     host.querySelectorAll('[data-frontdesk-job]').forEach(b=>b.onclick=()=>openFrontDeskJob(b.dataset.frontdeskJob));
 }
@@ -609,6 +615,97 @@ async function takeFrontDeskClientPayment(clientId){
     if(jobs.length===1)return openPos(jobs[0].id,true);
     const dialog=studioDialog('Take Payment — choose job',jobs.map(job=>`<button type="button" class="job-row" data-payment-job="${job.id}"><div><strong>${esc(job.title)}</strong><small>${esc(frontDeskWorkspaces.find(w=>w.id===job.workspaceId)?.name||'Workspace')} · ${esc(job.status)}</small></div></button>`).join(''));
     dialog.querySelectorAll('[data-payment-job]').forEach(button=>button.onclick=()=>{const id=button.dataset.paymentJob;dialog.close();openPos(id,true);});
+}
+function frontDeskClientGallerySection(clientId,all=false){
+    return clientId? `<section class="fd-context-section fd-client-galleries" data-fd-client-galleries="${esc(clientId)}">
+      ${all?'':'<div class="fd-context-title"><h3>Client Galleries</h3><a href="#client-galleries" data-fd-view-galleries hidden>View All Client Galleries</a></div>'}
+      <div data-fd-gallery-list>Loading galleries…</div><p role="status" data-fd-gallery-status></p>
+    </section>`:'';
+}
+const frontDeskGalleryActions=[
+    ['open','Open Gallery'],['copy','Copy Client Link'],['email','Send Gallery Link by Email'],
+    ['whatsapp','Share via WhatsApp'],['instructions','Resend Access Instructions']
+];
+function frontDeskGalleryAction(clientId,galleryId,action,requestId=crypto.randomUUID()){
+    return json(`/api/frontdesk/clients/${encodeURIComponent(clientId)}/galleries/${encodeURIComponent(galleryId)}/actions`,{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,requestId})
+    });
+}
+async function frontDeskOpenGallery(clientId,galleryId,action){
+    const tab=window.open('about:blank','_blank');
+    if(!tab)throw Error('Allow pop-ups to open the gallery.');
+    tab.opener=null;
+    try{
+        const {url}=await frontDeskGalleryAction(clientId,galleryId,action);
+        tab.location.replace(url);
+    }catch(error){tab.close();throw error;}
+}
+function bindFrontDeskClientGalleries(host,clientId,all=false){
+    const list=host.querySelector('[data-fd-gallery-list]'),feedback=host.querySelector('[data-fd-gallery-status]');
+    const viewAll=host.querySelector('[data-fd-view-galleries]'),dialog=host.closest('dialog');
+    let items=[],snapshot='',busy=false,timer;
+    const active=()=>host.isConnected&&(!dialog||dialog.open);
+    dialog?.addEventListener('close',()=>clearTimeout(timer),{once:true});
+    if(viewAll)viewAll.onclick=event=>{
+        event.preventDefault();
+        const full=studioDialog('Client Galleries',frontDeskClientGallerySection(clientId,true),{size:'form'});
+        bindFrontDeskClientGalleries(full.querySelector('[data-fd-client-galleries]'),clientId,true);
+    };
+    async function refresh(){
+        if(!active())return;
+        try{
+            const response=await json('/api/frontdesk/clients/'+encodeURIComponent(clientId)+'/galleries');
+            if(!active())return;
+            items=response.items||[];
+            const next=JSON.stringify(response);
+            if(next===snapshot||busy)return;
+            snapshot=next;
+            if(viewAll)viewAll.hidden=items.length<2;
+            list.innerHTML=(all?items:items.slice(0,1)).map(g=>{
+                const actions=g.isLive?frontDeskGalleryActions:g.canPreview?[['preview','Preview Gallery']]:[];
+                return `<article><div class="fd-context-title"><strong>${esc(g.title)}</strong>${frontDeskStatusPill(g.status)}</div>
+                  <p class="fd-context-reference">Job · ${esc(g.jobTitle)} · ${g.photoCount} ${g.photoCount===1?'photograph':'photographs'}</p>
+                  <p class="fd-context-reference">Published · ${g.publishedAtUtc?frontDeskReceivedMarkup(g.publishedAtUtc):'—'}</p>
+                  ${actions.length?`<div class="fd-gallery-actions">${actions.map(([action,label])=>`<button type="button" class="fd-text-action" data-gallery-action="${action}" data-gallery-id="${esc(g.id)}">${label}</button>`).join('')}</div>`:''}
+                </article>`;
+            }).join('')||'<p class="muted">No client galleries yet.</p>';
+            if(response.statusAvailable===false)list.insertAdjacentHTML('beforeend','<p class="muted">Live status is temporarily unavailable.</p>');
+        }catch{
+            if(active()){snapshot='';list.textContent='Gallery status is unavailable. Retrying…';if(viewAll)viewAll.hidden=true;}
+        }finally{if(active())timer=setTimeout(refresh,15000);}
+    }
+    list.onclick=async event=>{
+        const button=event.target.closest('[data-gallery-action]');
+        if(!button||busy)return;
+        const gallery=items.find(item=>item.id===button.dataset.galleryId);
+        if(!gallery)return;
+        const action=button.dataset.galleryAction;
+        button.disabled=busy=true;
+        feedback.textContent='';
+        try{
+            if(['open','preview','whatsapp'].includes(action))await frontDeskOpenGallery(clientId,gallery.id,action);
+            else if(action==='copy'){
+                const link=frontDeskGalleryAction(clientId,gallery.id,action);
+                if(navigator.clipboard?.write&&typeof ClipboardItem==='function'){
+                    await navigator.clipboard.write([new ClipboardItem({'text/plain':link.then(({url})=>new Blob([url],{type:'text/plain'}))})]);
+                }else{
+                    const {url}=await link;
+                    await navigator.clipboard.writeText(url);
+                }
+                feedback.textContent='Client link copied.';
+            }else{
+                const label=button.textContent;
+                const decision=await studioDialogDecision(label,`<p>Send to the client’s saved email address for <strong>${esc(gallery.title)}</strong>?</p>`,'Send Email');
+                if(!decision||!active())return;
+                button.dataset.requestId ||= crypto.randomUUID();
+                const {status}=await frontDeskGalleryAction(clientId,gallery.id,action,button.dataset.requestId);
+                delete button.dataset.requestId;
+                feedback.textContent=status==='Queued'?'Email queued. Check Job Messages for delivery status.':'Recorded in Job Messages. Check delivery status there.';
+            }
+        }catch(error){feedback.textContent=error.message;}
+        finally{button.disabled=busy=false;}
+    };
+    void refresh();
 }
 function openFrontDeskGalleries(){
     const dialog=studioDialog('Client Galleries',`<div class="admin-form-stack" data-fd-gallery-queue></div>`,{size:'form'});
@@ -626,8 +723,9 @@ async function reviewFrontDeskGalleryRequest(conversationId){
     const request=frontDeskGalleryRequests.find(x=>x.conversationId===conversationId);
     if(!request){alert('Gallery request was not found in the unresolved queue. Refresh Front Desk.');return;}
     if(request.publicationUpdate){
-        const dialog=frontDeskDialog('Publish Client Gallery',`<p><strong>${esc(request.title)}</strong> · ${esc(request.request?.clientName||'Client')}</p><p>Publish the approved photographs to this client’s private gallery on the reference site.</p>`,'Publish');
+        const dialog=frontDeskDialog('Publish Client Gallery',`<p><strong>${esc(request.title)}</strong> · ${esc(request.request?.clientName||'Client')}</p><p>Publish the approved photographs to this client’s private gallery on the reference site.</p><button type="button" class="action" data-fd-preview-publication>Preview Gallery</button>`,'Publish');
         const form=dialog.querySelector('form');
+        form.querySelector('[data-fd-preview-publication]').onclick=()=>frontDeskOpenGallery(request.clientId,request.publicationId,'preview').catch(error=>{form.querySelector('[role=alert]').textContent=error.message;});
         form.onsubmit=async event=>{event.preventDefault();await publishFrontDeskGallery(conversationId,dialog,form.querySelector('[type=submit]'));};
         return;
     }

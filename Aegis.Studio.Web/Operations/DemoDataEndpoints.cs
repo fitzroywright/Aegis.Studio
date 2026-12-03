@@ -124,6 +124,7 @@ public static class DemoDataEndpoints
         DemoSessionPlans.Seed(database,login,report);
         DemoDatasetFinalizer.Complete(database,storage,login,report);
         Aegis.Studio.Web.Crm.CrmDemo.Seed(database,login);
+        DemoClientGalleries.Seed(database,storage);
         SeedDistinctStaffPhotos(database,report);
         SeedOpeningHours(database,report);
 

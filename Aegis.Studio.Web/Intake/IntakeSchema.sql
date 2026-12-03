@@ -102,6 +102,8 @@ create table if not exists studio_gallery_exports(
 alter table studio_gallery_exports add column if not exists conversation_id uuid null references studio_conversations(id);
 alter table studio_gallery_exports add column if not exists job_id uuid null;
 alter table studio_gallery_exports add column if not exists client_id uuid null references studio_clients(id);
+alter table studio_gallery_exports add column if not exists published_at_utc timestamptz null;
+update studio_gallery_exports set published_at_utc=updated_at_utc where state='Published' and published_at_utc is null;
 
 -- Immutable client snapshots. A lost API acknowledgement replays the same source/submission.
 create table if not exists studio_website_gallery_selections(

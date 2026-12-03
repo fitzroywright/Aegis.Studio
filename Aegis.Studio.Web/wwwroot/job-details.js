@@ -81,17 +81,19 @@
     <p role="alert" data-publication-error></p>
     <div class="dialog-actions"><button type="button" class="action" data-publication-refresh>Refresh status</button>
     <button type="button" class="primary" data-publication-stage hidden>Prepare Client Gallery</button>
+    <button type="button" class="action" data-publication-preview hidden>Preview Gallery</button>
     <button type="button" class="primary" data-publication-send hidden>Send Gallery Link</button></div>
    </div>`,{size:'form'});
    const status=dialog.querySelector('[data-publication-status]'),error=dialog.querySelector('[data-publication-error]');
    const progress=dialog.querySelector('[data-publication-progress]');
    const refresh=dialog.querySelector('[data-publication-refresh]'),stage=dialog.querySelector('[data-publication-stage]'),send=dialog.querySelector('[data-publication-send]');
+   const preview=dialog.querySelector('[data-publication-preview]');
    const live=()=>dialog.open&&current();
    let workflow,publication,operationId,pollTimer,tracking=false;
    dialog.addEventListener('close',()=>clearTimeout(pollTimer),{once:true});
    async function load(checkWorkflow){
     clearTimeout(pollTimer);
-    refresh.disabled=true;stage.hidden=true;send.hidden=true;error.textContent='';
+    refresh.disabled=true;stage.hidden=true;preview.hidden=true;send.hidden=true;error.textContent='';
     try{
      const [summary,publications]=await Promise.all([
       checkWorkflow?json(`/api/jobs/${job.id}/workflow`):workflow,
@@ -104,6 +106,8 @@
      const ready=workflow.actions?.includes('publish');
      const configured=workflow.galleryProvider==='Manifest'&&workflow.galleryPushEnabled;
      stage.hidden=Boolean(publication)||!ready||!configured;
+     preview.hidden=!publication?.previewClientId;
+     preview.textContent=publication?.state==='Published'?'Open Gallery':'Preview Gallery';
      send.hidden=!canSend||publication?.state!=='Published'||!publication.photos?.length;
      tracking=publication?.state==='Pending'||publication?.state==='Failed';
      const labels={Pending:'Transferring the gallery to the reference site.',Failed:'The transfer hit a problem. Waiting for Studio to retry.',PendingReview:'Ready for Front Desk to publish. Open Front Desk → Client Galleries.',Published:'Published on the reference site.',Revoked:'Gallery access was revoked.'};
@@ -126,6 +130,7 @@
      }
     }
    }
+   preview.onclick=()=>frontDeskOpenGallery(publication.previewClientId,publication.id,publication.state==='Published'?'open':'preview').catch(problem=>{error.textContent=problem.message;});
    refresh.onclick=()=>load(true);
    stage.onclick=async()=>{
     const previousStatus=status.textContent;

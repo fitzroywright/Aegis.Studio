@@ -1,0 +1,187 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Aegis.Studio.Web.Crm;
+using Aegis.Studio.Web.Intake;
+using Aegis.Studio.Web.Messaging;
+using Aegis.Studio.Web.Operations;
+using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.Workflow;
+
+namespace Aegis.Studio.Web.FrontDesk;
+
+internal static class FrontDeskClientGalleries
+{
+    internal sealed record Gallery(Guid Id, Guid JobId, string JobTitle, int PhotoCount, string Status, DateTimeOffset? PublishedAtUtc, bool HasPublication);
+    internal sealed record WebsiteGallery(Guid Id, string State, string Title, int PhotoCount, DateTimeOffset? PublishedAtUtc);
+    internal sealed record GalleryAction(string Action, Guid RequestId);
+
+    internal static void MapFrontDeskClientGalleries(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/frontdesk/clients/{clientId:guid}/galleries").RequireAuthorization();
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            context.HttpContext.Response.Headers.CacheControl = "no-store";
+            try { return await next(context); }
+            catch (UnauthorizedAccessException) { return Results.Forbid(); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) when (WebsiteUnavailable(ex) && !context.HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Json(new { error = "The gallery service is temporarily unavailable." }, statusCode: 502);
+            }
+        });
+        group.MapGet("", async (Guid clientId, ClaimsPrincipal user, StudioDatabase db, JobAccessService access,
+            IConfiguration config, CancellationToken ct) =>
+        {
+            var galleries = Read(db, user, access, clientId);
+            var confirmed = new Dictionary<Guid, WebsiteGallery>();
+            bool statusAvailable = true;
+            try
+            {
+                foreach (var ids in galleries.Where(CanCheckWebsite).Select(g => g.Id).Chunk(500))
+                {
+                    using var site = new PublicSiteClient(config);
+                    foreach (var row in await WebsiteStatus(site, clientId, ids, ct)) confirmed[row.Id] = row;
+                }
+            }
+            catch (Exception ex) when (WebsiteUnavailable(ex) && !ct.IsCancellationRequested) { statusAvailable = false; }
+
+            var items = galleries.Select(g =>
+            {
+                var website = confirmed.GetValueOrDefault(g.Id);
+                var status = ConfirmStatus(g, website, statusAvailable);
+                return new { g.Id, g.JobId, g.JobTitle, title = website?.Title ?? g.JobTitle,
+                    photoCount = website?.PhotoCount ?? g.PhotoCount, publishedAtUtc = website?.PublishedAtUtc ?? g.PublishedAtUtc,
+                    status, canPreview = status == "Ready to Publish" && website?.State == "Staged",
+                    isLive = status == "Published / Live" && website?.State == "Published" };
+            });
+            return Results.Ok(new { items, statusAvailable });
+        });
+        group.MapPost("/{galleryId:guid}/actions", async (Guid clientId, Guid galleryId, GalleryAction request,
+            ClaimsPrincipal user, StudioDatabase db, JobAccessService access, IConfiguration config, StudioUnifiedMessaging router,
+            StudioInAppMessageStore messages, StudioAddressBook book, CancellationToken ct) =>
+        {
+            if (request.RequestId == Guid.Empty || request.Action is not ("open" or "preview" or "copy" or "email" or "whatsapp" or "instructions"))
+                return Results.BadRequest(new { error = "Choose a gallery action." });
+            var gallery = Read(db, user, access, clientId, galleryId).SingleOrDefault() ?? throw new KeyNotFoundException();
+            if (!CanCheckWebsite(gallery) || !GalleryPushWorker.CanPublish(db, galleryId))
+                return Results.Conflict(new { error = "This gallery is no longer approved for this client." });
+            var origin = new Uri(JobPhotoDelivery.GalleryUrl(config["PublicSite:WebBaseUrl"] ?? "https://web.bryanstudiosltd.com"));
+            using var site = new PublicSiteClient(config);
+            var website = (await WebsiteStatus(site, clientId, [galleryId], ct)).SingleOrDefault();
+            bool staged = request.Action == "preview";
+            var status = ConfirmStatus(gallery, website, true);
+            if (staged ? status != "Ready to Publish" || website?.State != "Staged" : status != "Published / Live")
+                return Results.Conflict(new { error = "This gallery is unavailable for that action." });
+
+            if (request.Action is "open" or "preview")
+            {
+                var grant = await site.PostJson($"/api/v1/galleries/{galleryId:D}/staff-grant", new { clientId, staged }, ct);
+                string token = grant.GetProperty("token").GetString() ?? throw new JsonException();
+                if (token.Length != 64 || !token.All(Uri.IsHexDigit)) throw new JsonException();
+                Audit(db, gallery.JobId, gallery.Id, request, user);
+                return Results.Ok(new { url = new Uri(origin, $"/staff-gallery/{galleryId:D}/#grant={token}").AbsoluteUri });
+            }
+
+            string url = new Uri(origin, $"/?gallery={galleryId:D}#galleries").AbsoluteUri;
+            if (request.Action == "copy")
+            {
+                Audit(db, gallery.JobId, gallery.Id, request, user);
+                return Results.Ok(new { url });
+            }
+
+            string subject = request.Action == "instructions" ? "Your gallery access instructions" : "Your Bryan’s Studios gallery";
+            string body = $"Open {website!.Title} and sign in with your verified client account.\n\n{url}";
+            if (request.Action == "instructions")
+                body += "\n\nIf your account is not yet linked to your Studio Client ID, contact Front Desk to verify your identity and request a one-time linking code.";
+            if (request.Action == "whatsapp")
+            {
+                if (!access.HasPermission(user, gallery.JobId, "ReplyRequester")) return Results.Forbid();
+                Audit(db, gallery.JobId, gallery.Id, request, user);
+                return Results.Ok(new { url = "https://wa.me/?text=" + Uri.EscapeDataString(subject + "\n" + body) });
+            }
+
+            using var c = db.OpenConnection();
+            var email = StudioAddressBook.ValidateAddress(WorkflowStore.Scalar(c, null,
+                "select coalesce(email,'') from studio_clients where id=$1", clientId) as string ?? "");
+            var destination = book.Get(clientId, user);
+            if (destination.ContactType != "Client" || destination.DeliveryMode != "ExternalOnly" || destination.Status != "Active"
+                || StudioAddressBook.Normalize(destination.EmailAddress) != email)
+                return Results.Conflict(new { error = "The client’s email routing is unavailable." });
+            var thread = messages.GetOrCreateScoped(user, "Job", gallery.JobId);
+            var sent = await router.SendAsync(new UnifiedSendRequest(request.RequestId, thread.Id, subject, body, [clientId]),
+                new FormFileCollection(), user, ct);
+            Audit(db, gallery.JobId, gallery.Id, request, user);
+            return Results.Ok(new { sent.Status });
+        });
+    }
+
+    internal static bool CanUse(ClaimsPrincipal user, StudioDatabase db) => user.IsInRole("Administrator") ||
+        (new GlobalOperationalRoleStore(db).HasRole(user,StudioRoleNames.FrontDesk) &&
+         FrontDeskBookingRequestEndpoints.Allowed(user,db));
+
+    internal static List<Gallery> Read(StudioDatabase db, ClaimsPrincipal user, JobAccessService access, Guid clientId, Guid? galleryId = null)
+    {
+        if (!CanUse(user,db)) throw new UnauthorizedAccessException();
+        var scope = new CrmAccess(db, user);
+        scope.Client(clientId);
+        var jobs = access.GetPermissionMap(user).Where(x => x.Value.AccessJob && x.Value.ViewJob && x.Value.ViewAttachments)
+            .Select(x => x.Key).ToArray();
+        using var c = db.OpenConnection();
+        using var q = WorkflowStore.Command(c, null, """
+            select coalesce(p.id,s.id),j.id,j.title,jsonb_array_length(s.manifest),
+              case when e.state='Revoked' or (e.state in ('Published','PendingReview') and
+                (e.client_id is distinct from j.client_id or s.status<>'Approved' or j.status not in ('Ready for Delivery','Delivered','Completed'))) then 'Revoked'
+              when s.status<>'Approved' then 'Awaiting Approval'
+              when e.state='Published' then 'Published / Live'
+              when e.state='Failed' or e.last_error is not null then 'Publication Failed'
+              when e.state='PendingReview' then 'Ready to Publish'
+              else 'Preparing' end,
+              coalesce(e.published_at_utc,case when e.state='Published' then e.updated_at_utc end),p.id is not null
+            from studio_jobs j
+            join studio_workflow_submissions s on s.job_id=j.id and s.kind='Finished'
+            left join studio_workflow_publications p on p.submission_id=s.id and p.job_id=j.id
+            left join studio_gallery_exports e on e.publication_id=p.id
+            where j.client_id=$1 and j.id=any($2) and j.workspace_id=any($3)
+              and ($4::uuid is null or coalesce(p.id,s.id)=$4)
+              and (e.client_id is null or e.client_id=$1)
+              and (p.id is not null or (s.status in ('Pending','Approved') and j.status not in ('Cancelled','Archived')
+                and not exists(select 1 from studio_workflow_submissions newer
+                  where newer.job_id=j.id and newer.kind='Finished' and newer.revision>s.revision)))
+            order by (e.state is not distinct from 'Published') desc,coalesce(e.updated_at_utc,p.created_at_utc,s.submitted_at_utc) desc,s.id
+            """, clientId, jobs, scope.Workspaces, (object?)galleryId ?? DBNull.Value);
+        using var reader = q.ExecuteReader();
+        var rows = new List<Gallery>();
+        while (reader.Read())
+            rows.Add(new(reader.GetGuid(0),reader.GetGuid(1),reader.GetString(2),reader.GetInt32(3),
+                reader.GetString(4),reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),reader.GetBoolean(6)));
+        return rows;
+    }
+
+    private static bool CanCheckWebsite(Gallery gallery) => gallery.HasPublication &&
+        gallery.Status is "Published / Live" or "Ready to Publish" or "Publication Failed" or "Revoked";
+
+    internal static string ConfirmStatus(Gallery gallery, WebsiteGallery? website, bool statusAvailable)
+    {
+        if (website?.State == "Revoked" || gallery.Status == "Revoked") return "Revoked";
+        if (website?.State == "Expired") return "Expired";
+        if (gallery.Status == "Published / Live" && statusAvailable && website?.State != "Published") return "Publication Failed";
+        return gallery.Status;
+    }
+
+    private static async Task<WebsiteGallery[]> WebsiteStatus(PublicSiteClient site, Guid clientId, Guid[] ids, CancellationToken ct) =>
+        (await site.PostJson("/api/v1/galleries/status", new { clientId, ids }, ct))
+            .Deserialize<WebsiteGallery[]>(JsonSerializerOptions.Web) ?? throw new JsonException();
+
+    private static bool WebsiteUnavailable(Exception ex) => ex is HttpRequestException or OperationCanceledException
+        or JsonException or InvalidOperationException or UriFormatException;
+
+    private static void Audit(StudioDatabase db, Guid job, Guid gallery, GalleryAction request, ClaimsPrincipal user)
+    {
+        using var c = db.OpenConnection();
+        WorkflowStore.Sql(c, null, """
+            insert into studio_operational_audit(id,job_id,action,user_name,detail,created_at_utc)
+            values($1,$2,$3,$4,$5,now()) on conflict(id) do nothing
+            """, request.RequestId,job,"ClientGallery:"+request.Action,CrmAccess.Name(user),gallery.ToString("D"));
+    }
+}

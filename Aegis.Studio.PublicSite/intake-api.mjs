@@ -21,6 +21,37 @@ export function createIntakeApi(env,readBody,json) {
     throw Error('PUBLIC_GALLERY_ACCESS_DAYS must be a whole number from 1 to 3650.');
   const store=new IntakeStore(env.INTAKE_DB_PATH || './data/intake.sqlite');
   const mediaStorage=new GalleryObjectStorage(env,store);
+  store.db.exec(`CREATE TABLE IF NOT EXISTS gallery_staff_grants(
+    hash TEXT PRIMARY KEY, gallery_id TEXT NOT NULL, client_id TEXT NOT NULL,
+    staged INTEGER NOT NULL, expires INTEGER NOT NULL
+  )`);
+  const galleryRow=store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?');
+  const previewCount=store.db.prepare('SELECT count(*) AS count FROM gallery_previews WHERE gallery_id=?');
+  function staffGallery(id,client,staged){
+    const row=galleryRow.get(id);
+    if(row?.client_id!==client)return null;
+    const gallery=JSON.parse(row.payload);
+    if(staged)return !gallery.published && !gallery.revoked ? gallery : null;
+    return galleryIsAvailable(gallery)?gallery:null;
+  }
+  const grantHash=token=>createHash('sha256').update(token).digest('hex');
+  function exchangeStaffGrant(id,token){
+    if(!/^[0-9a-f]{64}$/.test(token||''))return null;
+    return store.transaction(()=>{
+      const grant=store.db.prepare('DELETE FROM gallery_staff_grants WHERE hash=? AND gallery_id=? RETURNING *').get(grantHash(token),id);
+      if(!grant || grant.expires<=Date.now() || !staffGallery(id,grant.client_id,grant.staged))return null;
+      const session=randomBytes(32).toString('hex');
+      store.db.prepare('INSERT INTO gallery_staff_grants VALUES(?,?,?,?,?)')
+        .run(grantHash('session:'+session),id,grant.client_id,grant.staged,Date.now()+300_000);
+      return session;
+    });
+  }
+  function readStaffGallery(id,session){
+    if(!/^[0-9a-f]{64}$/.test(session||''))return null;
+    const grant=store.db.prepare('SELECT * FROM gallery_staff_grants WHERE hash=? AND gallery_id=? AND expires>?')
+      .get(grantHash('session:'+session),id,Date.now());
+    return grant ? staffGallery(id,grant.client_id,grant.staged) : null;
+  }
   const bookingMedia=new BookingPromotionAssets(env,store,mediaStorage);
   const bookingAssetRoute=new RegExp(`^/api/v1/(admin/)?booking/assets/(${assetIdPattern})/(${assetIdPattern})/(main|thumbnail)$`);
   const pruneBookingMedia=()=>bookingMedia.prune().catch(error=>console.error('Booking advertising retention failed',error.name));
@@ -122,7 +153,7 @@ export function createIntakeApi(env,readBody,json) {
     try{const path=join(dir,'upload');await writeFile(path,bytes,{mode:0o600});await run(env.MALWARE_SCANNER_PATH,['--no-summary',path],{timeout:30000,maxBuffer:4096});return {state:'Clean',type};}
     catch{return {state:'Quarantined',type};}finally{await rm(dir,{recursive:true,force:true});}
   }
-  return {store,workdayStore,mediaStorage,stopTimers(){stopped=true;clearInterval(bookingRetentionTimer);clearInterval(retentionTimer);},async handle(req,res,url){
+  return {store,workdayStore,mediaStorage,exchangeStaffGrant,readStaffGallery,stopTimers(){stopped=true;clearInterval(bookingRetentionTimer);clearInterval(retentionTimer);},async handle(req,res,url){
     const route=url.pathname, method=req.method;
     if(route==='/api/v1/auth/login'&&method==='POST'){
       const p=await input(req,8192);
@@ -463,6 +494,33 @@ export function createIntakeApi(env,readBody,json) {
     }
     const file=route.match(/^\/api\/v1\/attachments\/([0-9a-f-]{36})$/i);
     if(file&&method==='GET'){authenticate(req,'intake:pull');const r=store.db.prepare("SELECT metadata,content FROM attachments WHERE id=? AND state='Clean'").get(file[1]);if(!r)fail(404,'unavailable','Attachment is unavailable or quarantined.');const m=JSON.parse(r.metadata);res.writeHead(200,{'Content-Type':m.contentType,'Cache-Control':'no-store','Content-Disposition':'attachment'});res.end(r.content);return true;}
+    if(route==='/api/v1/galleries/status'&&method==='POST'){
+      authenticate(req,'gallery:publish');
+      const {clientId,ids}=await input(req,64_000);
+      const valid=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id);
+      if(!valid(clientId)||!Array.isArray(ids)||ids.length>500||!ids.every(valid))fail(400,'invalid_gallery','Invalid gallery status request.');
+      const items=ids.flatMap(id=>{
+        const row=galleryRow.get(id);
+        if(row?.client_id!==clientId)return [];
+        const g=JSON.parse(row.payload);
+        const state=g.revoked?'Revoked':galleryIsAvailable(g)?'Published':g.published?'Expired':'Staged';
+        return [{id,state,title:g.title,photoCount:g.items.length,publishedAtUtc:g.publishedAtUtc??null}];
+      });
+      json(res,200,items);return true;
+    }
+    const staffGrant=route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/staff-grant$/i);
+    if(staffGrant&&method==='POST'){
+      authenticate(req,'gallery:publish');
+      const {clientId,staged}=await input(req,1024),id=staffGrant[1];
+      const gallery=typeof clientId==='string'&&typeof staged==='boolean'&&staffGallery(id,clientId,staged);
+      if(!gallery || (staged && previewCount.get(id).count!==gallery.items.length))
+        fail(404,'not_found','Gallery is unavailable for staff viewing.');
+      const token=randomBytes(32).toString('hex');
+      store.db.prepare('DELETE FROM gallery_staff_grants WHERE expires<=?').run(Date.now());
+      store.db.prepare('INSERT INTO gallery_staff_grants VALUES(?,?,?,?,?)')
+        .run(grantHash(token),id,clientId,Number(staged),Date.now()+60_000);
+      json(res,201,{token});return true;
+    }
     if(route==='/api/v1/galleries'&&method==='POST'){
       authenticate(req,'gallery:publish');json(res,200,store.stageGallery(await input(req,1_000_000)));return true;
     }
@@ -475,7 +533,7 @@ export function createIntakeApi(env,readBody,json) {
     }
     const publication=route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/(publish|revoke)$/i);
     if(publication&&method==='POST'){
-      authenticate(req,'gallery:publish');store.transaction(()=>{const row=store.db.prepare('SELECT payload FROM galleries WHERE id=?').get(publication[1]);if(!row)fail(404,'not_found','Gallery not found.');const p=JSON.parse(row.payload);
+      authenticate(req,'gallery:publish');const publishedAtUtc=store.transaction(()=>{const row=store.db.prepare('SELECT payload FROM galleries WHERE id=?').get(publication[1]);if(!row)fail(404,'not_found','Gallery not found.');const p=JSON.parse(row.payload);
         if(publication[2]==='publish'&&p.items.some(x=>!store.db.prepare('SELECT 1 FROM media WHERE gallery_id=? AND id=?').get(p.id,x.versionId)))fail(409,'media_pending','All media must be stored before publishing.');
         if(publication[2]==='publish'&&env.PUBLIC_WATERMARK_PROCESSING_ENABLED==='true'&&
           p.items.some(x=>!store.db.prepare('SELECT 1 FROM gallery_previews WHERE gallery_id=? AND id=?').get(p.id,x.versionId)))
@@ -490,9 +548,12 @@ export function createIntakeApi(env,readBody,json) {
         }else if(p.published && !Object.hasOwn(p,'expiresAt')){
           p.expiresAt=null;
         }
+        if(publishing && !p.published && !p.publishedAtUtc)p.publishedAtUtc=new Date().toISOString();
         p.published=publishing;
+        p.revoked=!publishing;
         store.db.prepare('UPDATE galleries SET payload=? WHERE id=?').run(JSON.stringify(p),p.id);
-      });json(res,200,{state:publication[2]==='publish'?'Published':'Revoked'});return true;
+        return p.publishedAtUtc??null;
+      });json(res,200,{state:publication[2]==='publish'?'Published':'Revoked',publishedAtUtc});return true;
     }
     const backfill=route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/previews\/backfill$/i);
     if(backfill&&method==='POST'){

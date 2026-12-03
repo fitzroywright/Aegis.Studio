@@ -1,0 +1,44 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),setup=require('./frontdesk-reception-fixture.cjs');
+
+test('client sidebar polls gallery status, shows all accessible jobs, and separates preview from share links',async t=>{
+ const {w,fixture,render,settle}=setup(t);
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ const scheduled=[];
+ const setTimeout=w.setTimeout.bind(w);
+ w.setTimeout=(callback,delay)=>delay===15000?(scheduled.push(callback),scheduled.length):setTimeout(callback,delay);
+ const first={id:'g1',title:'Portrait collection',jobTitle:'Earlier portrait session',photoCount:5,status:'Preparing'};
+ const second={id:'g2',title:'Graduation portraits',jobTitle:'Graduation session',photoCount:10,status:'Awaiting Approval'};
+ const preview='https://web.bryanstudiosltd.com/staff-gallery/g1/#grant=staff-only';
+ const publicLink='https://web.bryanstudiosltd.com/?gallery=g1#galleries';
+ let copied='',opened='';
+ Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async url=>{copied=url;}}});
+ w.open=()=>({opener:{},location:{replace:url=>{opened=url;}},close(){}});
+ fixture.custom=url=>{
+  if(url.endsWith('/galleries'))return {items:[first,second],statusAvailable:true};
+  if(url.endsWith('/galleries/g1/actions')){
+   const action=JSON.parse(fixture.calls.at(-1).options.body).action;
+   return {url:action==='open'?preview:publicLink};
+  }
+ };
+ await render();
+ w.document.querySelector('[data-fd-row-open="booking-expected"]').click();
+ await settle();
+ const sidebar=()=>w.document.querySelector('.fd-selected-request .fd-client-galleries');
+ assert.match(sidebar().textContent,/Portrait collection.*Preparing.*Earlier portrait session.*5 photographs/s);
+ assert.equal(sidebar().querySelector('[data-gallery-action]'),null);
+ assert.equal(sidebar().querySelector('[data-fd-view-galleries]').hidden,false);
+ Object.assign(first,{status:'Published / Live',isLive:true,publishedAtUtc:'2026-10-28T20:00:00Z'});
+ await scheduled.at(-1)();
+ assert.match(sidebar().textContent,/Published \/ Live.*28 Oct 2026/s);
+ assert.equal(sidebar().querySelectorAll('[data-gallery-action]').length,5);
+ sidebar().querySelector('[data-gallery-action="open"]').click();
+ await settle();
+ assert.equal(opened,preview);
+ sidebar().querySelector('[data-gallery-action="copy"]').click();
+ await settle();
+ assert.equal(copied,publicLink);
+ assert.doesNotMatch(sidebar().innerHTML,/staff-only/);
+ sidebar().querySelector('[data-fd-view-galleries]').click();
+ await settle();
+ assert.match(w.document.querySelector('dialog').textContent,/Graduation portraits.*Awaiting Approval/s);
+});

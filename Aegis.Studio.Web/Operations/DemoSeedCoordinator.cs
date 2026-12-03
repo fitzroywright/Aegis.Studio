@@ -154,6 +154,8 @@ public sealed class DemoSeedCoordinator
                     progress.Current, progress.Total, progress.Message,
                     started, DateTimeOffset.UtcNow));
             });
+            if (await DemoClientGalleries.Publish(database,storage,configuration,environment))
+                result += " A synthetic client gallery is live on the configured Public Site.";
             DateTimeOffset now = DateTimeOffset.UtcNow;
             // Completed means the validated dataset is available to normal requests.
             reserved.Dispose();

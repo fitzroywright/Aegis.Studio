@@ -402,6 +402,7 @@ Aegis.Studio.Web.Scheduling.ExternalBookingResourceHolds.EnsureSchema(app.Servic
 Aegis.Studio.Web.Scheduling.ExternalBookingResourceHolds.MapAdminEndpoints(app);
 Aegis.Studio.Web.Workflow.WorkflowSchema.Ensure(app.Services.GetRequiredService<StudioDatabase>());
 app.MapFrontDeskBookingRequests();
+app.MapFrontDeskClientGalleries();
 app.MapConnectedWorkflow();
 Aegis.Studio.Web.Finance.FinanceReleaseStore.MapStudioFinance(app);
 app.MapStudioClients();

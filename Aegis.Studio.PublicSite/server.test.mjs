@@ -426,3 +426,59 @@ test('quotation bridge scopes bearer tokens to the three Studio quotation endpoi
   assert.equal(await pdf.text(), '%PDF-test');
   assert.deepEqual(calls.map(call => call.path), ['/api/public/v1/quotations', '/api/public/v1/quotations/decision', '/api/public/v1/quotations/pdf']);
 });
+
+test('staff opens the real proof gallery with a single-use, read-only grant scoped to one publication',async t=>{
+ const secret='test-gallery-publisher-at-least-32-characters';
+ const origin=await fixture(t,{PUBLIC_WATERMARK_PROCESSING_ENABLED:'true',
+  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'publisher',secret,scopes:['gallery:publish']}])});
+ const id='40000000-0000-4000-8000-000000000001',other='40000000-0000-4000-8000-000000000002';
+ const client='50000000-0000-4000-8000-000000000001',version='60000000-0000-4000-8000-000000000001';
+ const integration={Authorization:'Bearer '+secret,'Content-Type':'application/json'};
+ const post=(path,body,headers=integration)=>fetch(origin+path,{method:'POST',headers,body:JSON.stringify(body)});
+ const api='/api/v1/galleries',staff='/staff-gallery/'+id+'/',customer='/api/galleries/'+id;
+ for(const galleryId of [id,other]){
+  assert.equal((await post(api,{id:galleryId,clientId:client,title:'Synthetic proofs',items:[{versionId:version,fileName:'demo.png'}]})).status,200);
+ }
+ const grant=staged=>post(api+'/'+id+'/staff-grant',{clientId:client,staged});
+ const browser={Origin:origin,'Content-Type':'application/json'};
+ assert.equal((await grant(true)).status,404);
+ const image=await sharp({create:{width:160,height:160,channels:3,background:'#cdf'}}).png().toBuffer();
+ const upload=await fetch(origin+api+'/'+id+'/media/'+version,{method:'PUT',
+  headers:{...integration,'Content-Type':'image/png'},body:image});
+ assert.equal(upload.status,200);
+ assert.equal((await post(api+'/'+id+'/staff-grant',{clientId:client,staged:true},browser)).status,401);
+ assert.equal((await post(api+'/'+id+'/staff-grant',{clientId:other,staged:true})).status,404);
+ const stagedToken=(await (await grant(true)).json()).token;
+ const exchange=token=>post(staff+'authorize',{token},browser);
+ assert.equal((await post('/staff-gallery/'+other+'/authorize',{token:stagedToken},browser)).status,401);
+ const stagedSession=(await exchange(stagedToken)).headers.get('set-cookie').split(';')[0];
+ const read=(path,cookie=stagedSession)=>fetch(origin+path,{headers:{Cookie:cookie}});
+ assert.equal((await read(staff+'api')).status,200);
+ assert.equal((await read(customer)).status,401);
+ assert.equal((await exchange(stagedToken)).status,401);
+ const status=async()=> (await (await post(api+'/status',{clientId:client,ids:[id]})).json())[0];
+ assert.equal((await status()).state,'Staged');
+ assert.equal((await post(api+'/'+id+'/publish',{})).status,200);
+ assert.equal((await read(staff+'api')).status,401);
+ const metadata=await status();
+ assert.equal(metadata.state,'Published');
+ assert.ok(Date.parse(metadata.publishedAtUtc)>0);
+ assert.equal(metadata.photoCount,1);
+ const liveToken=(await (await grant(false)).json()).token;
+ const liveSession=(await exchange(liveToken)).headers.get('set-cookie').split(';')[0];
+ const shell=await read(staff,liveSession);
+ assert.match(await shell.text(),/id="gallery-grid"/);
+ assert.equal(shell.headers.get('referrer-policy'),'no-referrer');
+ const page=await (await read(staff+'api',liveSession)).json();
+ assert.equal(page.title,'Synthetic proofs');
+ assert.equal(page.finalDeliveryAvailable,false);
+ assert.equal(page.items[0].versionId,version);
+ assert.equal((await read(staff+'api/items/'+version+'/thumbnail',liveSession)).status,200);
+ assert.equal((await read(staff+'api/items/'+version+'/download',liveSession)).status,404);
+ assert.equal((await read('/staff-gallery/'+other+'/api',liveSession)).status,401);
+ assert.equal((await read(customer,liveSession)).status,401);
+ assert.equal((await post(staff+'api/selections/submit',{}, {...browser,Cookie:liveSession})).status,404);
+ assert.equal((await post(api+'/'+id+'/revoke',{})).status,200);
+ assert.equal((await status()).state,'Revoked');
+ assert.equal((await read(staff+'api',liveSession)).status,401);
+});

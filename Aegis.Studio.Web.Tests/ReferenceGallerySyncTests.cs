@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Aegis.Studio.Web.FrontDesk;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -25,6 +27,77 @@ public sealed class ReferenceGallerySyncTests
         ["PublicSite:BaseUrl"]="https://reference.example.test/",
         ["PublicSite:IntegrationToken"]="test-only-scoped-key-at-least-32-characters"
     }).Build();
+
+    [StudioPostgresFact]
+    public void ClientGalleryListScopesOtherJobsAndReflectsPublicationStages()
+    {
+        using var f = new GalleryFixture();
+        var db=f.Context.Database;
+        f.Export("Published");
+        new StudioQuoteStore(db).Migrate();
+        new StudioAccountsStore(db).EnsureSchema();
+        Aegis.Studio.Web.Crm.CrmStore.Migrate(db);
+        var roles=new GlobalOperationalRoleStore(db);
+        roles.EnsureSchema();
+        Guid role=(Guid)f.Scalar("select id from studio_global_operational_roles where name='Front Desk'");
+        roles.SaveMember(role,new("desk","Desk",true));
+        var desk=new ClaimsPrincipal(new ClaimsIdentity([new("login_name","desk"),new(ClaimTypes.Name,"desk")],"Test"));
+        var admin=new ClaimsPrincipal(new ClaimsIdentity([new("login_name","admin"),new(ClaimTypes.Role,"Administrator")],"Test"));
+        var restricted=Guid.NewGuid();
+        f.Sql("insert into studio_workspaces(id,name,created_at_utc,updated_at_utc) values($1,'Other workspace',now(),now())",restricted);
+        f.Sql("""
+            insert into studio_workspace_members(workspace_id,user_name,display_name,is_active,access_workspace,can_view,created_at_utc,updated_at_utc)
+            values($1,'desk','Desk',true,true,true,now(),now())
+            """,f.Context.Workspace);
+        Guid AddJob(Guid workspace, string status)
+        {
+            Guid job=Guid.NewGuid(),conversation=Guid.NewGuid();
+            f.Sql("""
+                insert into studio_conversations(id,workspace_id,subject,contact_name,contact_address,channel,created_at_utc)
+                values($1,$2,'Gallery','Client','test@example.test','Email',now())
+                """,conversation,workspace);
+            f.Sql("""
+                insert into studio_jobs(id,workspace_id,conversation_id,title,client_name,client_id,status,created_at_utc)
+                values($1,$2,$3,'Another job','Client',$4,'Awaiting Approval',now())
+                """,job,workspace,conversation,f.Client);
+            f.Sql("""
+                insert into studio_workflow_submissions(id,job_id,kind,revision,manifest,submitted_by,status)
+                values(gen_random_uuid(),$1,'Finished',1,'[{}]'::jsonb,'Test',$2)
+                """,job,status);
+            return job;
+        }
+        Guid visible=AddJob(f.Context.Workspace,"Pending"),hidden=AddJob(restricted,"Approved");
+        var access=new JobAccessService(db);
+        var rows=FrontDeskClientGalleries.Read(db,desk,access,f.Client);
+        Assert.Equal(2,rows.Count);
+        Assert.Contains(rows,row=>row.JobId==visible&&row.Status=="Awaiting Approval"&&row.PhotoCount==1);
+        Assert.Contains(rows,row=>row.Id==f.Publication&&row.Status=="Published / Live"&&row.PublishedAtUtc.HasValue);
+        Assert.Contains(FrontDeskClientGalleries.Read(db,admin,access,f.Client),row=>row.JobId==hidden&&row.Status=="Preparing");
+        Assert.Empty(FrontDeskClientGalleries.Read(db,desk,access,f.Client,Guid.NewGuid()));
+        Assert.Throws<KeyNotFoundException>(()=>FrontDeskClientGalleries.Read(db,desk,access,Guid.NewGuid()));
+        var live=rows.Single(row=>row.Id==f.Publication);
+        var website=new FrontDeskClientGalleries.WebsiteGallery(live.Id,"Expired",live.JobTitle,1,live.PublishedAtUtc);
+        Assert.Equal("Expired",FrontDeskClientGalleries.ConfirmStatus(live,website,true));
+        Assert.Equal("Publication Failed",FrontDeskClientGalleries.ConfirmStatus(live,null,true));
+        f.Sql("update studio_gallery_exports set state='Revoked' where publication_id=$1",f.Publication);
+        Assert.Equal("Revoked",Assert.Single(FrontDeskClientGalleries.Read(db,desk,access,f.Client,f.Publication)).Status);
+    }
+
+    [StudioPostgresFact]
+    public async Task ReviewedPublicationRecordsActorAndKeepsFailedReviewRetryable()
+    {
+        using var f = new GalleryFixture();
+        f.Export("PendingReview");
+        using var failed=new PublicSiteClient(Config(),new Handler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict))));
+        await Assert.ThrowsAsync<HttpRequestException>(()=>GalleryPushWorker.PublishReviewed(f.Context.Database,failed,f.Publication,"desk",CancellationToken.None));
+        Assert.Equal("PendingReview",f.Scalar("select state from studio_gallery_exports where publication_id=$1",f.Publication));
+        Assert.Equal("PublicationFailed",f.Scalar("select last_error from studio_gallery_exports where publication_id=$1",f.Publication));
+        using var published=new PublicSiteClient(Config(),new Handler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(new{state="Published"})})));
+        Assert.True(await GalleryPushWorker.PublishReviewed(f.Context.Database,published,f.Publication,"desk",CancellationToken.None));
+        Assert.True(await GalleryPushWorker.PublishReviewed(f.Context.Database,published,f.Publication,"desk",CancellationToken.None));
+        Assert.Equal("Published",f.Scalar("select state from studio_gallery_exports where publication_id=$1",f.Publication));
+        Assert.Equal(1L,f.Scalar("select count(*) from studio_operational_audit where action='ClientGallery:publish' and user_name='desk'"));
+    }
 
     [StudioPostgresFact]
     public void DownloadRequiresTheCurrentPublishedVersionClientAndFinancialRelease()
@@ -402,7 +475,7 @@ public sealed class ReferenceGallerySyncTests
             Sql("alter table studio_conversations add column if not exists client_id uuid null references studio_clients(id)");
             // Apply the actual additive gallery migration twice, including upgrade compatibility.
             using var stream=typeof(IntakeSchema).Assembly.GetManifestResourceStream("Aegis.Studio.Web.Intake.IntakeSchema.sql")!;
-            using var reader=new StreamReader(stream);string sql=reader.ReadToEnd();sql=sql[sql.IndexOf("create table if not exists studio_gallery_exports(",StringComparison.Ordinal)..];Sql(sql);Sql(sql);
+            using var reader=new StreamReader(stream);string sql=reader.ReadToEnd();sql=sql[sql.IndexOf("create table if not exists studio_website_gallery_access_requests(",StringComparison.Ordinal)..];Sql(sql);Sql(sql);
             Sql("insert into studio_clients(id,display_name,email) values($1,'Client','test@example.test')",Client);
             Sql("update studio_jobs set client_id=$2,status='Ready for Delivery' where id=$1",Context.Job,Client);
             Sql("insert into studio_asset_versions(id,job_id,asset_key,version_number,file_name,content_type,size_bytes,sha256,stored_path,created_by,created_at_utc) values($1,$2,'portrait',1,'Portrait.jpg','image/jpeg',4,'test','portrait.jpg','Test',now())",Version,Context.Job);

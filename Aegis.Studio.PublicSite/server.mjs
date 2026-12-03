@@ -158,6 +158,27 @@ export function createServer(env = process.env) {
         }
         return;
       }
+      const staffPath = url.pathname.match(/^\/staff-gallery\/([0-9a-f-]{36})\/(.*)$/i);
+      if(staffPath){
+        if(host!==webHostname && env.NODE_ENV==='production'){json(res,404,{message:'Not found.'});return;}
+        res.setHeader('Referrer-Policy','no-referrer');
+        const [,id,route]=staffPath;
+        if(route===''&&req.method==='GET'){
+          res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+          res.end(await readFile(new URL('index.html',ROOT)));return;
+        }
+        if(route==='authorize'&&req.method==='POST'){
+          requireSameOrigin(req,url);
+          const body=JSON.parse((await readBody(req,1024)).toString());
+          const session=intake.exchangeStaffGrant(id,body.token);
+          if(!session){json(res,401,{message:'Open a new staff preview from Studio.'});return;}
+          const secure=env.NODE_ENV==='production'||!['localhost','127.0.0.1','[::1]'].includes(host)?'; Secure':'';
+          json(res,200,{authorized:true},{'Set-Cookie':`StudioStaffGallery=${session}; Path=/staff-gallery/${id}/api; HttpOnly; SameSite=Strict; Max-Age=300${secure}`});return;
+        }
+        if(req.method!=='GET'||!/^api(?:\/items\/[0-9a-f-]{36}\/(preview|thumbnail))?$/i.test(route)){
+          json(res,404,{message:'Not found.'});return;
+        }
+      }
       if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(await readFile(new URL('index.html', ROOT))); return; }
       if (req.method === 'GET' && ['/styles.css', '/app.js', '/roster-editor.js', '/booking-session-card.js', '/workday-web.js', '/quotation.js'].includes(url.pathname)) {
         const type = url.pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
@@ -195,20 +216,28 @@ export function createServer(env = process.env) {
       if(req.method==='POST'&&url.pathname==='/api/logout'){
         clientAuth.logout(req,res);return;
       }
-      const galleryPage = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})$/i);
-      const galleryItem = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/(preview|thumbnail|download)$/i);
+      const galleryPath=staffPath ? '/api/galleries/'+staffPath[1]+staffPath[2].slice(3) : url.pathname;
+      const galleryPage = galleryPath.match(/^\/api\/galleries\/([0-9a-f-]{36})$/i);
+      const galleryItem = galleryPath.match(/^\/api\/galleries\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/(preview|thumbnail|download)$/i);
       const selection = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/selections\/([0-9a-f-]{36})$/i);
       const submit = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/selections\/submit$/i);
       const checkout = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/checkout(?:\/([0-9a-f-]{36}))?$/i);
       if(galleryPage||galleryItem||selection||submit||checkout){
         const galleryId=(galleryPage||galleryItem||selection||submit||checkout)[1];
-        if(!user?.clientId){json(res,401,{message:'Verified client linkage required.'});return;}
-        const row=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
-        if(!row||row.client_id!==user.clientId){json(res,404,{message:'Gallery not found.'});return;}
-        const gallery=JSON.parse(row.payload);
-        if(!galleryIsAvailable(gallery)){json(res,404,{message:'Gallery is unavailable.'});return;}
-        const isDemo = galleryId === mockGallery;
-        const mockPath = '/api/public/v1/mock-gallery/' + galleryId + '/' + user.clientId;
+        let gallery;
+        if(staffPath){
+          const session=String(req.headers.cookie||'').match(/(?:^|; *)StudioStaffGallery=([0-9a-f]{64})(?:;|$)/)?.[1];
+          gallery=intake.readStaffGallery(galleryId,session);
+          if(!gallery){json(res,401,{message:'Open a new staff preview from Studio.'});return;}
+        }else{
+          if(!user?.clientId){json(res,401,{message:'Verified client linkage required.'});return;}
+          const row=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
+          if(!row||row.client_id!==user.clientId){json(res,404,{message:'Gallery not found.'});return;}
+          gallery=JSON.parse(row.payload);
+          if(!galleryIsAvailable(gallery)){json(res,404,{message:'Gallery is unavailable.'});return;}
+        }
+        const isDemo = !staffPath && galleryId === mockGallery;
+        const mockPath = '/api/public/v1/mock-gallery/' + galleryId + '/' + user?.clientId;
         if(checkout){
           if(!isDemo){json(res,404,{message:'Checkout is unavailable.'});return;}
           if(!['GET','POST'].includes(req.method)){json(res,405,{message:'Method not allowed.'});return;}
@@ -229,8 +258,8 @@ export function createServer(env = process.env) {
           }
           const items = hasPage ? gallery.items.slice(start, start + limit) : gallery.items;
           const nextCursor = hasPage && start + limit < gallery.items.length ? items.at(-1).versionId : null;
-          const selected=new Set(intake.store.db.prepare('SELECT id FROM selections WHERE gallery_id=? AND selected=1').all(galleryId).map(x=>x.id));
-          const finalDeliveryAvailable=!isDemo && await authorizeDownload(galleryId,user.clientId).catch(()=>false);
+          const selected=new Set(staffPath?[]:intake.store.db.prepare('SELECT id FROM selections WHERE gallery_id=? AND selected=1').all(galleryId).map(x=>x.id));
+          const finalDeliveryAvailable=!staffPath && !isDemo && await authorizeDownload(galleryId,user.clientId).catch(()=>false);
           let demoCheckout = null;
           if(isDemo){
             try {

@@ -89,3 +89,10 @@ Then verify live with test accounts: drop and multi-select files, upload a mixed
 ### Quotation links
 
 Set `STUDIO_QUOTATION_API_ORIGIN` to the configured Studio HTTPS API origin. Set Studio's `PublicSite__BaseUrl` to this reference site's HTTPS origin. Studio sends a link under `/quotation/` with a token in its URL fragment. The reference site passes the token to Studio in an Authorization header for viewing, PDF download, acceptance or decline. All quotation responses use `Cache-Control: no-store`. Resending a quotation replaces its earlier link.
+
+
+### Front Desk client galleries
+
+Studio uses its existing `gallery:publish` integration credential to confirm publication status and issue read-only staff grants. Set `PublicSite:WebBaseUrl` to the browser-facing HTTPS origin and `PublicSite:BaseUrl` to the HTTPS integration origin. Deploy the Public Site before the Studio update so both gallery endpoints are available. The staff grant is single-use for 60 seconds and opens a gallery-scoped five-minute session. Customer links continue to require the customer’s verified, linked account.
+
+To publish the bundled synthetic demo gallery during recreation, set `PublicSite:DemoGalleryPublicationEnabled=true` on the isolated Development or Demo Studio instance with a configured Public Site, protected preview processing and a scoped credential. Demo recreation stages two approved publications, publishes the Carter Engagement sample and leaves the Peterson Maternity sample ready for Front Desk review. Each client also gets a second gallery awaiting approval.

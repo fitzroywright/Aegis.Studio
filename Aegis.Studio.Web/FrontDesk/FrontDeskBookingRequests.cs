@@ -497,9 +497,10 @@ public static class FrontDeskBookingRequestEndpoints
               join studio_workflow_publications p on p.id=e.publication_id and p.job_id=e.job_id
               join studio_workflow_submissions s on s.id=p.submission_id
               where e.state='PendingReview' and e.conversation_id is not null and s.kind='Finished' and s.status='Approved'
-                and j.status in ('Ready for Delivery','Delivered','Completed')
+                and j.status in ('Ready for Delivery','Delivered','Completed') and j.workspace_id=any($1)
               order by e.updated_at_utc desc limit 100
               """,c);
+            staged.Parameters.AddWithValue(new CrmAccess(db,user).Workspaces);
             using(var reader=staged.ExecuteReader())while(reader.Read())items.Add(new{
                 conversationId=reader.GetGuid(0),publicationId=reader.GetGuid(1),jobId=reader.GetGuid(2),clientId=reader.GetGuid(3),
                 title=reader.GetString(4),request=new{clientName=reader.GetString(5)},status="ReadyToPublish",publicationUpdate=true});
@@ -512,10 +513,10 @@ public static class FrontDeskBookingRequestEndpoints
             using var q=new NpgsqlCommand("""
               select e.publication_id,j.title,e.state,j.status
               from studio_gallery_exports e join studio_jobs j on j.id=e.job_id
-              where e.client_id=$1 and j.client_id=$1 and e.state in ('PendingReview','Published')
+              where e.client_id=$1 and j.client_id=$1 and e.state in ('PendingReview','Published') and j.workspace_id=any($2)
               order by e.updated_at_utc desc limit 100
               """,c);
-            q.Parameters.AddWithValue(clientId);using var reader=q.ExecuteReader();var items=new List<object>();
+            q.Parameters.AddWithValue(clientId);q.Parameters.AddWithValue(new CrmAccess(db,user).Workspaces);using var reader=q.ExecuteReader();var items=new List<object>();
             while(reader.Read())items.Add(new{id=reader.GetGuid(0),title=reader.GetString(1),state=reader.GetString(2),jobStatus=reader.GetString(3)});
             return Results.Ok(items);
         });
@@ -571,61 +572,27 @@ public static class FrontDeskBookingRequestEndpoints
         group.MapPost("/gallery-access-requests/{conversationId:guid}/publish",async(Guid conversationId,ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration,CancellationToken ct)=>
         {
             if(!Allowed(user,db))return Results.Forbid();
-            Guid? galleryId=null;bool publicationUpdate=false;
-            using(var c=db.OpenConnection())
-            {
-                using(var q=new NpgsqlCommand("select publication_id from studio_gallery_exports where conversation_id=$1 and state='PendingReview'",c))
-                {q.Parameters.AddWithValue(conversationId);if(q.ExecuteScalar() is Guid publication){galleryId=publication;publicationUpdate=true;}}
-                if(galleryId is null)
-                {
-                    using var q=new NpgsqlCommand("select gallery_id from studio_website_gallery_access_requests where conversation_id=$1",c);
-                    q.Parameters.AddWithValue(conversationId);var value=q.ExecuteScalar();
-                    if(value is null)return Results.NotFound();
-                    galleryId=value is DBNull?null:(Guid?)value;
-                }
-            }
+            using var c=db.OpenConnection();
+            var galleryId=WorkflowStore.Scalar(c,null,"""
+                select coalesce(
+                  (select publication_id from studio_gallery_exports where conversation_id=$1),
+                  (select gallery_id from studio_website_gallery_access_requests where conversation_id=$1))
+                """,conversationId) as Guid?;
             if(galleryId is null)return Results.BadRequest(new{error="This request has no linked gallery. Link a gallery in Studio before publishing."});
-            if(!GalleryPushWorker.CanPublish(db,galleryId.Value))return Results.Conflict(new{error="This gallery is no longer approved for this client. Review the current publication in Studio."});
+            var scope=new CrmAccess(db,user);
+            if(WorkflowStore.Scalar(c,null,"""
+                select j.id from studio_gallery_exports e join studio_jobs j on j.id=e.job_id
+                where e.publication_id=$1 and j.workspace_id=any($2)
+                """,galleryId.Value,scope.Workspaces) is not Guid jobId ||
+               !new JobAccessService(db).HasPermission(user,jobId,"ViewAttachments"))return Results.Forbid();
             try
             {
                 using var site=new PublicSiteClient(configuration);
-                await site.Post($"/api/v1/galleries/{galleryId.Value:D}/publish",new{},ct);
-                using var c=db.OpenConnection();
-                if(publicationUpdate)
-                {
-                    using(var q=new NpgsqlCommand("update studio_gallery_exports set state='Published',last_error=null,updated_at_utc=now() where publication_id=$1 and state='PendingReview'",c))
-                    {q.Parameters.AddWithValue(galleryId.Value);q.ExecuteNonQuery();}
-                    using(var q=new NpgsqlCommand("update studio_conversations set is_closed=true where id=$1",c))
-                    {q.Parameters.AddWithValue(conversationId);q.ExecuteNonQuery();}
-                    using(var q=new NpgsqlCommand("update studio_website_gallery_access_requests set reviewed_by=$2,reviewed_at_utc=now() where gallery_id=$1 and reviewed_at_utc is null",c))
-                    {q.Parameters.AddWithValue(galleryId.Value);q.Parameters.AddWithValue(user.FindFirstValue("login_name")??user.Identity?.Name??"Front Desk");q.ExecuteNonQuery();}
-                    using(var q=new NpgsqlCommand("update studio_conversations set is_closed=true where id in (select conversation_id from studio_website_gallery_access_requests where gallery_id=$1)",c))
-                    {q.Parameters.AddWithValue(galleryId.Value);q.ExecuteNonQuery();}
-                }
-                else
-                {
-                    using(var q=new NpgsqlCommand("update studio_website_gallery_access_requests set reviewed_by=$2,reviewed_at_utc=now() where conversation_id=$1",c))
-                    {q.Parameters.AddWithValue(conversationId);q.Parameters.AddWithValue(user.FindFirstValue("login_name")??user.Identity?.Name??"Front Desk");q.ExecuteNonQuery();}
-                    using(var q=new NpgsqlCommand("update studio_gallery_exports set state='Published',last_error=null,updated_at_utc=now() where publication_id=$1 and state='PendingReview'",c))
-                    {q.Parameters.AddWithValue(galleryId.Value);q.ExecuteNonQuery();}
-                    using(var q=new NpgsqlCommand("update studio_conversations set is_closed=true where id in ($1,(select conversation_id from studio_gallery_exports where publication_id=$2))",c))
-                    {q.Parameters.AddWithValue(conversationId);q.Parameters.AddWithValue(galleryId.Value);q.ExecuteNonQuery();}
-                }
-                // The exact same publication can satisfy either initiation path.
-                // Mark only verified client requests associated with this publication.
-                using(var update=new NpgsqlCommand("""
-                  update studio_website_gallery_access_requests
-                  set resolution_status='Published',reviewed_by=$2,reviewed_at_utc=now()
-                  where gallery_id=$1 and client_id=(select client_id from studio_gallery_exports where publication_id=$1)
-                  """,c))
-                {
-                    update.Parameters.AddWithValue(galleryId.Value);
-                    update.Parameters.AddWithValue(user.FindFirstValue("login_name")??user.Identity?.Name??"Front Desk");
-                    update.ExecuteNonQuery();
-                }
+                if(!await GalleryPushWorker.PublishReviewed(db,site,galleryId.Value,Name(user),ct))
+                    return Results.Conflict(new{error="This gallery is no longer approved for this client. Review the current publication in Studio."});
                 return Results.Ok(new{published=true,galleryId});
             }
-            catch(HttpRequestException)
+            catch(Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException && !ct.IsCancellationRequested)
             {
                 return Results.Json(new{error="The Public Site could not publish the gallery. Check that all gallery media is staged, then retry."},statusCode:502);
             }

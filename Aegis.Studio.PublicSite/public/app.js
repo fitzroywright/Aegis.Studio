@@ -1,7 +1,13 @@
+const staffGallery = location.pathname.match(/^\/staff-gallery\/([0-9a-f-]{36})\/$/i)?.[1];
+const staffGrant = staffGallery ? new URLSearchParams(location.hash.slice(1)).get('grant') : null;
+if(staffGrant)history.replaceState(null,'',location.pathname+'#galleries');
+const linkedGallery = new URLSearchParams(location.search).get('gallery');
+if(!staffGallery && /^[0-9a-f-]{36}$/i.test(linkedGallery||''))sessionStorage.setItem('studio-requested-gallery',linkedGallery);
+
 // Hash navigation keeps a single canonical instance of every service interface.
 const pages = [...document.querySelectorAll('[data-page]')];
 function showPage() {
-  const requested = location.hash.slice(1);
+  const requested = staffGallery ? 'galleries' : location.hash.slice(1);
   const active = pages.find(page => page.id === requested)?.id || 'home';
   for (const page of pages) page.hidden = page.id !== active;
   for (const link of document.querySelectorAll('.topbar nav a')) {
@@ -46,14 +52,19 @@ function showAuth(user) {
   $('gallery-title').textContent=user.provider+' · '+(user.email||'Verified identity');
   $('gallery-status').textContent=user.linked?'Loading your published galleries…':
     'Your identity is verified. Connect your Studio Client ID with a one-time proof from Bryan\'s Front Desk.';
-  if(user.linked)void loadClientGalleries();
+  if(user.staffPreview){
+    user.galleryReference=staffGallery;
+    $('sign-out').hidden=true;
+    void openGallery(staffGallery);
+  }else if(user.linked)void loadClientGalleries();
 }
 async function openGallery(reference) {
   const user=state.user;
   const request = Symbol();
   state.galleryRequest = request;
   const current=()=>state.user===user&&user?.galleryReference===reference&&state.galleryRequest===request;
-  const pagePath = `/api/galleries/${reference}?limit=48`;
+  const galleryApi = user.staffPreview ? `/staff-gallery/${reference}/api` : `/api/galleries/${reference}`;
+  const pagePath = galleryApi+'?limit=48';
   $('gallery-status').textContent = 'Loading your private gallery…'; $('gallery-grid').replaceChildren(); state.selected.clear();
   $('submit-selections').hidden=true;
   $('demo-checkout').hidden=true;
@@ -64,6 +75,7 @@ async function openGallery(reference) {
     state.selected = new Set(page.selectedVersions ?? []);
     $('gallery-title').textContent = page.title;
     $('gallery-status').textContent = page.finalDeliveryAvailable ? 'Your finished photographs are ready.' : 'Your proofs are ready. Choose the photographs you love.';
+    if(user.staffPreview)$('gallery-status').textContent='Studio staff preview · Read only';
     if ('demoCheckout' in page && !page.demoCheckout) $('gallery-status').textContent += ' Demo checkout is temporarily unavailable.';
     if (page.expiresAt) {
       const expiry = new Intl.DateTimeFormat(undefined, { dateStyle:'medium', timeStyle:'short', timeZone:'America/Jamaica' });
@@ -73,7 +85,11 @@ async function openGallery(reference) {
     function renderItems(items) {
       for (const item of items) {
         const card = document.createElement('article'); card.className = 'proof';
-        const image = document.createElement('img'); image.alt = item.fileName; image.loading = 'lazy'; image.src = `/api/galleries/${reference}/items/${item.versionId}/thumbnail`;
+        const image = document.createElement('img'); image.alt = item.fileName;
+        image.loading = $('gallery-grid').childElementCount < 3 ? 'eager' : 'lazy';
+        image.src = `${galleryApi}/items/${item.versionId}/thumbnail`;
+        card.append(image); $('gallery-grid').append(card);
+        if(user.staffPreview)continue;
         const select = document.createElement('button'); select.type = 'button'; select.textContent = item.selected ? 'Selected ✓' : 'Choose photo'; select.setAttribute('aria-pressed', String(item.selected));
         if (item.selected) state.selected.add(item.versionId);
         select.onclick = async () => {
@@ -81,7 +97,7 @@ async function openGallery(reference) {
           try { await api(`/api/galleries/${reference}/selections/${item.versionId}`, { method: 'PUT', body: JSON.stringify({ selected }) }); select.setAttribute('aria-pressed', String(selected)); select.textContent = selected ? 'Selected ✓' : 'Choose photo'; if (selected) state.selected.add(item.versionId); else state.selected.delete(item.versionId); state.selectionKey = crypto.randomUUID(); $('submit-selections').hidden = state.selected.size === 0; }
           catch (error) { $('gallery-status').textContent = error.message; } finally { select.disabled = false; }
         };
-        card.append(image, select); $('gallery-grid').append(card);
+        card.append(select);
         const purchased = page.demoCheckout?.purchasedVersions.includes(item.versionId);
         if (addToCart && page.demoCheckout.eligibleVersions.includes(item.versionId) && !purchased) {
           const add = document.createElement('input'); add.type='checkbox';
@@ -114,8 +130,8 @@ async function openGallery(reference) {
     };
   } catch {
     if(!current())return;
-    $('gallery-status').textContent='This gallery could not be loaded. Please try again.';
-    $('retry-gallery-list').hidden=false;
+    $('gallery-status').textContent=user.staffPreview?'This preview is unavailable. Open a new staff preview from Studio.':'This gallery could not be loaded. Please try again.';
+    $('retry-gallery-list').hidden=Boolean(user.staffPreview);
   }
 }
 function configureDemoCheckout(reference, checkout, current) {
@@ -234,10 +250,19 @@ async function loadClientGalleries(){
       retry.hidden=false;
       return;
     }
-    const selected=items.find(item=>item.reference===user.galleryReference)||items[0];
-    user.galleryReference=select.value=selected.reference;
+    const requested=sessionStorage.getItem('studio-requested-gallery');
+    sessionStorage.removeItem('studio-requested-gallery');
+    const selected=items.find(item=>item.reference===(requested||user.galleryReference));
+    if(requested&&!selected){
+      select.selectedIndex=-1;
+      picker.hidden=false;
+      status.textContent='This gallery is unavailable for your account. Choose another gallery below.';
+      return;
+    }
+    const available=selected||items[0];
+    user.galleryReference=select.value=available.reference;
     picker.hidden=items.length<2;
-    await openGallery(selected.reference);
+    await openGallery(available.reference);
   }catch{
     if(state.user!==user)return;
     status.textContent='Your galleries could not be loaded. Please try again.';
@@ -267,6 +292,22 @@ document.getElementById('gallery-request-form').addEventListener('submit',async 
   }catch(error){result.textContent='Request could not be confirmed: '+error.message+'. Retry without changing the details.';}
   finally{button.disabled=false;}
 });
+async function startStaffPreview(){
+  for(const link of document.querySelectorAll('.topbar a[href^="#"]:not(.skip-link), footer a[href^="#"]'))
+    link.href='/'+link.hash;
+  document.querySelector('.gallery-request').hidden=true;
+  try{
+    if(staffGrant)await api(location.pathname+'authorize',{method:'POST',body:JSON.stringify({token:staffGrant}),signal:AbortSignal.timeout(15000)});
+    showAuth({name:'Staff',provider:'Studio',linked:true,staffPreview:true});
+  }catch{
+    $('signed-out').hidden=true;
+    $('signed-in').hidden=false;
+    $('sign-out').hidden=true;
+    $('client-link-form').hidden=true;
+    $('gallery-status').textContent='This preview is unavailable. Open a new staff preview from Studio.';
+  }
+}
+
 let intakeCsrf='';
 try{intakeCsrf=(await api('/api/intake-session')).csrf;}catch{}
 const bookingForm=$('booking-form');
@@ -372,8 +413,12 @@ $('booking-form').addEventListener('submit',async event=>{
 });
 $('track-form').addEventListener('submit', async event => { event.preventDefault(); const reference = new FormData(event.currentTarget).get('reference').trim(); try { const result = await api(`/api/bookings/${encodeURIComponent(reference)}`,{headers:{'X-Intake-Token':JSON.parse(sessionStorage.getItem('intake-receipt')||'{}').accessToken||''}}); $('track-result').textContent = `Receipt: ${result.receiptStatus} · Studio: ${result.importStatus} · Review: ${result.reviewStatus||'Awaiting review'}`; } catch (error) { $('track-result').textContent = error.message; } });
 $('submit-selections').addEventListener('click', async () => { const button = $('submit-selections'); button.disabled = true; try { const result = await api(`/api/galleries/${state.user.galleryReference}/selections/submit`, { method: 'POST', headers: { 'Idempotency-Key': state.selectionKey }, body: '{}' }); $('selection-result').textContent = `${result.versionIds.length} favourite(s) saved; awaiting Studio import.`; state.selectionKey = crypto.randomUUID(); } catch (error) { $('selection-result').textContent = error.message; } finally { button.disabled = false; } });
-try { const session=await api('/api/session');showAuth(session.user); }
-catch { /* Booking and gallery-request forms remain visible if sign-in is unavailable. */ }
+if(staffGallery){
+  await startStaffPreview();
+}else{
+  try { const session=await api('/api/session');showAuth(session.user); }
+  catch { /* Booking and gallery-request forms remain visible if sign-in is unavailable. */ }
+}
 
 
 

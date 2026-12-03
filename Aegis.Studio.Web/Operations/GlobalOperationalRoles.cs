@@ -594,9 +594,10 @@ public static class GlobalOperationalRoleEndpoints
             catch(PostgresException exception)when(exception.SqlState==PostgresErrorCodes.UniqueViolation){return Results.Conflict(new {error="An access role with this name already exists."});}
         }
 
-        app.MapGet("/api/security/global-role-me", (ClaimsPrincipal user) => Results.Ok(new
+        app.MapGet("/api/security/global-role-me", (ClaimsPrincipal user,StudioDatabase database) => Results.Ok(new
         {
             roles = roles.GetDirectRoleKeysAsync(GetUserName(user)).GetAwaiter().GetResult(),
+            frontDesk = FrontDesk.FrontDeskClientGalleries.CanUse(user,database),
             permissions = roles.GetEffectivePermissions(GetUserName(user))
         })).RequireAuthorization();
     }

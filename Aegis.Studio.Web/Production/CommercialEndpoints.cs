@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Aegis.Studio.Web.Crm;
+using Aegis.Studio.Web.FrontDesk;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Workflow;
@@ -33,10 +35,17 @@ public static class CommercialEndpoints
         app.MapGet("/api/jobs/{jobId:guid}/media/publications", (Guid jobId, ClaimsPrincipal user, JobAccessService access, StudioDatabase database) =>
         {
             if (!access.HasPermission(user, jobId, "ViewJob")) return Results.Forbid();
+            bool canViewPhotos=access.HasPermission(user,jobId,"ViewAttachments");
+            Guid[] inspectWorkspaces=canViewPhotos && FrontDeskClientGalleries.CanUse(user,database)
+                ? new CrmAccess(database,user).Workspaces : [];
             using var c = database.OpenConnection(); using var q = Command(c, null, """
                 select coalesce(jsonb_agg(row),'[]')::text from (
                   select p.id,p.submission_id as "submissionId",p.provider,p.actor,p.created_at_utc as "createdAtUtc",
                     coalesce(e.state,'Pending') as state,
+                    case when j.workspace_id=any($3) and e.client_id=j.client_id
+                      and s.kind='Finished' and s.status='Approved'
+                      and j.status in ('Ready for Delivery','Delivered','Completed')
+                      and e.state in ('PendingReview','Published') then j.client_id end as "previewClientId",
                     p.submission_id=(select latest.id from studio_workflow_submissions latest
                       where latest.job_id=p.job_id and latest.kind='Finished' and latest.status='Approved'
                       order by latest.revision desc limit 1) as "isCurrent",
@@ -52,7 +61,7 @@ public static class CommercialEndpoints
                   left join studio_gallery_exports e on e.publication_id=p.id and e.job_id=p.job_id
                   where p.job_id=$1 order by p.created_at_utc desc,p.id desc
                 ) row
-                """, jobId, access.HasPermission(user, jobId, "ViewAttachments"));
+                """, jobId, canViewPhotos, inspectWorkspaces);
             return Results.Content((string)q.ExecuteScalar()!, "application/json");
         }).RequireAuthorization();
         app.MapPost("/api/jobs/{jobId:guid}/media/publication",(Guid jobId,WorkflowCommand request,ClaimsPrincipal user,WorkflowStore workflow)=>Run(()=>

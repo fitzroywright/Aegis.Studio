@@ -24,6 +24,7 @@
   <ItemGroup>
     <None Update="Media/raw_preview.py;Media/raw-preview-requirements.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Demo/portrait-catalogue.json" />
+    <EmbeddedResource Include="Demo/mock-gallery/*.png" LogicalName="Demo.Gallery.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../Aegis.Studio.PublicSite/public/assets/photography/family-portrait.webp;../Aegis.Studio.PublicSite/public/assets/photography/wedding-hero.webp;../Aegis.Studio.PublicSite/public/assets/photography/client-portrait.webp"
                       LogicalName="Demo.Booking.%(Filename)%(Extension)" />
     <Content Include="Demo/Prepare-Kratos-Demo-Photo-Library.sh" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
