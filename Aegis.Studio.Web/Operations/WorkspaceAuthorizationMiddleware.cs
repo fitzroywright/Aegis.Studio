@@ -53,8 +53,11 @@ public sealed class WorkspaceAuthorizationMiddleware
         await next(context);
     }
 
-    private static bool RequiresGlobalAdministrator(string path, string method)
+    internal static bool RequiresGlobalAdministrator(string path, string method)
     {
+        // This authenticated endpoint returns only the caller's own effective roles.
+        if (HttpMethods.IsGet(method) && path.Equals(GlobalOperationalRoleEndpoints.CurrentRolesPath, StringComparison.OrdinalIgnoreCase))
+            return false;
         if (path.StartsWith("/api/security", StringComparison.OrdinalIgnoreCase)) return true;
         if (path.StartsWith("/api/workflows", StringComparison.OrdinalIgnoreCase)) return true;
         if (path.StartsWith("/api/admin/", StringComparison.OrdinalIgnoreCase)) return true;

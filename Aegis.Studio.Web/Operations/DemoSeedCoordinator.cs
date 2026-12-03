@@ -1,4 +1,7 @@
+using Aegis.Studio.Web.Authentication;
 using Aegis.Studio.Web.Persistence;
+using Common.Security.Abstractions;
+using Common.Security.Authenticators;
 using Common.Storage;
 using Npgsql;
 using Aegis.Studio.Web.Workflow;
@@ -28,18 +31,20 @@ public sealed class DemoSeedCoordinator
     private readonly ILogger<DemoSeedCoordinator> logger;
     private readonly IConfiguration configuration;
     private readonly IWebHostEnvironment environment;
+    private readonly IAccountStore accounts;
     private readonly object gate = new();
     private Guid? activeRunId;
     private Task? activeTask;
     private bool schemaReady;
 
-    public DemoSeedCoordinator(StudioDatabase database, IFileStorage storage, ILogger<DemoSeedCoordinator> logger, IConfiguration configuration, IWebHostEnvironment environment)
+    public DemoSeedCoordinator(StudioDatabase database, IFileStorage storage, ILogger<DemoSeedCoordinator> logger, IConfiguration configuration, IWebHostEnvironment environment, IAccountStore accounts)
     {
         this.database = database;
         this.storage = storage;
         this.logger = logger;
         this.configuration = configuration;
         this.environment = environment;
+        this.accounts = accounts;
     }
 
     public DemoSeedRunStatus Start(string login)
@@ -141,6 +146,13 @@ public sealed class DemoSeedCoordinator
         try
         {
             DemoDataExpansion.PreparePhotos(progress => Write(new DemoSeedRunStatus(id,"Running",progress.Percent,progress.Stage,progress.Current,progress.Total,progress.Message,started,DateTimeOffset.UtcNow)));
+            var mock = StudioAuthenticationProvider.ReadMockOptions(configuration.GetSection("MockAuthentication"),
+                environment.EnvironmentName, "Aegis.Studio");
+            bool mockEnabled = MockEnvironmentPolicy.IsPermitted(mock.Enabled, mock.EnvironmentName, mock.IsolationConfirmed);
+            string provider = StudioAuthenticationProvider.Resolve(configuration, mockEnabled,
+                configuration.GetValue<bool>("Authentication:Entra:Enabled"));
+            DemoStaffAuthentication.EnsureSeedAccounts(mock, provider, accounts, login);
+
             using var maintenance = DemoMaintenance.EnterReset(database);
             {
                 Write(new DemoSeedRunStatus(id,"Running",0,"Resetting",0,0,

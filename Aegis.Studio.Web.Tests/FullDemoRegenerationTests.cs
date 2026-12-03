@@ -1,8 +1,14 @@
 using System.Reflection;
 using System.Security.Claims;
+using Aegis.Studio.Web.Authentication;
+using Aegis.Studio.Web.Crm;
+using Aegis.Studio.Web.FrontDesk;
 using Aegis.Studio.Web.Galleries;
 using Aegis.Studio.Web.Operations;
+using Aegis.Studio.Web.Production;
 using Aegis.Studio.Web.Workflow;
+using Common.Security.Integration;
+using Common.Security.Abstractions;
 using Common.Storage;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -24,7 +30,8 @@ public class FullDemoRegenerationTests
     {
         using var ctx=new IntegratedWorkflowTests.WorkflowContext();
         var coordinator=new DemoSeedCoordinator(ctx.Database,new LocalFileStorage(ctx.Root),
-            NullLogger<DemoSeedCoordinator>.Instance,new ConfigurationBuilder().Build(),new TestEnvironment(ctx.Root));
+            NullLogger<DemoSeedCoordinator>.Instance,new ConfigurationBuilder().Build(),new TestEnvironment(ctx.Root),
+            new RelationalAccountStore(ctx.Database.OpenConnection, "Aegis.Studio"));
         Assert.Null(coordinator.Current);
         Guid id=Guid.NewGuid();
         Sql(ctx.Connection,"""
@@ -99,12 +106,78 @@ public class FullDemoRegenerationTests
             var configuration=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{{"Storage:FactoryResetExclusiveRoot","true"}}).Build();
             if(tracked)
             {
-                var coordinator=new DemoSeedCoordinator(ctx.Database,storage,NullLogger<DemoSeedCoordinator>.Instance,configuration,new TestEnvironment(ctx.Root));
-                var run=coordinator.Start("Admin");Assert.False(run.Completed);
-                Assert.Throws<InvalidOperationException>(()=>coordinator.Start("Admin"));
-                var deadline=DateTime.UtcNow.AddMinutes(5);
-                do{await Task.Delay(100);run=coordinator.Get(run.RunId)!;}while(!run.Completed&&!run.Failed&&DateTime.UtcNow<deadline);
-                Assert.True(run.Completed,run.Message);Assert.Equal(100,run.Percent);
+                // Model a deployed database whose Front Desk role predates CRM.
+                Sql(ctx.Connection, """
+                    delete from studio_global_operational_role_permissions p using studio_global_operational_roles r
+                    where p.role_id=r.id and r.name='Front Desk' and p.permission_key like 'studio.crm.%'
+                    """);
+                var roles = new GlobalOperationalRoleStore(ctx.Database);
+                var frontDeskRole = roles.GetRoles().Single(r => r.Name == StudioRoleNames.FrontDesk);
+                roles.SaveMember(frontDeskRole.Id, new("kept.frontdesk", "Existing Front Desk"));
+                var accounts = new RelationalAccountStore(ctx.Database.OpenConnection, "Aegis.Studio");
+                accounts.EnsureSchema();
+                configuration["MockAuthentication:Enabled"] = "true";
+                configuration["MockAuthentication:IsolationConfirmed"] = "true";
+                var coordinator = new DemoSeedCoordinator(ctx.Database, storage, NullLogger<DemoSeedCoordinator>.Instance,
+                    configuration, new TestEnvironment(ctx.Root) { EnvironmentName = "Demo" }, accounts);
+                var mock = StudioAuthenticationProvider.ReadMockOptions(configuration.GetSection("MockAuthentication"), "Demo", "Aegis.Studio");
+                var accountIds = new Dictionary<string, string>();
+                var subjects = new Dictionary<string, string>();
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    var run = coordinator.Start("studio.admin");
+                    Assert.False(run.Completed);
+                    Assert.Throws<InvalidOperationException>(() => coordinator.Start("studio.admin"));
+                    var deadline = DateTime.UtcNow.AddMinutes(5);
+                    do { await Task.Delay(100); run = coordinator.Get(run.RunId)!; }
+                    while (!run.Completed && !run.Failed && DateTime.UtcNow < deadline);
+                    Assert.True(run.Completed, run.Message);
+                    Assert.Equal(100, run.Percent);
+
+                    foreach (string login in new[] { "demo.frontdesk", "demo.production" })
+                    {
+                        var account = Assert.Single(accounts.List(), a => a.LoginName == login);
+                        Assert.Equal(SecurityAccountStatus.Active, account.Status);
+                        var identity = DemoStaffAuthentication.Authenticate(mock, accounts, login).Identity!;
+                        Assert.Equal(login, identity.LoginName);
+                        Assert.Equal(accountIds.GetValueOrDefault(login, account.Id), account.Id);
+                        Assert.Equal(subjects.GetValueOrDefault(login, identity.Key.SubjectId), identity.Key.SubjectId);
+                        accountIds[login] = account.Id;
+                        subjects[login] = identity.Key.SubjectId;
+                    }
+                    Assert.False(roles.HasPermission(Staff("kept.frontdesk"), CrmPermissions.View));
+                    Assert.True(roles.HasPermission(Staff("demo.frontdesk"), CrmPermissions.View));
+                    Assert.True(roles.HasRole(Staff("studio.admin"), StudioRoleNames.Administrator));
+                    Assert.True(roles.HasRole(Staff("demo.production"), StudioRoleNames.ProductionManager));
+                    var access = new JobAccessService(ctx.Database);
+                    foreach (var (jobNumber, status) in new[] { (202, "Preparing"), (201, "Awaiting Approval"),
+                        (107, "Preparing"), (103, "Awaiting Approval") })
+                    {
+                        var jobId = DemoDataExpansion.Id(41, jobNumber);
+                        var clientId = (Guid)WorkflowStore.Scalar(ctx.Connection, null,
+                            "select client_id from studio_jobs where id=$1", jobId)!;
+                        var gallery = Assert.Single(FrontDeskClientGalleries.Read(ctx.Database, Staff("demo.frontdesk"), access, clientId),
+                            g => g.JobId == jobId && g.Status == status && g.HasPublication == (status == "Preparing"));
+                        Assert.True(gallery.PhotoCount >= 3);
+                        if (!gallery.HasPublication)
+                            Assert.True(access.HasPermission(Staff("demo.production"), jobId, "EditJob"));
+                    }
+                }
+
+                var workspaceId = DemoDataExpansion.Id(1, 2);
+                Sql(ctx.Connection, """
+                    update studio_workspace_members set is_active=false,access_workspace=false,can_view=false,view_attachments=false
+                    where workspace_id=$1 and user_name='demo.frontdesk'
+                    """, workspaceId);
+                var failure = Assert.Throws<InvalidOperationException>(() => DemoClientGalleries.Validate(ctx.Database, null));
+                Assert.Contains("job workspace access", failure.Message);
+                using (var transaction = ctx.Connection.BeginTransaction())
+                {
+                    DemoClientGalleries.EnsureFrontDeskAccess(ctx.Connection, transaction);
+                    transaction.Commit();
+                }
+                Assert.True(new WorkspaceAccessService(ctx.Database).HasPermission(Staff("demo.frontdesk"), workspaceId, "ViewAttachments"));
+                DemoClientGalleries.Validate(ctx.Database, null);
             }
             else
             {
@@ -112,6 +185,14 @@ public class FullDemoRegenerationTests
                 await (Task<object>)factory.GetMethod("ExecuteAsync",BindingFlags.Static|BindingFlags.NonPublic)!
                     .Invoke(null,[ctx.Database,storage,configuration,new TestEnvironment(ctx.Root),"Admin",CancellationToken.None])!;
             }
+            var bundleJob = DemoDataExpansion.Id(41, 101);
+            var bundle = DemoDataExpansion.Id(149, 14);
+            Sql(ctx.Connection, """
+                insert into studio_job_catalog_agreements(id,job_id,catalog_item_id,quantity) values($1,$2,$3,1)
+                """, Guid.NewGuid(), bundleJob, bundle);
+            var services = JobGraphStore.Services(ctx.Connection, null, bundleJob);
+            Assert.All(new[] { 10, 12, 13, 14, 15 },
+                item => Assert.Contains(DemoDataExpansion.Id(149, item), services));
             Assert.False(File.Exists(Path.Combine(ctx.Root,"old-demo.txt")));
             Assert.Equal("preserved",Scalar(ctx.Connection,"select value from studio_state where key='provider-contract'"));
             Assert.Equal(8,Scalar(ctx.Connection,"select count(*)::int from studio_commercial_templates where kind='Job'"));
@@ -178,6 +259,9 @@ public class FullDemoRegenerationTests
         }
         finally{Environment.SetEnvironmentVariable("AEGIS_STUDIO_DEMO_PHOTOS",previousPhotoRoot);if(Directory.Exists(photoRoot))Directory.Delete(photoRoot,true);}
     }
+    private static ClaimsPrincipal Staff(string login) =>
+        new(new ClaimsIdentity([new Claim("login_name", login)], "Demo"));
+
     private class TestEnvironment(string root):IWebHostEnvironment
     {
         public string ApplicationName{get;set;}="Tests";public string EnvironmentName{get;set;}="Test";

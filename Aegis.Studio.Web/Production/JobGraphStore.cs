@@ -34,7 +34,7 @@ public sealed class JobGraphStore(StudioDatabase database)
               where sale.reference_type='StudioJob' and sale.reference_id=$1::text and sale.status=2
                 and l.quantity>coalesce((select sum(r.quantity) from studio_pos_refund_lines r where r.sale_line_id=l.id),0)
             ) select catalog_item_id from selected
-              union select (component->>'catalogItemId')::uuid from selected s join studio_pos_catalog p on p.id=s.catalog_item_id
+              union select coalesce(component->>'CatalogItemId', component->>'catalogItemId')::uuid from selected s join studio_pos_catalog p on p.id=s.catalog_item_id
               cross join lateral jsonb_array_elements(p.bundle) component
             """, job);
         using var r = q.ExecuteReader(); var result = new HashSet<Guid>(); while (r.Read()) result.Add(r.GetGuid(0)); return result;

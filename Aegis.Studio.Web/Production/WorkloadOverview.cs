@@ -89,8 +89,8 @@ public static class WorkloadOverview
             var components = new Dictionary<Guid, Guid[]>();
             using (var r = bundles.ExecuteReader()) while (r.Read())
             {
-                using var bundle = JsonDocument.Parse(r.GetString(1));
-                components[r.GetGuid(0)] = bundle.RootElement.EnumerateArray().Select(x => x.GetProperty("catalogItemId").GetGuid()).ToArray();
+                var bundle = JsonSerializer.Deserialize<BundleComponent[]>(r.GetString(1), Json)!;
+                components[r.GetGuid(0)] = bundle.Select(component => component.CatalogItemId).ToArray();
             }
             var byJob = activities.ToLookup(a => a.GetProperty("jobId").GetGuid());
             foreach (var entry in data.GetProperty("graphs").EnumerateArray())

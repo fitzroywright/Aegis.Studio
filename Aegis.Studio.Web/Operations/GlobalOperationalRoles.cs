@@ -53,6 +53,13 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
         SupportedPermissions.UnionWith(Aegis.Studio.Web.Finance.FinancialPermissions.All);
     }
 
+    internal static readonly string[] FrontDeskCrmPermissions =
+    [
+        Crm.CrmPermissions.View, Crm.CrmPermissions.Create, Crm.CrmPermissions.Edit,
+        Crm.CrmPermissions.Communications, Crm.CrmPermissions.Send, Crm.CrmPermissions.Tasks,
+        Crm.CrmPermissions.Financials
+    ];
+
     private static readonly Guid UserRoleId = Guid.Parse("f40f8c48-233b-49f4-a1d3-5ba85d6fc002");
     private static readonly Guid FrontDeskRoleId = Guid.Parse("f40f8c48-233b-49f4-a1d3-5ba85d6fc001");
     private static readonly Guid AdministratorRoleId = Guid.Parse("f40f8c48-233b-49f4-a1d3-5ba85d6fc003");
@@ -132,9 +139,8 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
         SeedPermission(FinanceManagerRoleId, StudioPermissions.Billing);
         SeedPermission(ProductionManagerRoleId, StudioPermissions.AddClientAttachments);
         SeedPermission(UserRoleId, StudioPermissions.Access);
-        foreach (var permission in new[] { Aegis.Studio.Web.Crm.CrmPermissions.View, Aegis.Studio.Web.Crm.CrmPermissions.Create, Aegis.Studio.Web.Crm.CrmPermissions.Edit, Aegis.Studio.Web.Crm.CrmPermissions.Communications, Aegis.Studio.Web.Crm.CrmPermissions.Send, Aegis.Studio.Web.Crm.CrmPermissions.Tasks })
+        foreach (string permission in FrontDeskCrmPermissions)
             SeedPermission(FrontDeskRoleId, permission);
-        SeedPermission(FrontDeskRoleId, Aegis.Studio.Web.Crm.CrmPermissions.Financials);
         SeedPermission(FinanceManagerRoleId, Aegis.Studio.Web.Crm.CrmPermissions.View);
         SeedPermission(FinanceManagerRoleId, Aegis.Studio.Web.Crm.CrmPermissions.Financials);
         foreach (string permission in new[]
@@ -540,6 +546,8 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
 
 public static class GlobalOperationalRoleEndpoints
 {
+    internal const string CurrentRolesPath = "/api/security/global-role-me";
+
     public static void MapGlobalOperationalRoles(this WebApplication app)
     {
         GlobalOperationalRoleStore roles = new(app.Services.GetRequiredService<StudioDatabase>());
@@ -594,7 +602,7 @@ public static class GlobalOperationalRoleEndpoints
             catch(PostgresException exception)when(exception.SqlState==PostgresErrorCodes.UniqueViolation){return Results.Conflict(new {error="An access role with this name already exists."});}
         }
 
-        app.MapGet("/api/security/global-role-me", (ClaimsPrincipal user,StudioDatabase database) => Results.Ok(new
+        app.MapGet(CurrentRolesPath, (ClaimsPrincipal user,StudioDatabase database) => Results.Ok(new
         {
             roles = roles.GetDirectRoleKeysAsync(GetUserName(user)).GetAwaiter().GetResult(),
             frontDesk = FrontDesk.FrontDeskClientGalleries.CanUse(user,database),

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Aegis.Studio.Web.Crm;
 using Aegis.Studio.Web.FrontDesk;
 using Aegis.Studio.Web.Intake;
 using Aegis.Studio.Web.Persistence;
@@ -13,7 +14,9 @@ namespace Aegis.Studio.Web.Operations;
 internal static class DemoClientGalleries
 {
     private const string Actor = "Demo gallery seed";
-    private const string FrontDeskUser = "demo.frontdesk";
+    internal const string FrontDeskUser = "demo.frontdesk";
+    internal const string ReviewerUser = "demo.production";
+    private static readonly Guid FrontDeskCrmRoleId = Guid.Parse("7a7d221b-8672-4cd6-85b3-4db86d05b132");
     private const int LiveJobNumber = 202;
     private const int ProofCount = 3;
     private static readonly (int JobNumber, bool Approved)[] Scenarios = [(LiveJobNumber, true), (201, false), (107, true), (103, false)];
@@ -59,6 +62,13 @@ internal static class DemoClientGalleries
             {
                 WorkflowStore.SetStage(c, tx, job, "Awaiting Approval");
                 WorkflowStore.CreateSubmission(c, tx, job, "Finished", Actor);
+                // Workflow writes also pass the job edit check in workspace authorization.
+                WorkflowStore.Sql(c, tx, """
+                    insert into studio_job_members(job_id,user_name,display_name,is_active,access_job,view_job,edit_job,created_at_utc,updated_at_utc)
+                    values($1,$2,'Demo Production Manager',true,true,true,true,now(),now())
+                    on conflict(job_id,user_name) do update set
+                        is_active=true,access_job=true,view_job=true,edit_job=true,updated_at_utc=now()
+                    """, job, ReviewerUser);
                 continue;
             }
             WorkflowStore.Sql(c,tx,"""
@@ -71,33 +81,69 @@ internal static class DemoClientGalleries
                 values($1,$2,$3,$4,'DemoSynthetic',$5)
                 """,Guid.NewGuid(),job,submission,"Synthetic demo proofs",Actor);
         }
+        EnsureFrontDeskAccess(c, tx);
+        tx.Commit();
+    }
+
+    internal static void EnsureFrontDeskAccess(Npgsql.NpgsqlConnection c, Npgsql.NpgsqlTransaction tx)
+    {
         WorkflowStore.Sql(c, tx, """
             insert into studio_workspace_members(workspace_id,user_name,display_name,is_active,access_workspace,can_view,view_attachments,created_at_utc,updated_at_utc)
             select distinct scope.workspace_id,$1,'Demo Front Desk',true,true,true,true,now(),now()
             from studio_jobs j join studio_clients c on c.id=j.client_id
             cross join lateral (values(j.workspace_id),(c.primary_workspace_id)) scope(workspace_id)
             where j.id=any($2) and scope.workspace_id is not null
-            on conflict(workspace_id,user_name) do nothing
+            on conflict(workspace_id,user_name) do update set
+                is_active=true,access_workspace=true,can_view=true,view_attachments=true,updated_at_utc=now()
             """, FrontDeskUser, Scenarios.Select(s => DemoDataExpansion.Id(41, s.JobNumber)).ToArray());
-        tx.Commit();
+
+        // Older databases retain the shared Front Desk definition across demo resets.
+        // Give the demo login its CRM permissions without editing the shared role.
+        WorkflowStore.Sql(c, tx, """
+            insert into studio_global_operational_roles(id,name,description,is_active,created_at_utc,updated_at_utc)
+            values($1,'Demo Front Desk CRM','CRM permissions for the seeded Front Desk demo login.',true,now(),now())
+            on conflict(id) do nothing
+            """, FrontDeskCrmRoleId);
+        if (WorkflowStore.Exists(c, tx, """
+            select exists(select 1 from studio_global_operational_role_members where role_id=$1 and lower(user_name)<>$2)
+                or exists(select 1 from studio_directory_group_roles where role_id=$1)
+            """, FrontDeskCrmRoleId, FrontDeskUser))
+            throw new InvalidOperationException("The demo CRM role is assigned outside Demo Front Desk. Review its memberships before recreating the demo.");
+
+        WorkflowStore.Sql(c, tx, """
+            insert into studio_global_operational_role_permissions(role_id,permission_key)
+            select $1,unnest($2::text[]) on conflict do nothing
+            """, FrontDeskCrmRoleId, GlobalOperationalRoleStore.FrontDeskCrmPermissions);
+        WorkflowStore.Sql(c, tx, """
+            insert into studio_global_operational_role_members(role_id,user_name,display_name,is_active,created_at_utc,updated_at_utc)
+            values($1,$2,'Demo Front Desk',true,now(),now())
+            on conflict(role_id,user_name) do update set is_active=true,updated_at_utc=now()
+            """, FrontDeskCrmRoleId, FrontDeskUser);
     }
 
     internal static void Validate(StudioDatabase database, Action<DemoSeedProgress>? report)
     {
         report?.Invoke(new(99, "Validating client galleries", 0, Scenarios.Length, "Checking approval and Front Desk access for the seeded galleries."));
         var frontDesk = DemoStaff(FrontDeskUser);
-        var reviewer = DemoStaff("demo.production");
+        var reviewer = DemoStaff(ReviewerUser);
         var access = new JobAccessService(database);
-        if (!new GlobalOperationalRoleStore(database).HasRole(reviewer, StudioRoleNames.ProductionManager))
-            throw new InvalidOperationException("The demo Production Manager cannot review finished work.");
+        var roles = new GlobalOperationalRoleStore(database);
+        if (!roles.HasRole(frontDesk, StudioRoleNames.FrontDesk))
+            throw new InvalidOperationException("Demo Front Desk is missing the global Front Desk role.");
+        if (!FrontDeskBookingRequestEndpoints.Allowed(frontDesk, database) || !roles.HasPermission(frontDesk, CrmPermissions.View))
+            throw new InvalidOperationException("Demo Front Desk is missing global Front Desk permissions. Check View All Jobs, Billing and CRM View.");
+        if (!roles.HasRole(reviewer, StudioRoleNames.ProductionManager))
+            throw new InvalidOperationException("Demo Production Manager is missing the global Production Manager role.");
+        var scope = new CrmAccess(database, frontDesk);
 
         using var c = database.OpenConnection();
         foreach (var (jobNumber, approved) in Scenarios)
         {
             Guid job = DemoDataExpansion.Id(41, jobNumber);
             using var q = WorkflowStore.Command(c, null, """
-                select j.title,j.client_id,j.status,s.id,p.id
+                select j.title,c.id,j.status,s.id,p.id,j.workspace_id,c.primary_workspace_id
                 from studio_jobs j
+                left join studio_clients c on c.id=j.client_id
                 join lateral (
                     select id,status from studio_workflow_submissions
                     where job_id=j.id and kind='Finished' order by revision desc limit 1
@@ -115,13 +161,22 @@ internal static class DemoClientGalleries
             string stage = r.GetString(2);
             Guid submission = r.GetGuid(3);
             Guid? publication = r.IsDBNull(4) ? null : r.GetGuid(4);
+            Guid? jobWorkspace = r.IsDBNull(5) ? null : r.GetGuid(5);
+            Guid? clientWorkspace = r.IsDBNull(6) ? null : r.GetGuid(6);
             r.Close();
 
             bool validStage = approved ? stage is "Ready for Delivery" or "Delivered" or "Completed" : stage == "Awaiting Approval";
             if (!validStage || approved != publication.HasValue)
                 throw new InvalidOperationException($"Demo job '{title}' has an inconsistent approval or publication state.");
-            if (!approved && !access.HasPermission(reviewer, job, "ViewJob"))
-                throw new InvalidOperationException($"The demo Production Manager cannot open '{title}' to approve it.");
+            if (!approved && access.GetPermissions(reviewer, job) is not { AccessJob: true, ViewJob: true, EditJob: true })
+                throw new InvalidOperationException($"Demo Production Manager is missing job access, view or edit permissions for '{title}'.");
+
+            if (jobWorkspace is null || !scope.Workspaces.Contains(jobWorkspace.Value))
+                throw new InvalidOperationException($"Demo Front Desk is missing job workspace access for '{title}' ({jobWorkspace}).");
+            if (clientWorkspace is Guid primary && !scope.Workspaces.Contains(primary))
+                throw new InvalidOperationException($"Demo Front Desk is missing client workspace access for '{title}' ({primary}).");
+            if (access.GetPermissions(frontDesk, job) is not { AccessJob: true, ViewJob: true, ViewAttachments: true })
+                throw new InvalidOperationException($"Demo Front Desk is missing job access, view or attachment permissions for '{title}'.");
 
             FrontDeskClientGalleries.Gallery? gallery;
             try
@@ -130,7 +185,7 @@ internal static class DemoClientGalleries
             }
             catch (Exception error) when (error is UnauthorizedAccessException or KeyNotFoundException)
             {
-                throw new InvalidOperationException($"Demo Front Desk cannot open the client for '{title}'.", error);
+                throw new InvalidOperationException($"Demo Front Desk client access failed for '{title}' (client {client:D}, job {job:D}): {error.GetType().Name}.", error);
             }
             if (gallery is null || gallery.JobId != job || gallery.HasPublication != approved ||
                 gallery.Status != (approved ? "Preparing" : "Awaiting Approval") ||

@@ -6,6 +6,17 @@ namespace Aegis.Studio.Web.Tests;
 public sealed class SensitiveRouteAuthorizationTests
 {
     [Theory]
+    [InlineData("GET", "/api/security/global-role-me", false)]
+    [InlineData("POST", "/api/security/global-role-me", true)]
+    [InlineData("GET", "/api/security/global-role-me/other", true)]
+    [InlineData("GET", "/api/security/global-roles", true)]
+    [InlineData("PUT", "/api/security/global-roles/some-role/members/some-user", true)]
+    public void OnlyTheCallersRoleLookupIsAvailableToStaff(string method, string path, bool requiresAdministrator)
+    {
+        Assert.Equal(requiresAdministrator, WorkspaceAuthorizationMiddleware.RequiresGlobalAdministrator(path, method));
+    }
+
+    [Theory]
     [InlineData("GET", null, "ViewPosTransactions")]
     [InlineData("POST", "complete", "UsePos")]
     [InlineData("POST", "void", "RefundVoidPos")]

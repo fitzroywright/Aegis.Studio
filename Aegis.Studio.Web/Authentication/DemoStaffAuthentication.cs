@@ -46,6 +46,35 @@ public static class DemoStaffAuthentication
         return new MockAuthenticator(managed).Authenticate(loginName, string.Empty);
     }
 
+    internal static void EnsureSeedAccounts(MockAuthenticationOptions options, string provider, IAccountStore accounts, string actorId)
+    {
+        bool canEnroll = CanManage(options, provider);
+        var existing = accounts.List();
+        foreach (var (login, display) in new[]
+        {
+            (DemoClientGalleries.FrontDeskUser, "Demo Front Desk"),
+            (DemoClientGalleries.ReviewerUser, "Demo Production Manager")
+        })
+        {
+            var account = existing.SingleOrDefault(a => string.Equals(a.LoginName, login, StringComparison.OrdinalIgnoreCase));
+            var configured = options.Identities.SingleOrDefault(i => string.Equals(i.LoginName, login, StringComparison.OrdinalIgnoreCase));
+            if (account is null)
+            {
+                if (canEnroll)
+                    CreateAccount(options, accounts, login, display, configured?.SubjectId, SecurityAccountStatus.Active, actorId);
+                continue;
+            }
+
+            var identities = accounts.GetIdentities(account.Id);
+            if (account.ProviderKind != AuthenticationProviderKind.Mock || account.Population != AccountPopulation.Staff ||
+                identities.Any(i => !IsDemoIdentity(i, options)))
+                throw new InvalidOperationException($"The reserved demo login '{login}' is already used by a non-demo account.");
+            if (canEnroll && (account.Status != SecurityAccountStatus.Active || identities.Count != 1 ||
+                (configured is not null && identities[0].Key.SubjectId != configured.SubjectId)))
+                throw new InvalidOperationException($"The demo staff account '{login}' needs an active account and its approved mock identity binding.");
+        }
+    }
+
     public static SecurityAccount Enroll(MockAuthenticationOptions options, string provider, IAccountStore accounts,
         DemoStaffAccountRequest request, string actorId)
     {
@@ -72,10 +101,14 @@ public static class DemoStaffAuthentication
             return accounts.Find(account.Id)!;
         }
         // Creation is pending, with no application role grants. The store enforces alias/identity uniqueness.
-        return accounts.Create(new AccountCreation(Guid.NewGuid().ToString("D"), login, display,
-            AuthenticationProviderKind.Mock, AccountPopulation.Staff, SecurityAccountStatus.PendingAccess,
-            new ExternalIdentityKey("mock", options.ApplicationId, configured?.SubjectId ?? Guid.NewGuid().ToString("D"))), actorId);
+        return CreateAccount(options, accounts, login, display, configured?.SubjectId, SecurityAccountStatus.PendingAccess, actorId);
     }
+
+    private static SecurityAccount CreateAccount(MockAuthenticationOptions options, IAccountStore accounts, string login,
+        string display, string? subjectId, SecurityAccountStatus status, string actorId) =>
+        accounts.Create(new AccountCreation(Guid.NewGuid().ToString("D"), login, display,
+            AuthenticationProviderKind.Mock, AccountPopulation.Staff, status,
+            new ExternalIdentityKey("mock", options.ApplicationId, subjectId ?? Guid.NewGuid().ToString("D"))), actorId);
 
     public static void MapDemoStaffAccounts(this WebApplication app, MockAuthenticationOptions options, string provider)
     {
