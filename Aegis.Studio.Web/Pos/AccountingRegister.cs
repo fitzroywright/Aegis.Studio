@@ -156,7 +156,7 @@ public sealed partial class AccountingStore
                   and lower(rs.cashier_user_id)=lower(s.cashier_user_id)
                   and s.completed_at_utc between rs.opened_at_utc and coalesce(rs.closed_at_utc,'infinity')
             ) matched
-            where s.status=2 and s.completed_at_utc is not null
+            where s.status=2 and s.completed_at_utc is not null and s.reference_type<>'StudioMockGallery'
             on conflict(id) do nothing;
 
             insert into studio_register_entries(id,session_id,source_id,job_id,kind,tender,amount,actor,reason,reference,posted_at_utc)

@@ -58,7 +58,7 @@ public sealed class FinancialReports(StudioDatabase database)
                         (select e.session_id from studio_register_entries e where e.source_id=s.id and e.kind='Sale' limit 1)) register,
                     j.client_id, j.client_name, s.pricing_snapshot
                 from studio_pos_sales s left join studio_jobs j on s.reference_type='StudioJob' and s.reference_id=j.id::text
-                where s.status=2 and not s.applies_to_balance
+                where s.status=2 and not s.applies_to_balance and s.reference_type<>'StudioMockGallery'
             ), recorded as (
                 select s.id,s.id sale_id,s.completed_at_utc occurred,s.cashier_user_id actor,s.workspace,s.register,s.client_id,s.client_name,l.id line,
                     l.description,l.quantity,coalesce(l.line_total,l.unit_price*l.quantity) amount,false reversal,

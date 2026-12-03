@@ -14,6 +14,8 @@ public sealed partial class StudioPosStore
 {
     public const string JobReferenceType = "StudioJob";
     public const string WalkInReferenceType = "WalkIn";
+    internal const string MockGalleryReferenceType = "StudioMockGallery";
+    private const string MockGalleryActor = "Studio Mock Payment Gateway";
 
     public static Guid? GetJobId(Sale sale) =>
         sale.ReferenceType == JobReferenceType && Guid.TryParse(sale.ReferenceId, out Guid id) ? id : null;
@@ -54,6 +56,19 @@ public sealed partial class StudioPosStore
         string referenceId = jobId is Guid referenceJob
             ? referenceJob.ToString("D")
             : WalkInReference(walkInLaunch ?? throw new ArgumentException("A walk-in checkout launch is required."));
+        return CreateCore(jobId, request, studio, userId, allowPriceOverride, allowDiscount, referenceType, referenceId);
+    }
+
+    internal Sale CreateMockGallerySale(Guid job, Guid publication, CreateStudioSaleRequest request, StudioStore studio) =>
+        CreateCore(job, request, studio, MockGalleryActor, false, true, MockGalleryReferenceType, publication.ToString("D"));
+
+    internal PriceSnapshot GetMockGalleryPrice(Guid saleId) =>
+        GetSnapshot(saleId) is { ReferenceType: MockGalleryReferenceType, Pricing: { } price }
+            ? price : throw new InvalidOperationException("The demo price snapshot is unavailable.");
+
+    private Sale CreateCore(Guid? jobId, CreateStudioSaleRequest request, StudioStore studio, string userId,
+        bool allowPriceOverride, bool allowDiscount, string referenceType, string referenceId)
+    {
         using var creationLock = request.ClientRequestId is Guid requestId
             ? new PosOperationLock(database, $"POSCreate:{referenceType}:{referenceId}:{requestId}")
             : null;
@@ -66,7 +81,9 @@ public sealed partial class StudioPosStore
             if (command.ExecuteScalar() is Guid id) return Get(id)!;
         }
 
-        var checkout = Price(jobId, request, studio, userId, allowPriceOverride, allowDiscount);
+        var checkout = Price(jobId, request, studio, userId, allowPriceOverride, allowDiscount, referenceType != MockGalleryReferenceType);
+        if (referenceType == MockGalleryReferenceType && checkout.Pricing is { Authority: > DiscountAuthority.Cashier })
+            throw new ArgumentException("This coupon requires employee approval and is unavailable in customer checkout.");
         Sale sale = new(Guid.NewGuid(), referenceType, referenceId, checkout.CalculatedAt);
         var newIds = checkout.Lines.ToDictionary(line => line.Id, _ => Guid.NewGuid());
         foreach (var line in checkout.Lines) sale.AddLine(line with { Id = newIds[line.Id] });
@@ -110,7 +127,7 @@ public sealed partial class StudioPosStore
         ?? throw new ArgumentException("A settlement applies to an existing financial balance.");
 
     private Checkout Price(Guid? jobId, CreateStudioSaleRequest request, StudioStore studio, string actor,
-        bool overridePrice, bool allowDiscount)
+        bool overridePrice, bool allowDiscount, bool useJobAgreements = true)
     {
         var job = jobId is Guid linked ? studio.GetJob(linked) ?? throw new KeyNotFoundException("Job was not found.") : null;
         if (request.Lines is not { Count: > 0 and <= 100 } ||
@@ -158,7 +175,7 @@ public sealed partial class StudioPosStore
             {
                 if (!item.IsActive && !line.AgreementId.HasValue) throw new ArgumentException("Catalogue item is inactive.");
                 decimal? agreed = null;
-                if (job is not null)
+                if (job is not null && useJobAgreements)
                 {
                     using var price = CommercialTemplateStore.Command(c, null, """
                         select confirmed_unit_price,pricing_snapshot::text from studio_job_catalog_agreements
@@ -220,10 +237,18 @@ public sealed partial class StudioPosStore
         (PosCatalogItem Item, decimal Net, CatalogProductionSnapshot[] Frozen)?[] Catalogue,
         StudioPriceResult? Pricing, Guid? Workspace);
 
-    public Sale Complete(Guid saleId, CompleteStudioSaleRequest request, string cashierUserId)
+    public Sale Complete(Guid saleId, CompleteStudioSaleRequest request, string cashierUserId) =>
+        CompleteCore(saleId, request, cashierUserId, mock: false);
+
+    internal Sale CompleteMockGallerySale(Guid saleId, decimal amount, string reference) =>
+        CompleteCore(saleId, new([new(TenderKind.Other, amount, reference)], null), MockGalleryActor, mock: true);
+
+    private Sale CompleteCore(Guid saleId, CompleteStudioSaleRequest request, string cashierUserId, bool mock)
     {
         using var operationLock=new PosOperationLock(database,"POS:"+saleId.ToString("D"));
         PersistedSale snapshot = GetSnapshot(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
+        if (mock != (snapshot.ReferenceType == MockGalleryReferenceType))
+            throw new UnauthorizedAccessException("This payment does not apply to this sale.");
         Sale sale = Rehydrate(snapshot);
         Guid? jobId = GetJobId(sale);
         using var jobLock = jobId.HasValue ? new PosOperationLock(database, "POSAgreement:" + jobId) : null;
@@ -263,10 +288,9 @@ public sealed partial class StudioPosStore
             if (summary.Status is "Cancelled" or "Archived")
                 throw new InvalidOperationException("This job is no longer eligible for payments.");
         }
-        var context = PaymentContext.Read(c, tx, configuration, cashierUserId, summary?.WorkspaceId, request.TerminalId);
-        foreach (var tender in tenders) context.ValidateMethod(tender.Kind);
-        var session = context.RequirePosting(c, tx, request.SessionId);
-        if (jobId is null && snapshot.Pricing is not null && snapshot.PricingWorkspace != AccountingStore.ActiveWorkspace(c, tx, cashierUserId,request.TerminalId))
+        var session = mock ? null : RequireRegister();
+        if (!mock && jobId is null && snapshot.Pricing is not null &&
+            snapshot.PricingWorkspace != AccountingStore.ActiveWorkspace(c, tx, cashierUserId, request.TerminalId))
             throw new InvalidOperationException("The register location changed. Start a new sale to use its tax settings.");
         if (snapshot.AppliesToBalance && summary is not null)
         {
@@ -274,14 +298,18 @@ public sealed partial class StudioPosStore
             if (sale.Total <= 0 || summary.Balance is not decimal balance || sale.Total > balance)
                 throw new InvalidOperationException("The payment exceeds the remaining job balance. Refresh the job before posting.");
         }
-        RequireDiscountApprovalAndRedeem(c, tx, sale.Id, snapshot.Pricing);
-        sale.Complete(tenders, DateTimeOffset.UtcNow, cashierUserId, session?.TerminalId ?? "Unmanaged");
+        try { RequireDiscountApprovalAndRedeem(c, tx, sale.Id, snapshot.Pricing); }
+        catch (InvalidOperationException error) when (mock)
+        {
+            throw new ArgumentException("The quoted discount is unavailable. Review a new cart.", error);
+        }
+        sale.Complete(tenders, DateTimeOffset.UtcNow, cashierUserId, session?.TerminalId ?? (mock ? "Mock Gallery" : "Unmanaged"));
         CommercialTemplateStore.Execute(c, tx, """
             update studio_pos_sales set pricing_register_id=$2,settlement_summary=$3::jsonb where id=$1
             """, sale.Id, session?.Id, snapshot.AppliesToBalance && summary is not null
                 ? JsonSerializer.Serialize(summary, PricingConfigurationStore.Json) : null);
         Save(sale, true, snapshot.ClientRequestId, existingConnection: c, existingTransaction: tx);
-        var kind = snapshot.AppliesToBalance ? "Settlement" : "Sale";
+        var kind = mock ? "MockGallerySale" : snapshot.AppliesToBalance ? "Settlement" : "Sale";
         foreach (var tender in sale.Tenders)
             AccountingStore.PostEntry(c, tx, tender.Id, session?.Id, sale.Id, jobId, kind, tender.Kind,
                 tender.Amount, cashierUserId, null, tender.Reference);
@@ -295,12 +323,21 @@ public sealed partial class StudioPosStore
             string.Join(", ", sale.Tenders.Select(t => $"{t.Kind}:{t.Amount:N2}")));
         tx.Commit();
         return sale;
+
+        RegisterSession? RequireRegister()
+        {
+            var context = PaymentContext.Read(c, tx, configuration, cashierUserId, summary?.WorkspaceId, request.TerminalId);
+            foreach (var tender in tenders) context.ValidateMethod(tender.Kind);
+            return context.RequirePosting(c, tx, request.SessionId);
+        }
     }
 
     public Sale Void(Guid saleId, string userId, string reason)
     {
         using var operationLock=new PosOperationLock(database,"POS:"+saleId.ToString("D"));
         PersistedSale snapshot = GetSnapshot(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
+        if (snapshot.ReferenceType == MockGalleryReferenceType)
+            throw new InvalidOperationException("Use the demo checkout to manage this order.");
         Sale sale = Rehydrate(snapshot);
         sale.Void(userId, DateTimeOffset.UtcNow, reason);
         Save(sale, snapshot.FinancialEventPosted, snapshot.ClientRequestId);

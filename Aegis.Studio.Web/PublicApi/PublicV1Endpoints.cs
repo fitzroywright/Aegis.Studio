@@ -4,6 +4,7 @@ using Aegis.Studio.Web.Finance;
 using Aegis.Studio.Web.Galleries;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.Pos;
 using Aegis.Studio.Web.Versioning;
 using Aegis.Studio.Web.Workflow;
 using Common.Secrets;
@@ -18,6 +19,8 @@ public static class PublicV1Endpoints
         var db = app.Services.GetRequiredService<StudioDatabase>();
         var store = new PublicV1Store(db); store.EnsureSchema();
         var portal = new ClientPortalStore(db); portal.EnsureSchema();
+        var mockGallery = new MockGalleryCheckout(db, app.Services.GetRequiredService<StudioStore>(),
+            app.Services.GetRequiredService<StudioPosStore>(), app.Configuration, app.Environment);
         var security = new PublicV1Security(app.Configuration, app.Services.GetRequiredService<ISecretProvider>(), db);
         var group = app.MapGroup("/api/public/v1").AllowAnonymous();
         group.AddEndpointFilter(async (ctx, next) =>
@@ -55,7 +58,7 @@ public static class PublicV1Endpoints
         group.MapGet("/gallery-downloads/{publication:guid}/{client:guid}", async
             (Guid publication, Guid client, Guid? version, HttpContext context) =>
         {
-            if (!app.Configuration.GetValue<bool>("PublicSite:CustomerDownloadsEnabled") ||
+            if (mockGallery.Claims(publication) || !app.Configuration.GetValue<bool>("PublicSite:CustomerDownloadsEnabled") ||
                 ExternalIntegrationIsolation.Enabled(app.Configuration))
                 throw new PublicApiException(404, "gallery_unavailable", "Gallery downloads are unavailable.");
             string integration = await security.Integration(context, "gallery.downloads.authorize", []);
@@ -65,6 +68,42 @@ public static class PublicV1Endpoints
             transaction.Commit();
             return Results.Ok(new { authorized = true });
         });
+        if ((app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Demo")) &&
+            app.Configuration.GetValue<bool>("PublicSite:MockGallery:Enabled"))
+        {
+            mockGallery.EnsureSchema();
+            var checkout = group.MapGroup("/mock-gallery/{publication:guid}/{client:guid}");
+            checkout.MapGet("/", async (Guid publication, Guid client, HttpContext context) =>
+            {
+                await security.Integration(context, "gallery.mock.checkout", []);
+                return Results.Ok(mockGallery.View(publication, client));
+            });
+            checkout.MapPost("/", async (Guid publication, Guid client, HttpContext context) =>
+            {
+                var body = await Body(context);
+                await security.Integration(context, "gallery.mock.checkout", body);
+                var cart = JsonSerializer.Deserialize<MockGalleryCart>(body, PublicV1Store.Json) ?? throw new JsonException();
+                return Results.Ok(mockGallery.Start(publication, client, cart));
+            });
+            checkout.MapGet("/orders/{id:guid}", async (Guid publication, Guid client, Guid id, HttpContext context) =>
+            {
+                await security.Integration(context, "gallery.mock.checkout", []);
+                return Results.Ok(mockGallery.Status(publication, client, id, null));
+            });
+            checkout.MapPost("/orders/{id:guid}", async (Guid publication, Guid client, Guid id, HttpContext context) =>
+            {
+                var body = await Body(context);
+                await security.Integration(context, "gallery.mock.checkout", body);
+                var simulation = JsonSerializer.Deserialize<MockGallerySimulation>(body, PublicV1Store.Json) ?? throw new JsonException();
+                if (string.IsNullOrWhiteSpace(simulation.Scenario)) throw new ArgumentException("Choose a payment simulation.");
+                return Results.Ok(mockGallery.Status(publication, client, id, simulation.Scenario));
+            });
+            checkout.MapGet("/downloads/{version:guid}", async (Guid publication, Guid client, Guid version, HttpContext context) =>
+            {
+                var integration = await security.Integration(context, "gallery.mock.checkout", []);
+                return Results.Ok(new { sha256 = mockGallery.DownloadHash(publication, client, version, integration) });
+            });
+        }
         group.MapGet("/galleries/{reference:guid}", (Guid reference, HttpContext context) =>
         {
             RequireGallery(portal, context, reference);

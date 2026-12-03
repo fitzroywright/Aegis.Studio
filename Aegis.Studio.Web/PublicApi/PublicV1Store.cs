@@ -92,8 +92,7 @@ public sealed class PublicV1Store(StudioDatabase database)
               join studio_asset_versions v on v.job_id=p.job_id and v.id=$3
               where p.id=$1 and p.job_id=$2 and exists(select 1 from jsonb_array_elements(s.manifest) x where (x->>'versionId')::uuid=v.id))
             """, publication, job, version);
-    internal static void AuthorizeReferenceDownload(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid publication, Guid client, Guid? version, string integration)
+    internal static Guid PublishedReferenceJob(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid publication, Guid client)
     {
         var publishedJob = WorkflowStore.Scalar(connection, transaction, """
             select j.id from studio_gallery_exports e
@@ -103,10 +102,17 @@ public sealed class PublicV1Store(StudioDatabase database)
             for share of j
             """, publication, client);
 
-        if (publishedJob is not Guid job || Publication(connection, transaction, job) != publication ||
-            version is Guid requested && !ContainsVersion(connection, transaction, publication, job, requested))
+        if (publishedJob is not Guid job || Publication(connection, transaction, job) != publication)
             throw new PublicApiException(404, "gallery_unavailable", "The published photograph is unavailable.");
+        return job;
+    }
 
+    internal static void AuthorizeReferenceDownload(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid publication, Guid client, Guid? version, string integration)
+    {
+        var job = PublishedReferenceJob(connection, transaction, publication, client);
+        if (version is Guid requested && !ContainsVersion(connection, transaction, publication, job, requested))
+            throw new PublicApiException(404, "gallery_unavailable", "The published photograph is unavailable.");
         if (!FinanceReleaseStore.Decision(connection, transaction, job).Authorized)
             throw new PublicApiException(403, "payment_required", "Final delivery requires settlement or Finance authorization.");
 

@@ -23,16 +23,18 @@ window.addEventListener('hashchange', () => {
 });
 
 const $ = id => document.getElementById(id);
-const state = { user: null, page: null, selected: new Set(), selectionKey: crypto.randomUUID() };
+const state = { user: null, selected: new Set(), selectionKey: crypto.randomUUID() };
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }, credentials: 'same-origin' });
   const contentType = response.headers.get('content-type') || '';
-  if (!response.ok) { let message = `Request failed (${response.status}).`; const details=contentType.includes('json')?await response.json():{}; throw Object.assign(new Error(details.message||message),{code:details.code}); }
+  if (!response.ok) { let message = `Request failed (${response.status}).`; const details=contentType.includes('json')?await response.json():{}; throw Object.assign(new Error(details.message||message),{code:details.code,retryAfter:Number(response.headers.get('Retry-After')) || 0}); }
   return contentType.includes('json') ? response.json() : response;
 }
 function showAuth(user) {
   state.user=user;
   $('gallery-grid').replaceChildren();
+  $('demo-checkout').hidden=true;
+  $('load-more-photos').hidden=true;
   $('client-gallery-picker').hidden=true;
   $('retry-gallery-list').hidden=true;
   $('submit-selections').hidden=true;
@@ -48,38 +50,170 @@ function showAuth(user) {
 }
 async function openGallery(reference) {
   const user=state.user;
-  const current=()=>state.user===user&&user?.galleryReference===reference;
+  const request = Symbol();
+  state.galleryRequest = request;
+  const current=()=>state.user===user&&user?.galleryReference===reference&&state.galleryRequest===request;
+  const pagePath = `/api/galleries/${reference}?limit=48`;
   $('gallery-status').textContent = 'Loading your private gallery…'; $('gallery-grid').replaceChildren(); state.selected.clear();
   $('submit-selections').hidden=true;
+  $('demo-checkout').hidden=true;
+  $('load-more-photos').hidden=true;
   try {
-    const page=await api(`/api/galleries/${reference}`,{signal:AbortSignal.timeout(15000)});
+    const page=await api(pagePath,{signal:AbortSignal.timeout(15000)});
     if(!current())return;
-    state.page=page; $('gallery-title').textContent = page.title;
-    $('gallery-status').textContent = state.page.finalDeliveryAvailable ? 'Your finished photographs are ready.' : 'Your proofs are ready. Choose the photographs you love.';
+    state.selected = new Set(page.selectedVersions ?? []);
+    $('gallery-title').textContent = page.title;
+    $('gallery-status').textContent = page.finalDeliveryAvailable ? 'Your finished photographs are ready.' : 'Your proofs are ready. Choose the photographs you love.';
+    if ('demoCheckout' in page && !page.demoCheckout) $('gallery-status').textContent += ' Demo checkout is temporarily unavailable.';
     if (page.expiresAt) {
       const expiry = new Intl.DateTimeFormat(undefined, { dateStyle:'medium', timeStyle:'short', timeZone:'America/Jamaica' });
       $('gallery-status').textContent += ' Access ends ' + expiry.format(new Date(page.expiresAt)) + ' Jamaica time.';
     }
-    for (const item of state.page.items) {
-      const card = document.createElement('article'); card.className = 'proof';
-      const image = document.createElement('img'); image.alt = item.fileName; image.loading = 'lazy'; image.src = `/api/galleries/${reference}/items/${item.versionId}/thumbnail`;
-      const select = document.createElement('button'); select.type = 'button'; select.textContent = item.selected ? 'Selected ✓' : 'Choose photo'; select.setAttribute('aria-pressed', String(item.selected));
-      if (item.selected) state.selected.add(item.versionId);
-      select.onclick = async () => {
-        select.disabled = true; const selected = select.getAttribute('aria-pressed') !== 'true';
-        try { await api(`/api/galleries/${reference}/selections/${item.versionId}`, { method: 'PUT', body: JSON.stringify({ selected }) }); select.setAttribute('aria-pressed', String(selected)); select.textContent = selected ? 'Selected ✓' : 'Choose photo'; if (selected) state.selected.add(item.versionId); else state.selected.delete(item.versionId); state.selectionKey = crypto.randomUUID(); $('submit-selections').hidden = state.selected.size === 0; }
-        catch (error) { $('gallery-status').textContent = error.message; } finally { select.disabled = false; }
-      };
-      card.append(image, select); $('gallery-grid').append(card);
-      if (state.page.finalDeliveryAvailable) { const download = document.createElement('button'); download.type = 'button'; download.textContent = 'Download'; download.onclick = async () => { try { const file = await api(`/api/galleries/${reference}/items/${item.versionId}/download`); const link = document.createElement('a'); link.href = URL.createObjectURL(await file.blob()); link.download = item.fileName; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000); } catch (error) { $('gallery-status').textContent = error.message; } }; card.append(download); }
+    const addToCart = page.demoCheckout ? configureDemoCheckout(reference, page.demoCheckout, current) : null;
+    function renderItems(items) {
+      for (const item of items) {
+        const card = document.createElement('article'); card.className = 'proof';
+        const image = document.createElement('img'); image.alt = item.fileName; image.loading = 'lazy'; image.src = `/api/galleries/${reference}/items/${item.versionId}/thumbnail`;
+        const select = document.createElement('button'); select.type = 'button'; select.textContent = item.selected ? 'Selected ✓' : 'Choose photo'; select.setAttribute('aria-pressed', String(item.selected));
+        if (item.selected) state.selected.add(item.versionId);
+        select.onclick = async () => {
+          select.disabled = true; const selected = select.getAttribute('aria-pressed') !== 'true';
+          try { await api(`/api/galleries/${reference}/selections/${item.versionId}`, { method: 'PUT', body: JSON.stringify({ selected }) }); select.setAttribute('aria-pressed', String(selected)); select.textContent = selected ? 'Selected ✓' : 'Choose photo'; if (selected) state.selected.add(item.versionId); else state.selected.delete(item.versionId); state.selectionKey = crypto.randomUUID(); $('submit-selections').hidden = state.selected.size === 0; }
+          catch (error) { $('gallery-status').textContent = error.message; } finally { select.disabled = false; }
+        };
+        card.append(image, select); $('gallery-grid').append(card);
+        const purchased = page.demoCheckout?.purchasedVersions.includes(item.versionId);
+        if (addToCart && page.demoCheckout.eligibleVersions.includes(item.versionId) && !purchased) {
+          const add = document.createElement('input'); add.type='checkbox';
+          const label = document.createElement('label'); label.className='purchase-photo';
+          label.append(add, ' Purchase photo');
+          add.onchange = () => addToCart(item.versionId, add.checked);
+          card.append(label);
+        }
+        if (page.finalDeliveryAvailable || purchased) { const download = document.createElement('button'); download.type = 'button'; download.textContent = 'Download'; download.onclick = async () => { try { const file = await api(`/api/galleries/${reference}/items/${item.versionId}/download`); const link = document.createElement('a'); link.href = URL.createObjectURL(await file.blob()); link.download = item.fileName; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000); } catch (error) { $('gallery-status').textContent = error.message; } }; card.append(download); }
+      }
+      $('submit-selections').hidden = state.selected.size === 0;
     }
-    $('submit-selections').hidden = state.selected.size === 0;
+
+    renderItems(page.items);
+    const more = $('load-more-photos');
+    let cursor = page.nextCursor;
+    more.hidden = !cursor;
+    more.disabled = false;
+    more.onclick = async () => {
+      if (!cursor || more.disabled) return;
+      more.disabled = true;
+      try {
+        const next = await api(pagePath + '&after=' + encodeURIComponent(cursor), {signal:AbortSignal.timeout(15000)});
+        if (!current()) return;
+        renderItems(next.items);
+        cursor = next.nextCursor;
+        more.hidden = !cursor;
+      } catch(error) { if (current()) $('gallery-status').textContent = error.message; }
+      finally { if (current()) more.disabled = false; }
+    };
   } catch {
     if(!current())return;
     $('gallery-status').textContent='This gallery could not be loaded. Please try again.';
     $('retry-gallery-list').hidden=false;
   }
 }
+function configureDemoCheckout(reference, checkout, current) {
+  const panel = $('demo-checkout'), cartForm = $('demo-cart'), paymentForm = $('demo-payment');
+  const status = $('demo-checkout-status'), totals = $('demo-order-totals');
+  const review = cartForm.querySelector('button'), pay = paymentForm.querySelector('button[type=submit]');
+  const cancel = $('demo-cancel'), scenario = paymentForm.elements.scenario;
+  const path = '/api/galleries/' + reference + '/checkout';
+  const cart = new Set();
+  const pending = new Set(['Processing','PendingVerification']);
+  const messages = { AwaitingPayment:'Awaiting payment', Processing:'Processing payment…',
+    PendingVerification:'Payment pending verification…', Declined:'Payment declined. Review your cart to try again.',
+    Failed:'Payment failed. Review your cart to try again.', Cancelled:'Checkout cancelled.', Expired:'Checkout expired.' };
+  const money = new Intl.NumberFormat('en-JM', {style:'currency',currency:'JMD',currencyDisplay:'code'});
+  let order = checkout.openOrder, cartId = crypto.randomUUID();
+
+  panel.hidden = false;
+  cartForm.reset();
+  paymentForm.reset();
+  review.disabled = true;
+  status.textContent = checkout.latestReceipt ? 'Payment verified. Receipt ' + checkout.latestReceipt + '.' : '';
+
+  function display() {
+    const open = order?.status === 'AwaitingPayment' || pending.has(order?.status);
+    cartForm.hidden = open;
+    paymentForm.hidden = !open;
+    if (!order) return;
+    if (order.status !== 'Captured') status.textContent = messages[order.status] ?? order.status;
+    pay.disabled = cancel.disabled = scenario.disabled = order.status !== 'AwaitingPayment';
+    totals.replaceChildren();
+    const amounts = [['Subtotal',order.original],['Discounts',order.discount],['Net subtotal',order.net],['Tax',order.tax]];
+    for (const tax of order.taxes ?? []) {
+      const label = tax.tax.rateName || tax.tax.categoryName;
+      if (tax.taxAmount > 0 && label) amounts.push([label,tax.taxAmount]);
+    }
+    amounts.push(['Total',order.total]);
+    for (const [name, value] of amounts) {
+      const term = document.createElement('dt'), amount = document.createElement('dd');
+      term.textContent = name;
+      amount.textContent = money.format(value);
+      totals.append(term, amount);
+    }
+  }
+
+  async function update(next) {
+    if (!current() || panel.hidden) return;
+    order = next;
+    display();
+    if (order.status === 'Captured') {
+      await openGallery(reference);
+    } else if (pending.has(order.status)) {
+      const id = order.id;
+      setTimeout(async () => {
+        if (!current() || panel.hidden || order?.id !== id) return;
+        try { await update(await api(path + '/' + id, {signal:AbortSignal.timeout(10000)})); }
+        catch (error) {
+          if (!current()) return;
+          status.textContent = 'Studio is temporarily unavailable. Checking payment again…';
+          const delay = Math.max(2500, error.retryAfter * 1000 || 0);
+          setTimeout(() => { if (current() && order?.id === id) void update(order); }, delay);
+        }
+      }, 1000);
+    } else if (order.status !== 'AwaitingPayment') cartId = crypto.randomUUID();
+  }
+
+  cartForm.onsubmit = async event => {
+    event.preventDefault();
+    if (!cart.size || review.disabled) return;
+    review.disabled = true;
+    try {
+      await update(await api(path, {method:'POST', body:JSON.stringify({
+        id:cartId, versions:[...cart], coupon:cartForm.elements.coupon.value
+      }),signal:AbortSignal.timeout(10000)}));
+    } catch(error) { if (current()) status.textContent=error.message; }
+    finally { if (current()) review.disabled = !cart.size; }
+  };
+  async function simulate(selected) {
+    if (order?.status !== 'AwaitingPayment' || pay.disabled) return;
+    pay.disabled = cancel.disabled = scenario.disabled = true;
+    try { await update(await api(path + '/' + order.id, {method:'POST',body:JSON.stringify({scenario:selected}),
+      signal:AbortSignal.timeout(10000)})); }
+    catch(error) {
+      if (!current()) return;
+      status.textContent = error.message;
+      pay.disabled = cancel.disabled = scenario.disabled = false;
+    }
+  }
+  paymentForm.onsubmit = event => { event.preventDefault(); void simulate(scenario.value); };
+  cancel.onclick = () => void simulate('cancelled');
+  if (order) void update(order); else display();
+
+  return (version, included) => {
+    if (included) cart.add(version); else cart.delete(version);
+    review.disabled = !cart.size;
+    cartId = crypto.randomUUID();
+  };
+}
+
 async function loadClientGalleries(){
   const user=state.user;
   if(!user?.linked)return;

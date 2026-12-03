@@ -137,6 +137,13 @@ textarea { resize: vertical; }
 .proof img { width: 100%; aspect-ratio: 1; object-fit: cover; }
 .proof button { margin: 10px 8px 0; border: 1px solid var(--line); background: var(--panel); padding: 8px; font-size: 11px; }
 .proof button[aria-pressed='true'] { background: var(--ink); color: white; }
+.proof .purchase-photo { display: flex; align-items: center; gap: 8px; padding: 8px; }
+.proof .purchase-photo input { width: auto; margin: 0; }
+#demo-checkout { margin-top: 20px; padding: 16px; border: 1px solid var(--line); background: var(--panel); }
+#demo-checkout form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+#demo-checkout form label { flex: 1 1 200px; }
+#demo-order-totals { flex: 1 0 100%; display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 0; }
+#demo-order-totals dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .booking-section { row-gap:clamp(20px,4vw,42px); }
 .booking-section > :is(.section-intro,.form-card,.booking-cards) { grid-column:1/-1; }
 .booking-section > .form-card { width:min(100%,840px); }

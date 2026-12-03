@@ -214,7 +214,7 @@ test('linked customers download only after a fresh signed Studio authorization',
  const directory=mkdtempSync(join(tmpdir(),'studio-download-test-'));
  const dbPath=join(directory,'intake.sqlite'), secret=randomBytes(32).toString('hex');
  const gallery='11111111-1111-4111-8111-111111111111',client='22222222-2222-4222-8222-222222222222',
-  version='33333333-3333-4333-8333-333333333333';
+  version='33333333-3333-4333-8333-333333333333',nextVersion='55555555-5555-4555-8555-555555555555';
  let authorized=false, failAuthorization=false, callCount=0, signatureValid=true;
  const nonces=new Set();
  const upstream=createHttpServer((req,res)=>{
@@ -249,15 +249,27 @@ test('linked customers download only after a fresh signed Studio authorization',
  const root=origin+'/api/v1/galleries',published=root+'/'+gallery;
  const headers={Authorization:'Bearer '+secret,'Content-Type':'application/json'};
  assert.equal((await fetch(root,{method:'POST',headers,body:JSON.stringify({id:gallery,clientId:client,title:'Signed delivery',
-  items:[{versionId:version,fileName:'portrait.jpg'}]})})).status,200);
+  items:[{versionId:version,fileName:'portrait.jpg'},{versionId:nextVersion,fileName:'another.jpg'}]})})).status,200);
  const photo=Buffer.from([255,216,255,217]);
  assert.equal((await fetch(published+'/media/'+version,{method:'PUT',headers:{...headers,'Content-Type':'image/jpeg'},body:photo})).status,200);
+ assert.equal((await fetch(published+'/media/'+nextVersion,{method:'PUT',headers:{...headers,'Content-Type':'image/jpeg'},body:photo})).status,200);
  assert.equal((await fetch(published+'/publish',{method:'POST',headers,body:'{}'})).status,200);
  const page=origin+'/api/galleries/'+gallery;
  const download=page+'/items/'+version+'/download';
  assert.equal((await fetch(download)).status,401);
  assert.equal((await fetch(download,{headers:other})).status,404);
  assert.equal(callCount,0);
+ assert.equal((await fetch(page+'/selections/'+nextVersion,{method:'PUT',
+  headers:{...owner,Origin:origin,'Content-Type':'application/json'},body:'{"selected":true}'})).status,200);
+ const firstPage=await (await fetch(page+'?limit=1',{headers:owner})).json();
+ assert.deepEqual(firstPage.items.map(item=>item.versionId),[version]);
+ assert.deepEqual(firstPage.selectedVersions,[nextVersion]);
+ assert.equal(firstPage.nextCursor,version);
+ const secondPage=await (await fetch(page+'?limit=1&after='+version,{headers:owner})).json();
+ assert.deepEqual(secondPage.items.map(item=>item.versionId),[nextVersion]);
+ assert.equal(secondPage.items[0].selected,true);
+ assert.equal(secondPage.nextCursor,null);
+ assert.equal((await fetch(page+'?after='+client,{headers:owner})).status,400);
  assert.equal((await fetch(download,{headers:owner})).status,403);
  authorized=true;
  assert.equal((await (await fetch(page,{headers:owner})).json()).finalDeliveryAvailable,true);
@@ -269,6 +281,14 @@ test('linked customers download only after a fresh signed Studio authorization',
  assert.equal((await fetch(download,{headers:owner})).status,503);
  assert.equal((await (await fetch(page,{headers:owner})).json()).finalDeliveryAvailable,false);
  assert.ok(signatureValid);
+});
+test('production refuses to start if mock gallery checkout is configured',()=>{
+ assert.throws(()=>createServer({SESSION_SECRET:'test-only-session-secret-at-least-32-chars',
+  NODE_ENV:'production',PUBLIC_ALLOWED_HOSTS:'web.bryanstudiosltd.com,api.bryanstudiosltd.com',
+  STUDIO_GALLERY_API_ORIGIN:'https://studio.example.test',STUDIO_GALLERY_API_CLIENT:'demo',
+  STUDIO_GALLERY_API_SECRET:'test-only-checkout-secret-at-least-32-chars',
+  STUDIO_MOCK_GALLERY_PUBLICATION:'11111111-1111-4111-8111-111111111111'}),
+  /Mock gallery checkout requires a non-production site/);
 });
 test('production hostnames require an explicit allowlist',()=>{
  assert.throws(()=>createServer({SESSION_SECRET:'test-only-session-secret-at-least-32-chars',

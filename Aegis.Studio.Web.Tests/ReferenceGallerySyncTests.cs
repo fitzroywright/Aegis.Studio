@@ -2,6 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Aegis.Studio.Web.Intake;
+using Aegis.Studio.Domain.Pricing;
+using Aegis.Studio.Web.Finance;
+using Aegis.Studio.Web.Pos;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.FileProviders;
 using Aegis.Studio.Web.PublicApi;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Workflow;
@@ -50,6 +55,83 @@ public sealed class ReferenceGallerySyncTests
         Assert.Equal(403, Assert.Throws<PublicApiException>(() => Authorize(f.Client, f.Version)).Status);
         f.Sql("update studio_gallery_exports set state='Revoked' where publication_id=$1", f.Publication);
         Assert.Equal(404, Assert.Throws<PublicApiException>(() => Authorize(f.Client, f.Version)).Status);
+    }
+
+    [StudioPostgresFact]
+    public void MockCheckoutCapturesOnceAndReleasesOnlyPurchasedSyntheticVersions()
+    {
+        const string hash = "34bb47ce8218ded2023ec953f02ce34b7b30434cf1651537e976378a554c3199";
+        using var f = new GalleryFixture();
+        f.Export("Published");
+        var db = f.Context.Database;
+        var studio = new StudioStore(db, new WorkspaceStore(db));
+        var pos = new StudioPosStore(db, new PosAuditStore(db));
+        var product = new PosCatalogStore(db).Save(new("MOCK-DIGITAL", "Demo digital photograph", "Digital", 1000));
+        var pricing = new PricingConfigurationStore(db);
+        PricingConfigurationStore.Migrate(db);
+        var day = StudioPricing.BusinessDate(DateTimeOffset.UtcNow);
+        var coupon = new StudioDiscountRule(Guid.NewGuid(), "Sample coupon", null, DiscountPurpose.Coupon,
+            DiscountKind.FixedAmount, 25, day.AddDays(-1), null, true, "DEMO25");
+        pricing.Update(pricing.Get().Revision, current => current with
+        {
+            Rules = [coupon],
+            Limits = new(new(10, 50), new(50, 100), new(100, 1000))
+        }, "test");
+        var env = new TestCheckoutEnvironment();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["PublicSite:MockGallery:Enabled"] = "true",
+            ["PublicSite:MockGallery:Database"] = f.Context.Connection.Database,
+            ["PublicSite:MockGallery:PublicationId"] = f.Publication.ToString("D"),
+            ["PublicSite:MockGallery:DigitalProductId"] = product.Id.ToString("D")
+        }).Build();
+        var checkout = new MockGalleryCheckout(db, studio, pos, config, env);
+        checkout.EnsureSchema();
+        checkout.EnsureSchema();
+        var cart = new MockGalleryCart(Guid.NewGuid(), [f.Version], "DEMO25");
+        Assert.Equal(404, Assert.Throws<PublicApiException>(() => checkout.Start(f.Publication, f.Client, cart)).Status);
+        f.Sql("update studio_asset_versions set sha256=$1 where id=$2", hash, f.Version);
+        Assert.Equal(404, Assert.Throws<PublicApiException>(() => checkout.View(f.Publication, Guid.NewGuid())).Status);
+        env.EnvironmentName = Environments.Production;
+        Assert.Equal(404, Assert.Throws<PublicApiException>(() => checkout.Start(f.Publication, f.Client, cart)).Status);
+        env.EnvironmentName = Environments.Development;
+
+        JsonElement State(object value) => JsonSerializer.SerializeToElement(value, PublicV1Store.Json);
+        var order = State(checkout.Start(f.Publication, f.Client, cart));
+        Assert.Equal("AwaitingPayment", order.GetProperty("status").GetString());
+        Assert.Equal(25m, order.GetProperty("discount").GetDecimal());
+        Assert.Equal(975m, order.GetProperty("total").GetDecimal());
+        Assert.Equal(cart.Id, State(checkout.Start(f.Publication, f.Client, cart)).GetProperty("id").GetGuid());
+        Assert.Equal(409, Assert.Throws<PublicApiException>(() =>
+            checkout.Start(f.Publication, f.Client, cart with { Id = Guid.NewGuid() })).Status);
+        Assert.Equal(403, Assert.Throws<PublicApiException>(() =>
+            checkout.DownloadHash(f.Publication, f.Client, f.Version, "demo")).Status);
+        Assert.Equal("PendingVerification", State(checkout.Status(f.Publication, f.Client, cart.Id, "delayed")).GetProperty("status").GetString());
+        f.Sql("update studio_mock_gallery_orders set verify_after=now()-interval '1 second' where id=$1", cart.Id);
+        var paid = State(checkout.Status(f.Publication, f.Client, cart.Id, null));
+        Assert.Equal("Captured", paid.GetProperty("status").GetString());
+        Assert.StartsWith("POS-", paid.GetProperty("receipt").GetString());
+        // Simulate a restart after the existing POS stored payment and receipt, before marking the order captured.
+        f.Sql("update studio_mock_gallery_orders set status='PendingVerification',receipt=null where id=$1", cart.Id);
+        Assert.Equal(paid.GetProperty("receipt").GetString(),
+            State(checkout.Status(f.Publication, f.Client, cart.Id, "declined")).GetProperty("receipt").GetString());
+        Assert.Equal(1L, f.Scalar("select count(*) from studio_register_entries where kind='MockGallerySale' and job_id is null and session_id is null"));
+        Assert.Equal(0L, f.Scalar("select count(*) from studio_financial_events where job_id=$1", f.Context.Job));
+        Assert.Equal(1L, f.Scalar("select count(*) from studio_pos_receipts"));
+        Assert.Equal(hash, checkout.DownloadHash(f.Publication, f.Client, f.Version, "demo"));
+        Assert.Equal(403, Assert.Throws<PublicApiException>(() =>
+            checkout.DownloadHash(f.Publication, f.Client, Guid.NewGuid(), "demo")).Status);
+        f.Sql("update studio_gallery_exports set state='Revoked'");
+        Assert.Equal(404, Assert.Throws<PublicApiException>(() =>
+            checkout.DownloadHash(f.Publication, f.Client, f.Version, "demo")).Status);
+    }
+
+    private sealed class TestCheckoutEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Development;
+        public string ApplicationName { get; set; } = "Studio mock checkout tests";
+        public string ContentRootPath { get; set; } = "";
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     [StudioPostgresFact]

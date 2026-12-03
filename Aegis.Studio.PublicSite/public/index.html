@@ -57,6 +57,28 @@
             <div class="gallery-welcome"><div><p class="eyebrow">YOUR PRIVATE SPACE</p><h3>Hello, <span id="client-name">friend</span>.</h3><p id="gallery-title" class="muted">Your photographs are ready when you are.</p></div><button id="sign-out" class="text-button">Sign out ×</button></div>
             <form id="client-link-form" class="track-form"><label>Connect your Studio client account<input name="clientLinkCode" autocomplete="one-time-code" minlength="20" maxlength="128" placeholder="Enter the one-time code from Bryan’s Studio" required></label><button class="button" type="submit">Connect client ID <span>↗</span></button><p id="client-link-result" role="status"></p></form>
             <label id="client-gallery-picker" hidden>Published galleries<select id="client-gallery-select"></select></label><div id="gallery-status" class="gallery-status" role="status"></div><button type="button" id="retry-gallery-list" class="social-button" hidden>Refresh galleries</button><div id="gallery-grid" class="proof-grid"></div>
+            <button type="button" id="load-more-photos" class="social-button" hidden>Load more photographs</button>
+            <section id="demo-checkout" hidden aria-labelledby="demo-checkout-title">
+              <h3 id="demo-checkout-title">Demo checkout</h3>
+              <p>Simulated payment for sample photographs. No money is collected.</p>
+              <form id="demo-cart">
+                <label>Coupon code <input name="coupon" maxlength="80"></label>
+                <button type="submit" class="button" disabled>Review purchase</button>
+              </form>
+              <form id="demo-payment" hidden>
+                <dl id="demo-order-totals"></dl>
+                <label>Payment simulation <select name="scenario">
+                  <option value="success">Successful payment</option>
+                  <option value="delayed">Delayed confirmation</option>
+                  <option value="timeout">Gateway timeout</option>
+                  <option value="declined">Declined payment</option>
+                  <option value="failed">Failed payment</option>
+                </select></label>
+                <button type="submit" class="button">Simulate payment</button>
+                <button type="button" id="demo-cancel" class="social-button">Cancel checkout</button>
+              </form>
+              <p id="demo-checkout-status" role="status"></p>
+            </section>
             <div class="gallery-actions"><button id="submit-selections" class="button" hidden>Send my favourites <span>↗</span></button><p id="selection-result" role="status"></p></div>
           </div>
           <details class="gallery-request"><summary>Looking for your photographs? Request a gallery <span aria-hidden="true">+</span></summary><div class="request-content">

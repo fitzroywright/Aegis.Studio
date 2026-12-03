@@ -19,6 +19,8 @@ public sealed partial class StudioPosStore
     {
         using var saleLock = new PosOperationLock(database, $"POS:{saleId:D}");
         var persisted = GetSnapshot(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
+        if (persisted.ReferenceType == MockGalleryReferenceType)
+            throw new InvalidOperationException("Demo gallery sales cannot enter the register refund workflow.");
         var sale = Rehydrate(persisted);
         request = request with { Reason = AccountingStore.RequiredText(request.Reason, "Refund reason", 500) };
         using var c = database.OpenConnection();

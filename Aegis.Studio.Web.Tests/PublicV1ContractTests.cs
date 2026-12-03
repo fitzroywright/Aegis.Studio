@@ -57,6 +57,12 @@ public sealed class PublicV1ContractTests
     public void V1HasAnIndependentRateLimit()
     {
         var context=new DefaultHttpContext();context.Request.Path="/api/public/v1/bookings";context.Request.Method="POST";
-        Assert.Equal("public-v1",ProductionRequestPolicy.GetRateLimitPolicy(context.Request)!.Scope);
+        var writes = ProductionRequestPolicy.GetRateLimitPolicy(context.Request)!;
+        context.Request.Method = "GET";
+        var reads = ProductionRequestPolicy.GetRateLimitPolicy(context.Request)!;
+        Assert.Equal("public-v1", writes.Scope);
+        Assert.NotEqual(writes.Scope, reads.Scope);
+        Assert.Equal(30, writes.PermitLimit);
+        Assert.Equal(300, reads.PermitLimit);
     }
 }
