@@ -1,205 +1,187 @@
-let posJobId = null;
-let posDraftLines = [];
-let posDraftTenders = [];
-let posCreatedSale = null;
-let posClientRequestId = null;
 let posDeviceAgentBaseUrl = null;
 
 async function showPos(){return pickFrontDeskFinancialAction('NewSale');}
 async function openPos(jobId,applyToBalance=false){return launchFrontDeskPos(applyToBalance?'TakePayment':'NewSale',{jobId});}
-
 async function showPosCatalogManager(){return studioNavigate('catalog');}
 
-async function openPosBalancePayment(jobId) {
-    conversationView.classList.add('hidden');
-    genericView.classList.remove('hidden');
-    posJobId = jobId;
-    posDraftLines = [];
-    posDraftTenders = [];
-    posCreatedSale = null;
-    posClientRequestId = crypto.randomUUID();
+function paymentWrite(url,body,launch){
+    return json(url,{method:'POST',headers:{
+        'Content-Type':'application/json','X-Studio-Pos-Launch':launch.token
+    },body:JSON.stringify(body)});
+}
 
-    const [job, sales] = await Promise.all([
-        json('/api/jobs/' + jobId),
-        json(`/api/jobs/${jobId}/pos/sales`)
-    ]);
-    const balance=studioFinancials(job).balance;
-    if(balance<=0)throw Error('This job has no remaining balance.');
-    posDraftLines=[{code:'BALANCE',description:'Payment toward job balance',unitPrice:balance,quantity:1}];
-
-    genericView.innerHTML = `
-        <section class="pos-payment-card" aria-label="Take Payment">
-            <div class="studio-compact-form">
-                <div class="studio-dialog-context"><strong>${esc(job.clientName)} · ${esc(job.title)}</strong><small>Confirmed job</small></div>
-                <dl class="studio-dialog-amounts">
-                    <div><dt>Outstanding</dt><dd>${money(balance)}</dd></div>
-                    <div><dt>To record</dt><dd id="posTotal"></dd></div>
-                    <div><dt>Remaining job balance</dt><dd id="posJobBalance"></dd></div>
-                </dl>
-                <div class="studio-dialog-pair">
-                    <label>Payment purpose<select id="posPaymentPurpose"><option value="full">Full settlement</option><option value="partial">Partial payment</option></select></label>
-                    <label>Payment amount (JMD)<input id="posBalancePayment" type="number" min="0.01" max="${balance}" step="0.01" value="${balance}"></label>
-                </div>
-                <strong>Tender</strong>
-                <div class="studio-dialog-table" id="posTenderList"></div>
-                <details class="studio-dialog-disclosure" id="posTenderEntry" open>
-                    <summary>Add tender</summary>
-                    <div class="studio-dialog-pair">
-                        <label>Method<select id="posTenderKind"><option>Cash</option><option>Card</option><option value="BankTransfer">Bank transfer</option><option>Other</option></select></label>
-                        <label>Amount (JMD)<input id="posTenderAmount" type="number" min="0.01" step="0.01"></label>
-                        <label>Reference<input id="posTenderReference" placeholder="Slip / bank reference"></label>
-                        <button type="button" class="action" onclick="addPosTender()">Add Tender</button>
-                    </div>
-                </details>
-                <div class="pos-payment-tender-summary"><span>Tendered <strong id="posTenderTotal"></strong></span><span>To tender <strong id="posBalance"></strong></span></div>
-                <details class="studio-dialog-disclosure"><summary>Sales for this job</summary><div id="posHistory">${renderPosHistory(sales)}</div></details>
-                <details class="studio-dialog-disclosure"><summary>Local hardware</summary><div id="posDeviceStatus" class="device-status">Checking optional device agent…</div></details>
-                <p id="posPaymentError" role="alert"></p>
-                <div class="dialog-actions"><button type="button" onclick="window.close()">Cancel</button><button id="completePosButton" class="primary" type="button" onclick="completePosSale()">Record Payment</button></div>
-            </div>
-        </section>`;
-    const input=document.getElementById('posBalancePayment');
-    const purpose=document.getElementById('posPaymentPurpose');
-    purpose.onchange=()=>{
-        if(purpose.value==='full'){input.value=balance;input.onchange();}
-        else{input.focus();input.select();}
-    };
-    input.onchange=()=>{
-        const amount=Number(input.value);
-        if(!input.validity.valid||!Number.isFinite(amount)||amount<=0||amount>balance){
-            showPosPaymentError('Enter a positive amount within the outstanding balance.');
-            input.value=posDraftLines[0].unitPrice;
-            return;
+function openPosBalancePayment(jobId, launch=null){
+    return openPaymentCollection({
+        title:'Take Payment', action:'Record Payment', selection:jobId,
+        load:async id=>{
+            const [summary,context]=await Promise.all([json(`/api/jobs/${id}/payment-summary`),
+                json(`/api/pos/payment-context?jobId=${encodeURIComponent(id)}`)]);
+            return {summary,context,rejection:summary.pendingBooking?'Record this payment as a booking deposit.':
+                ['Cancelled','Archived'].includes(summary.status)?'This job is no longer eligible for payments.':
+                !summary.balance?'This job has no outstanding balance.':''};
+        },
+        submit:async ({selection:id,context,payments,attempt})=>{
+            attempt.launch??=launch??await authorizeFrontDeskPos('TakePayment',{jobId:id});
+            const amount=payments.reduce((sum,payment)=>sum+Math.round(payment.amount*100),0)/100;
+            attempt.sale??=await paymentWrite(`/api/jobs/${id}/pos/sales`,{
+                lines:[{code:'BALANCE',description:'Payment toward job balance',unitPrice:amount,quantity:1}],
+                clientRequestId:attempt.id,applyToJobBalance:true,expectedTotal:amount
+            },attempt.launch);
+            return paymentWrite(`/api/pos/sales/${attempt.sale.id}/complete`,{
+                tenders:payments,terminalId:context.session?.terminalId,sessionId:context.session?.id
+            },attempt.launch);
+        },
+        success:async (sale, dialog)=>{
+            if(window.posCompleted)posCompleted();
+            if(document.body.dataset.studioView==='delivery')void StudioWorkflowViews.showDelivery();
+            else if(window.refreshFrontDeskAfterPos)void refreshFrontDeskAfterPos();
+            offerPaymentReceipt(dialog,current=>showPosReceipt(sale.id,true,current),'Payment recorded.');
         }
-        showPosPaymentError('');
-        posDraftLines[0].unitPrice=amount;
-        purpose.value=Math.abs(amount-balance)<.001?'full':'partial';
-        const tenderAmount=document.getElementById('posTenderAmount');
-        if(tenderAmount)tenderAmount.value='';
-        renderPosDraft();
+    });
+}
+
+function offerPaymentReceipt(dialog,openReceipt,message){
+    const body=dialog.querySelector('.studio-dialog-body');
+    body.innerHTML=`<p role="status">${esc(message)}</p><div class="dialog-actions">
+        <button type="button" data-dismiss>Done</button><button type="button" class="primary" data-receipt>View receipt</button>
+        </div><p role="alert"></p>`;
+    body.querySelector('[data-dismiss]').onclick=()=>dialog.close();
+    const receipt=body.querySelector('[data-receipt]');
+    receipt.onclick=async()=>{
+        receipt.disabled=true;
+        try{await openReceipt(dialog);}
+        catch(error){body.querySelector('[role=alert]').textContent=error.message;receipt.disabled=false;}
     };
-    renderPosDraft();
-    refreshDeviceStatus('posDeviceStatus');
+    receipt.focus();
 }
 
-function showPosPaymentError(message) {
-    const status = document.getElementById('posPaymentError');
-    if (status) status.textContent = message;
-}
-
-function addPosTender() {
-    const kind = document.getElementById('posTenderKind').value;
-    const amount = Number(document.getElementById('posTenderAmount').value);
-    const reference = document.getElementById('posTenderReference').value.trim();
-    if (!Number.isFinite(amount) || amount <= 0) {
-        showPosPaymentError('Enter a positive tender amount.');
-        return;
+function openPaymentCollection({title,action,selection,picker='',extra='',showDeposit=false,load,refresh,submit,success}){
+    const existing=document.querySelector('.studio-payment-dialog[open]');
+    if(existing)return existing;
+    const dialog=studioDialog(title,`<form class="studio-compact-form studio-payment-form">
+        <div data-payment-context class="studio-payment-context" hidden></div>
+        <fieldset>${picker}<div data-billing></div><div data-payment-entry hidden></div>${extra}</fieldset>
+        <p role="status"></p><p role="alert"></p>
+        <footer class="dialog-actions"><small class="studio-payment-register"></small>
+        <button type="button" data-cancel>Cancel</button><button type="submit" class="primary" disabled>${esc(action)}</button></footer>
+    </form>`);
+    dialog.classList.add('studio-payment-dialog');
+    const form=dialog.querySelector('form'),fields=form.querySelector('fieldset');
+    const contextHost=form.querySelector('[data-payment-context]'),billing=form.querySelector('[data-billing]');
+    const entryHost=form.querySelector('[data-payment-entry]'),register=form.querySelector('.studio-payment-register');
+    const pickerControl=form.elements.bookingId;
+    const button=form.querySelector('[type=submit]'),cancel=form.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
+    const status=form.querySelector('[role=status]'),alert=form.querySelector('[role=alert]');
+    let entry,context,summary,busy=false,attempt=null,rejected=false,revision=0,timer;
+    const paint=()=>{button.disabled=busy||rejected||!entry?.ready();};
+    function showSummary(value,suggested,reset=false){
+        summary=value;
+        billing.innerHTML=StudioCommercialUI.priceSummary(summary.pricing,summary)+
+            (showDeposit&&summary.requiredDeposit>0?StudioCommercialUI.moneyRows([['Required deposit',summary.requiredDeposit],
+                ['Deposit paid',summary.depositPaid],['Remaining required deposit',summary.depositOutstanding,true]],summary.currency):'');
+        entry.setTotal(summary.balance,{suggested:suggested??summary.balance,currency:summary.currency,reset});
+        if(rejected)entryHost.hidden=true;
     }
-    showPosPaymentError('');
-    posDraftTenders.push({ kind, amount, reference: reference || null });
-    document.getElementById('posTenderEntry').open = false;
-    document.getElementById('posTenderAmount').value = '';
-    document.getElementById('posTenderReference').value = '';
-    renderPosDraft();
-}
-
-function removePosTender(index) {
-    posDraftTenders.splice(index, 1);
-    renderPosDraft();
-}
-
-function renderPosDraft() {
-    if(window.persistPosWindowDraft)persistPosWindowDraft();
-    const tenderList = document.getElementById('posTenderList');
-    if (!tenderList) return;
-    tenderList.innerHTML = posDraftTenders.length ? `
-        <table class="pos-grid"><thead><tr><th>Method</th><th>Amount</th><th>Reference</th><th></th></tr></thead><tbody>
-        ${posDraftTenders.map((tender, index) => `<tr><td>${esc(tender.kind)}</td><td>${money(tender.amount)}</td><td>${esc(tender.reference || '')}</td><td><button class="link-button" onclick="removePosTender(${index})">Remove</button></td></tr>`).join('')}
-        </tbody></table>` : '<p class="muted">No tender entered yet.</p>';
-
-    const saleTotal = posDraftLines.reduce((sum, line) => sum + Math.round(line.unitPrice*(1-(line.discountPercent||0)/100)*100)/100 * line.quantity, 0);
-    const tenderTotal = posDraftTenders.reduce((sum, tender) => sum + tender.amount, 0);
-    const balance = saleTotal - tenderTotal;
-    const paymentAmount = document.getElementById('posBalancePayment');
-    const outstanding = Number(paymentAmount.max);
-    paymentAmount.value = saleTotal.toFixed(2);
-    document.getElementById('posPaymentPurpose').value = Math.abs(outstanding-saleTotal)<.001 ? 'full' : 'partial';
-    document.getElementById('posTotal').textContent = money(saleTotal);
-    document.getElementById('posJobBalance').textContent = money(Math.max(0,outstanding-saleTotal));
-    document.getElementById('posTenderTotal').textContent = money(tenderTotal);
-    document.getElementById('posBalance').textContent = money(balance);
-    const tenderAmount = document.getElementById('posTenderAmount');
-    if (tenderAmount && !tenderAmount.value) tenderAmount.value = Math.max(0, balance).toFixed(2);
-    const completeButton = document.getElementById('completePosButton');
-    if (completeButton) completeButton.disabled = !posDraftLines.length || !posDraftTenders.length || Math.abs(balance) > 0.001;
-}
-
-async function completePosSale() {
-    const saleTotal = posDraftLines.reduce((sum, line) => sum + Math.round(line.unitPrice*(1-(line.discountPercent||0)/100)*100)/100 * line.quantity, 0);
-    const tenderTotal = posDraftTenders.reduce((sum, tender) => sum + tender.amount, 0);
-    if (!posDraftLines.length) {
-        showPosPaymentError('Enter a payment amount.');
-        return;
+    function watch(id, version){
+        if(!refresh)return;
+        timer=setTimeout(async()=>{
+            if(!dialog.open||version!==revision||!entryHost.isConnected)return;
+            if(!busy&&!attempt){
+                try{
+                    const value=await refresh(id);
+                    if(!dialog.open||version!==revision||busy||attempt||!entryHost.isConnected)return;
+                    if(value.summary.paid!==summary.paid||value.summary.balance!==summary.balance||Boolean(value.rejection)!==rejected){
+                        const change=value.summary.paid-summary.paid;
+                        rejected=Boolean(value.rejection);
+                        showSummary(value.summary,value.suggested);
+                        alert.textContent=value.rejection||'';
+                        status.textContent=change>0?'A confirmed payment updated the balance.':'Payment details updated.';
+                        paint();
+                    }
+                }catch{ /* Keep the last verified balance visible during transient read failures. */ }
+            }
+            watch(id,version);
+        },8000);
     }
-    if (!posDraftTenders.length || Math.abs(saleTotal - tenderTotal) > 0.001) {
-        showPosPaymentError('Tender must equal the payment amount.');
-        return;
+    async function select(id){
+        const version=++revision;
+        clearTimeout(timer);
+        entry=context=summary=null;
+        alert.textContent='';
+        billing.innerHTML='';
+        entryHost.hidden=contextHost.hidden=true;
+        register.textContent='';
+        paint();
+        status.textContent=id?'Loading payment details…':'';
+        if(!id)return;
+        try{
+            const value=await load(id);
+            if(!dialog.open||revision!==version)return;
+            ({context,summary}=value);
+            rejected=Boolean(value.rejection);
+            contextHost.hidden=false;
+            contextHost.innerHTML=`<strong>${esc(summary.customer)}</strong><span>${esc(summary.description)}</span>
+                ${summary.reference?`<small>${esc(summary.reference)}</small>`:''}`;
+            register.textContent=StudioPayment.registerLabel(context);
+            entry=StudioPayment.entry(entryHost,paint);
+            entry.setContext(context);
+            showSummary(summary,value.suggested,true);
+            watch(id,version);
+            alert.textContent=value.rejection||(!context.methods.length?'No payment methods are enabled.':'');
+            if(!pickerControl&&!rejected){
+                const focused=document.activeElement;
+                if(focused===document.body||focused===close)entryHost.querySelector('[data-amount]').focus();
+            }
+        }catch(error){if(revision===version)alert.textContent=error.message;}
+        finally{if(revision===version)status.textContent='';}
     }
-
-    const button = document.getElementById('completePosButton');
-    if (button) {
-        button.disabled = true;
-        button.textContent = 'Completing...';
-    }
-
-    try {
-        posCreatedSale = await json(`/api/jobs/${posJobId}/pos/sales`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ lines: posDraftLines, clientRequestId: posClientRequestId,applyToJobBalance:true })
-        });
-        posCreatedSale = await json(`/api/pos/sales/${posCreatedSale.id}/complete`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tenders: posDraftTenders })
-        });
-
-        sendSaleToDeviceAgent(posCreatedSale);
-        if(window.posCompleted)posCompleted();
-        await showPosReceipt(posCreatedSale.id, true);
-        genericView.innerHTML='<h2>Payment recorded</h2>';
-    } catch (error) {
-        showPosPaymentError('Payment could not be recorded: ' + error.message);
-        if (button) {
-            button.disabled = false;
-            button.textContent = 'Record Payment';
+    if(pickerControl)pickerControl.onchange=()=>void select(pickerControl.value);
+    cancel.onclick=()=>dialog.close();
+    dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+    dialog.addEventListener('close',()=>clearTimeout(timer),{once:true});
+    form.onsubmit=async event=>{
+        event.preventDefault();
+        if(busy||!entry?.ready()||rejected)return;
+        const id=pickerControl?.value||selection;
+        const payments=entry.payments();
+        attempt??={id:crypto.randomUUID(),payments,details:Object.fromEntries(new FormData(form))};
+        busy=fields.disabled=button.disabled=cancel.disabled=close.disabled=true;
+        dialog.setAttribute('aria-busy','true');
+        alert.textContent='';
+        button.textContent='Recording…';
+        try{
+            const value=await submit({selection:id,context,payments:attempt.payments,attempt,summary,details:attempt.details});
+            busy=false;
+            dialog.removeAttribute('aria-busy');
+            close.disabled=false;
+            await success(value,dialog);
+        }catch(error){
+            if(error.status>=400&&error.status<500)attempt=null;
+            busy=cancel.disabled=close.disabled=false;
+            fields.disabled=Boolean(attempt);
+            dialog.removeAttribute('aria-busy');
+            alert.textContent=error.message;
+            button.textContent=attempt?'Retry payment':action;
+            paint();
         }
-    }
-}
-
-function renderPosHistory(sales) {
-    if (!sales.length) return '<p class="muted">No POS sales recorded for this job.</p>';
-    return sales.map(sale => {
-        const refunded = (sale.refunds || []).reduce((sum, refund) => sum + refund.total, 0);
-        return `
-        <div class="pos-sale">
-            <div>
-                <b>${esc(sale.status)} · ${money(sale.total)}</b>
-                <div class="meta">${new Date(sale.createdAtUtc).toLocaleString()} · ${esc(sale.id)}</div>
-                ${refunded ? `<div class="meta">Refunded ${money(refunded)}</div>` : ''}
-            </div>
-            <div class="pos-actions">
-                ${sale.status === 'Completed' ? `<button class="action" onclick="showPosReceipt('${sale.id}')">Receipt</button>` : ''}
-                ${sale.status === 'Draft' ? `<button class="action danger" onclick="voidPosSale('${sale.id}')">Void</button>` : ''}
-            </div>
-        </div>`;
-    }).join('');
+    };
+    void select(selection||pickerControl?.value);
+    return dialog;
 }
 
 async function showPosReceipt(saleId, justCompleted = false, currentDialog = null) {
-    const receipt = await json(`/api/pos/sales/${saleId}/receipt`);
+    return showPaymentReceipt(await json(`/api/pos/sales/${saleId}/receipt`),currentDialog,{saleId,justCompleted});
+}
+
+async function showBookingReceipt(bookingId,receiptId,currentDialog=null){
+    return showPaymentReceipt(await json(`/api/frontdesk/booking-requests/${bookingId}/deposits/${receiptId}/receipt`),currentDialog);
+}
+
+function showPaymentReceipt(receipt,currentDialog,{saleId,justCompleted=false}={}){
     if (currentDialog && !currentDialog.open) return;
     const priced=new Map((receipt.pricing?.lines||[]).map(line=>[line.lineId,line]));
+    const amount=value=>StudioPayment.format(value,receipt.currency);
+    const settlement=receipt.settlement;
     const markup = `
         <div class="receipt-sheet">
             <div class="receipt-header"><h2>BRYAN'S STUDIO</h2><div>${esc(receipt.receiptNumber)}</div><div>${new Date(receipt.createdAtUtc).toLocaleString()}</div></div>
@@ -210,10 +192,13 @@ async function showPosReceipt(saleId, justCompleted = false, currentDialog = nul
                 return `<tr><td>${line.quantity} × ${esc(line.description)}<br><small>${money(detail?.unitPrice??line.unitPrice)} each</small>
                     ${discounts?'<br>'+discounts:''}${detail?`<br><small>Net ${money(detail.net)} · Tax ${money(detail.tax)}</small>`:''}</td><td>${money(line.total)}</td></tr>`;
             }).join('')}</tbody></table>
-            ${window.StudioCommercialUI.priceSummary(receipt.pricing,{paid:receipt.paid,balance:receipt.balance})}
-            <div class="receipt-total">TOTAL ${money(receipt.total)}</div>
-            <div class="receipt-tenders">${receipt.tenders.map(tender => `${esc(tender.kind)}: ${money(tender.amount)}${tender.reference ? ' · ' + esc(tender.reference) : ''}`).join('<br>')}</div>
-            <div class="receipt-footer">Cashier: ${esc(receipt.cashierUserId)}<br>Thank you.</div>
+            ${StudioCommercialUI.priceSummary(settlement?.pricing||receipt.pricing,
+                {...settlement,currency:receipt.currency,totalCharges:settlement?.totalCharges??receipt.pricing?.total??
+                    (receipt.historicalBalanceUnavailable?null:receipt.total),paid:settlement?.paid??(receipt.historicalBalanceUnavailable?null:0),
+                    balance:receipt.balance,balanceLabel:'Remaining balance'})}
+            <div class="receipt-total">Payment ${amount(receipt.total)}</div>
+            <div class="receipt-tenders">${receipt.tenders.map(payment => `${esc(StudioPayment.labels[payment.kind]||payment.kind)}: ${amount(payment.amount)}${payment.reference ? ' · ' + esc(payment.reference) : ''}`).join('<br>')}</div>
+            <div class="receipt-footer">Cashier: ${esc(receipt.cashierUserId)}${receipt.register?`<br>Register: ${esc(receipt.register)}`:''}<br>Thank you.</div>
         </div>
         <div class="dialog-actions"><button type="button" data-receipt-close>Close</button><button type="button" hidden class="action" data-receipt-email>Email Receipt</button><button type="button" class="primary" data-receipt-print>Print Receipt</button></div><p role="status" data-receipt-status></p>`;
     const previous = document.getElementById('posReceiptDialog');
@@ -221,13 +206,13 @@ async function showPosReceipt(saleId, justCompleted = false, currentDialog = nul
     const title = 'Receipt ' + receipt.receiptNumber;
     const dialog = currentDialog || studioDialog(title, '', {size:'small'});
     dialog.id = 'posReceiptDialog';
-    dialog.classList.remove('pos-new-sale');
+    dialog.classList.remove('pos-new-sale','studio-payment-dialog');
     dialog.dataset.dialogSize = 'small';
     dialog.querySelector('h2').textContent = title;
     dialog.querySelector('.studio-dialog-body').innerHTML = markup;
     dialog.querySelector('[data-receipt-close]').onclick = () => dialog.close();
     dialog.querySelector('[data-receipt-print]').onclick = () => window.print();
-    if(receipt.jobId)window.StudioCommercialUI.permissions().then(permissions=>{
+    if(saleId&&receipt.jobId)window.StudioCommercialUI.permissions().then(permissions=>{
         const email=dialog.querySelector('[data-receipt-email]');
         if(!email||!permissions.includes('studio.crm.communications.send'))return;
         email.hidden=false;
@@ -238,6 +223,7 @@ async function showPosReceipt(saleId, justCompleted = false, currentDialog = nul
             catch(error){status.textContent=error.message;email.disabled=false;}
         };
     }).catch(()=>{});
+    dialog.querySelector('[data-receipt-close]').focus();
     if (justCompleted) dialog.dataset.justCompleted = 'true';
 }
 
@@ -309,38 +295,11 @@ async function refundPosSale(saleId) {
     await update();
 }
 
-async function voidPosSale(saleId) {
-    const decision = await studioDialogDecision('Void draft sale',
-        '<label>Void reason<textarea name="reason" required rows="2" autofocus></textarea></label>', 'Void Sale', {danger:true});
-    const reason = decision?.reason.trim();
-    if (!reason) return;
-    await json(`/api/pos/sales/${saleId}/void`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: reason.trim() })
-    });
-    if(window.posCompleted)posCompleted();
-    await openPosBalancePayment(posJobId);
-}
-
 async function loadDeviceAgentBaseUrl() {
     if (posDeviceAgentBaseUrl) return posDeviceAgentBaseUrl;
     const config = await json('/api/pos/device-agent');
     posDeviceAgentBaseUrl = config.baseUrl;
     return posDeviceAgentBaseUrl;
-}
-
-async function refreshDeviceStatus(targetId) {
-    const target = document.getElementById(targetId);
-    try {
-        const baseUrl = await loadDeviceAgentBaseUrl();
-        const response = await fetch(baseUrl + '/api/devices/status');
-        if (!response.ok) throw new Error('Unavailable');
-        const status = await response.json();
-        if (target) target.textContent = `Available — ${status.receiptPrinter} / ${status.cashDrawer}`;
-    } catch {
-        if (target) target.textContent = 'Not available. Browser receipt and all sale functions remain available.';
-    }
 }
 
 async function sendSaleToDeviceAgent(sale) {

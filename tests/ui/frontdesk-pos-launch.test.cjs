@@ -3,134 +3,237 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {JSDOM}=require('jsdom');
-const script=fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/frontdesk-pos.js'),'utf8');
-function setup(){const dom=new JSDOM('<body data-studio-view="frontdesk"><main id="genericView"></main></body>',{url:'https://studio.test',runScripts:'outside-only'});const w=dom.window;let calls=[],windows=[];w.genericView=w.document.querySelector('main');w.json=async(url,options)=>{calls.push([url,options]);return{url:'/pos-window.html?launch=test'}};w.open=()=>{const target={closed:false,studioPosDirty:false,location:{},focus(){},close(){this.closed=true;}};windows.push(target);return target;};w.eval(script);return{dom,w,calls,windows};}
-test('Front Desk launches a specific operation with its Job context',async()=>{const {w,calls,windows}=setup();await w.launchFrontDeskPos('TakePayment',{jobId:'job-123'});assert.deepEqual(JSON.parse(calls[0][1].body),{action:'TakePayment',jobId:'job-123'});assert.equal(windows[0].location.href,'/pos-window.html?launch=test');w.close();});
-test('Clean windows can be reused, dirty windows are preserved',async()=>{const {w,windows}=setup();await w.launchFrontDeskPos('TakePayment',{jobId:'one'});await w.launchFrontDeskPos('ViewReceipt',{saleId:'two'});assert.equal(windows.length,1);windows[0].studioPosDirty=true;await w.launchFrontDeskPos('IssueRefund',{saleId:'three'});assert.equal(windows.length,2);assert.equal(windows[0].closed,false);w.close();});
-test('Other views cannot launch a financial operation',async()=>{const {w,calls,windows}=setup();for(const view of ['today','jobs','workspaces','media','production','messages']){w.document.body.dataset.studioView=view;await assert.rejects(w.launchFrontDeskPos('TakePayment',{jobId:'one'}),/Front Desk/);}assert.equal(calls.length,0);assert.equal(windows.length,0);w.close();});
-test('A failed launch closes only the newly opened window',async()=>{const {w,windows}=setup();w.json=async()=>{throw Error('Denied')};await assert.rejects(w.launchFrontDeskPos('TakePayment',{jobId:'one'}),/Denied/);assert.equal(windows[0].closed,true);w.close();});
-test('Unregistered completion messages cannot refresh Front Desk',async()=>{const {w,calls}=setup();w.dispatchEvent(new w.MessageEvent('message',{origin:'https://studio.test',data:{type:'studio-pos-completed'},source:{}}));await new Promise(resolve=>setImmediate(resolve));assert.equal(calls.length,0);w.close();});
+const root=path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot');
+const load=(w,name)=>w.eval(fs.readFileSync(path.join(root,name),'utf8'));
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const summary={customer:'Morgan',description:'Portrait',reference:'Q-0123',currency:'JMD',status:'Scheduled',
+    pricing:{currency:'JMD',original:20000,discount:2000,net:18000,tax:2700,total:20700,lines:[],
+        taxBreakdown:[{tax:{treatment:'Taxable',rate:15,rateName:'GCT'},net:18000,taxAmount:2700}]},
+    totalCharges:20700,paid:10000,balance:10700};
+const paymentContext={canPost:true,managementEnabled:true,session:{id:'session-a',terminalId:'Counter A',cashierUserId:'studio.staff'},
+    methods:['Cash','Card','BankTransfer']};
 
-function setupDeposit(){
-    const context=setup(),{w}=context;
+function setup(){
+    const dom=new JSDOM('<body data-studio-view="frontdesk"><main id="genericView">Front Desk stays visible</main></body>',{url:'https://studio.test',runScripts:'outside-only'});
+    const w=dom.window,calls=[],windows=[];
+    w.genericView=w.document.querySelector('main');
+    w.esc=value=>String(value??'');
+    w.money=amount=>`J$${Number(amount).toFixed(2)}`;
+    w.frontDeskDateKey=date=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica'}).format(date);
+    w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
+    for(const name of ['studio-dialog.js','studio-payment.js','commercial-finance.js','pos.js','frontdesk-pos.js'])load(w,name);
     const booking={id:'booking-1',jobId:'job-1',status:'Pending',recordedDeposit:25,request:{clientName:'Morgan',title:'Portrait',requiredDeposit:100,currency:'JMD'}};
+    const depositSummary={...summary,status:'Pending',pendingBooking:true,requiredDeposit:100,depositPaid:25,depositOutstanding:75};
     w.frontDeskRequests=[booking,{...booking,id:'confirmed',status:'Confirmed'}];
     w.frontDeskJobs=[{id:booking.jobId}];
     w.frontDeskDetails=new Map([[booking.jobId,{}]]);
-    w.frontDeskDateKey=date=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica'}).format(date);
-    w.esc=value=>String(value);
-    w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
-    w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
-    w.money=amount=>`J$${Number(amount).toFixed(2)}`;
-    w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-dialog.js'),'utf8'));
-    return {...context,booking};
+    w.renderFrontDesk=()=>{};
+    const response=async (url,options)=>{
+        calls.push([url,options]);
+        if(url.endsWith('/payment-summary'))return url.includes('job-1')?depositSummary:summary;
+        if(url.startsWith('/api/pos/payment-context'))return paymentContext;
+        if(url==='/api/frontdesk/pos/launch')return {token:'launch-token',url:'/pos-window.html?launch=test'};
+        throw Error('Unexpected '+url);
+    };
+    w.json=response;
+    w.open=()=>{const target={closed:false,studioPosDirty:false,location:{},focus(){},close(){this.closed=true;}};windows.push(target);return target;};
+    return {w,calls,windows,booking,response};
 }
 
-test('Deposit toolbar offers only pending bookings and requires transaction references for non-cash payments',async()=>{
-    const {w,calls,windows}=setupDeposit();
-    try{
-        const dialog=await w.pickFrontDeskFinancialAction('RecordDeposit');
-        const form=dialog.querySelector('form');
-        assert.equal(w.document.querySelectorAll('dialog').length,1);
-        assert.deepEqual(Array.from(form.elements.bookingId.options,o=>o.value),['','booking-1']);
-        assert.equal(form.elements.bookingId.value,'');
-        assert.equal(form.elements.depositDate.value,w.frontDeskDateKey(new Date()));
-        form.elements.bookingId.value='booking-1';
-        form.elements.bookingId.dispatchEvent(new w.Event('change'));
-        assert.equal(form.elements.amount.value,'75');
-        form.elements.method.value='BankTransfer';
-        form.elements.method.dispatchEvent(new w.Event('change'));
-        assert.equal(form.elements.reference.required,true);
-        assert.equal(form.reportValidity(),false);
-        form.querySelector('[data-cancel]').click();
-        assert.equal(dialog.isConnected,false);
-        assert.equal(calls.length,0);
-        assert.equal(windows.length,0);
-    }finally{w.close();}
+const field=(w,input,value,type='input')=>{
+    input.value=value;
+    input.dispatchEvent(new w.Event(type,{bubbles:true}));
+};
+
+test('Take Payment opens over Front Desk and begins with one payment for the full outstanding balance',async t=>{
+    const {w,windows}=setup();t.after(()=>w.close());
+    const dialog=await w.launchFrontDeskPos('TakePayment',{jobId:'counter-job'});
+    await settle();
+    assert.ok(dialog.matches('dialog.studio-payment-dialog[open]'));
+    assert.match(dialog.textContent,/Take Payment.*Morgan.*Portrait.*Q-0123/s);
+    assert.match(dialog.textContent,/Discounts.*2,000.*GCT.*2,700.*Outstanding balance.*10,700/s);
+    assert.equal(dialog.querySelector('[data-amount]').value,'10700.00');
+    assert.equal(dialog.querySelectorAll('.studio-payment-row').length,1);
+    assert.equal(dialog.querySelector('[data-split]').checked,false);
+    assert.match(dialog.textContent,/Counter A · studio.staff · Open/);
+    assert.doesNotMatch(dialog.textContent,/Add Tender/i);
+    assert.equal(w.genericView.textContent,'Front Desk stays visible');
+    assert.equal(windows.length,0);
 });
 
-test('Job next action opens the same deposit modal with the eligible booking selected',async()=>{
-    const {w,booking,windows}=setupDeposit();
-    try{
-        const row={kind:'job',entityId:booking.jobId,jobId:booking.jobId,action:{route:'deposit'}};
-        w.frontDeskRequests=[];
-        w.json=async url=>url.startsWith('/api/work/next-actions')
-            ?[row]
-            :[{...booking,id:'old-booking',status:'Confirmed'},booking];
-        w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-next-actions.js'),'utf8'));
-        const dialog=await w.StudioNextActions.activate(row);
-        assert.equal(dialog.querySelector('select[name=bookingId]').value,booking.id);
-        assert.equal(w.document.querySelectorAll('dialog').length,1);
-        assert.equal(windows.length,0);
-    }finally{w.close();}
+test('Cash change, partial payment, multiple methods and removal update allocation',async t=>{
+    const {w}=setup();t.after(()=>w.close());
+    const dialog=await w.launchFrontDeskPos('TakePayment',{jobId:'counter-job'});
+    await settle();
+    const form=dialog.querySelector('form'),first=form.querySelector('.studio-payment-row');
+    field(w,first.querySelector('[data-amount]'),'5000');
+    field(w,first.querySelector('[data-cash] input'),'5500');
+    assert.match(first.querySelector('[data-change]').textContent,/500\.00/);
+    assert.match(form.querySelector('[data-payment-remaining]').textContent,/5,700\.00/);
+    assert.equal(form.querySelector('[type=submit]').disabled,false);
+    form.querySelector('[data-split]').click();
+    let rows=form.querySelectorAll('.studio-payment-row');
+    field(w,rows[1].querySelector('[data-kind]'),'Card','change');
+    assert.equal(rows[1].querySelector('[data-cash]').hidden,true);
+    assert.equal(form.querySelector('[type=submit]').disabled,true);
+    field(w,rows[1].querySelector('[data-reference] input'),'TERMINAL-123');
+    assert.match(form.querySelector('[data-payment-remaining]').textContent,/0\.00/);
+    field(w,rows[1].querySelector('[data-amount]'),'3000');
+    form.querySelector('[data-add-method]').click();
+    rows=form.querySelectorAll('.studio-payment-row');
+    assert.equal(rows[2].querySelector('[data-amount]').value,'2700.00');
+    rows[2].querySelector('[data-remove-method]').click();
+    form.querySelector('[data-split]').click();
+    assert.equal(rows[1].hidden,true);
+    assert.equal(first.querySelector('[data-amount]').value,'5000');
+    form.querySelector('[data-split]').click();
+    assert.equal(rows[1].querySelector('[data-reference] input').value,'TERMINAL-123');
+    field(w,first.querySelector('[data-amount]'),'11000');
+    assert.match(form.querySelector('[data-allocation-error]').textContent,/exceeds/);
+    assert.equal(form.querySelector('[type=submit]').disabled,true);
 });
 
-test('Preselected cash deposit retries with the same reference and refreshes its booking and job',async()=>{
-    const {w,calls,windows,booking}=setupDeposit();
-    try{
-        const updated={...booking,status:'AwaitingConfirmation',recordedDeposit:100};
-        let attempts=0,renders=0;
-        w.renderFrontDesk=()=>{renders++;};
-        w.json=async(url,options)=>{
+test('Job and delivery entry points use the shared payment dialog',async t=>{
+    const {w,windows}=setup();t.after(()=>w.close());
+    for(const view of ['jobs','delivery']){
+        w.document.body.dataset.studioView=view;
+        const dialog=await w.launchFrontDeskPos('TakePayment',{jobId:'counter-job'});
+        await settle();
+        assert.ok(dialog.open);
+        dialog.close();
+    }
+    assert.equal(windows.length,0);
+});
+
+test('Receipt windows reuse the same clean window and close a new window on failure',async t=>{
+    const {w,windows}=setup();t.after(()=>w.close());
+    await w.launchFrontDeskPos('ViewReceipt',{saleId:'one'});
+    await w.launchFrontDeskPos('ViewReceipt',{saleId:'two'});
+    assert.equal(windows.length,1);
+    windows[0].studioPosDirty=true;
+    w.json=async()=>{throw Error('Denied');};
+    await assert.rejects(w.launchFrontDeskPos('IssueRefund',{saleId:'three'}),/Denied/);
+    assert.equal(windows.length,2);
+    assert.equal(windows[0].closed,false);
+    assert.equal(windows[1].closed,true);
+});
+
+test('Unregistered completion messages cannot refresh Front Desk',async t=>{
+    const {w,calls}=setup();t.after(()=>w.close());
+    w.dispatchEvent(new w.MessageEvent('message',{origin:'https://studio.test',data:{type:'studio-pos-completed'},source:{}}));
+    await settle();assert.equal(calls.length,0);
+});
+
+test('Deposit toolbar offers pending bookings and requires a bank reference',async t=>{
+    const {w,windows}=setup();t.after(()=>w.close());
+    const dialog=await w.pickFrontDeskFinancialAction('RecordDeposit');
+    const form=dialog.querySelector('form');
+    assert.deepEqual(Array.from(form.elements.bookingId.options,o=>o.value),['','booking-1']);
+    field(w,form.elements.bookingId,'booking-1','change');
+    await settle();
+    assert.equal(dialog.querySelector('h2').textContent,'Record Deposit');
+    assert.equal(form.querySelector('[data-amount]').value,'75.00');
+    field(w,form.querySelector('[data-kind]'),'BankTransfer','change');
+    assert.equal(form.querySelector('[data-reference] input').required,true);
+    assert.equal(form.querySelector('[type=submit]').disabled,true);
+    assert.equal(windows.length,0);
+});
+
+test('Job next action opens the same deposit modal with the eligible booking selected',async t=>{
+    const {w,booking,response}=setup();t.after(()=>w.close());
+    const row={kind:'job',entityId:booking.jobId,jobId:booking.jobId,action:{route:'deposit'}};
+    w.json=async url=>url.startsWith('/api/work/next-actions')?[row]:url==='/api/frontdesk/booking-requests'?[booking]:response(url);
+    load(w,'studio-next-actions.js');
+    const dialog=await w.StudioNextActions.activate(row);
+    await settle();
+    assert.equal(dialog.querySelector('select[name=bookingId]'),null);
+    assert.match(dialog.textContent,/Morgan.*Portrait/s);
+    assert.equal(dialog.querySelector('[data-amount]').value,'75.00');
+});
+
+test('A verified deposit from another source updates the open dialog without overwriting an edited amount',async t=>{
+    const {w,booking,response}=setup();t.after(()=>w.close());
+    let scheduled,updated=false;
+    const schedule=w.setTimeout;
+    w.setTimeout=(callback,delay,...args)=>{
+        if(delay===8000){scheduled=callback;return 1;}
+        return schedule(callback,delay,...args);
+    };
+    w.json=async(url,options)=>{
+        if(updated&&url.endsWith('/payment-summary'))return {...summary,status:'Pending',pendingBooking:true,
+            balance:10650,paid:10050,requiredDeposit:100,depositOutstanding:25,depositPaid:75};
+        return response(url,options);
+    };
+    const dialog=w.openFrontDeskDeposit(booking.id);
+    await settle();
+    const amount=dialog.querySelector('[data-amount]');
+    field(w,amount,'20');
+    updated=true;
+    await scheduled();
+    assert.match(dialog.querySelector('form > [role=status]').textContent,/confirmed payment updated/);
+    assert.equal(amount.value,'20');
+    assert.match(dialog.querySelector('[data-payment-remaining]').textContent,/10,630\.00/);
+    assert.deepEqual(Array.from(dialog.querySelector('[data-kind]').options,option=>option.value),['Cash','Card','BankTransfer']);
+});
+
+test('A duplicate submit is ignored and a failed response retries the same booking payment',async t=>{
+    const {w,calls,booking,response}=setup();t.after(()=>w.close());
+    const updated={...booking,status:'AwaitingConfirmation',recordedDeposit:100};
+    let attempts=0,fail,renders=0;
+    w.renderFrontDesk=()=>{renders++;};
+    w.json=async(url,options)=>{
+        if(url.endsWith('/deposits/batch')){
             calls.push([url,options]);
-            if(url.endsWith('/pos/launch'))return {token:'booking-token'};
-            if(url.endsWith('/deposits')){
-                assert.equal(options.headers['X-Studio-Pos-Launch'],'booking-token');
-                if(++attempts===1)throw Error('Retry deposit');
-                return updated;
-            }
-            assert.equal(url,'/api/jobs/job-1');
-            return {id:'job-1',financialEvents:[{kind:'Deposit',amount:75}]};
-        };
-        const dialog=w.openFrontDeskDeposit(booking.id),form=dialog.querySelector('form');
-        assert.equal(form.elements.bookingId.value,booking.id);
-        form.elements.method.value='Cash';
-        form.elements.method.dispatchEvent(new w.Event('change'));
-        assert.equal(form.elements.reference.disabled,true);
-        form.elements.depositDate.value='2026-10-31';
-        form.elements.notes.value=' October deposit ';
-        await form.onsubmit(new w.Event('submit'));
-        assert.equal(dialog.open,true);
-        assert.equal(form.querySelector('[role=alert]').textContent,'Retry deposit');
-        await form.onsubmit(new w.Event('submit'));
-        assert.equal(dialog.isConnected,false);
-        assert.deepEqual(JSON.parse(calls[0][1].body),{action:'RecordDeposit',bookingId:'booking-1',jobId:'job-1'});
-        const payment=JSON.parse(calls[1][1].body);
-        assert.match(payment.reference,/^[0-9a-f-]{36}$/);
-        assert.deepEqual(payment,{amount:75,currency:'JMD',provider:'Cash',reference:payment.reference,depositDate:'2026-10-31',notes:'October deposit'});
-        assert.deepEqual(JSON.parse(calls[3][1].body),payment);
-        assert.equal(w.frontDeskRequests[0],updated);
-        assert.equal(w.frontDeskJobs[0].financialEvents[0].amount,75);
-        assert.equal(w.frontDeskDetails.has(booking.jobId),false);
-        assert.equal(renders,1);
-        assert.equal(windows.length,0);
-    }finally{w.close();}
+            if(++attempts===1)return new Promise((resolve,reject)=>{fail=reject;});
+            return updated;
+        }
+        if(url==='/api/jobs/job-1')return {id:'job-1',financialEvents:[{kind:'Deposit',amount:75}]};
+        return response(url,options);
+    };
+    const dialog=w.openFrontDeskDeposit(booking.id),form=dialog.querySelector('form');
+    await settle();
+    const pending=form.onsubmit(new w.Event('submit'));
+    await settle();
+    await form.onsubmit(new w.Event('submit'));
+    assert.equal(attempts,1,form.querySelector("[role=alert]").textContent);
+    fail(Error('Connection interrupted'));
+    await pending;
+    assert.match(form.querySelector('[role=alert]').textContent,/Connection interrupted/);
+    await form.onsubmit(new w.Event('submit'));
+    await settle();
+    const posts=calls.filter(([url])=>url.endsWith('/batch'));
+    assert.equal(posts[0][1].body,posts[1][1].body);
+    assert.equal(JSON.parse(posts[1][1].body).sessionId,'session-a');
+    assert.match(JSON.parse(posts[1][1].body).payments[0].reference,/^[0-9a-f-]{36}$/);
+    assert.equal(w.frontDeskRequests[0],updated);
+    assert.equal(renders,1);
+    assert.match(dialog.textContent,/Deposit recorded/);
 });
 
 test('Shared navigation does not duplicate the Front Desk content action bar',()=>{const {w}=setup();try{w.fetch=async()=>({ok:true,json:async()=>[]});w.document.body.innerHTML='<nav id="studioBreadcrumb"></nav><div id="studioPageTools"></div><div class="shell"><main></main></div>';w.document.body.dataset.studioView='today';w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-shell-nav.js'),'utf8'));w.document.dispatchEvent(new w.Event('DOMContentLoaded'));for(const view of ['today','frontdesk','jobs','workspaces','media','production','messages','schedule']){w.document.body.dataset.studioView=view;w.StudioShell.sync(view);assert.equal(w.document.querySelectorAll('[data-rail-card="actions"] [data-studio-financial-action],[data-studio-new-client],[data-studio-close-register]').length,0,view);}}finally{w.close();}});
 
 
 function setupSale() {
-    const context=setupDeposit(),{w,calls}=context;
+    const context=setup(),{w,calls}=context;
     const id='print-1';
     const job={id:'job-1',title:'Portraits',clientName:'Morgan'};
     w.frontDeskJobs=[job];
     w.StudioSubjectPicker={jobOptions:jobs=>jobs.map(item=>`<option value="${item.id}">${item.title}</option>`).join('')};
     w.money=amount=>`J$${Number(amount).toFixed(2)}`;
     w.renderFrontDesk=()=>{};
-    w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/commercial-finance.js'),'utf8'));
-    w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/pos.js'),'utf8'));
     w.sendSaleToDeviceAgent=()=>{};
     let completeAttempts=0;
     let failCompletion=false;
     w.json=async (url,options)=>{
         calls.push([url,options]);
+        if(url.startsWith('/api/pos/payment-context'))return paymentContext;
         if(url==='/api/finance/permissions')return [];
         if(url==='/api/finance/sale-preview'){
             const {jobId,sale}=JSON.parse(options.body);
             const unitPrice=jobId?700:750;
             const lines=sale.lines.map(line=>({lineId:line.lineKey,unitPrice,
-                total:unitPrice*line.quantity,discount:0,components:[{tax:{treatment:'Unrecorded'}}]}));
+                total:unitPrice*line.quantity,discount:0,discounts:[],components:[{tax:{treatment:'Unrecorded'}}]}));
             const total=lines.reduce((sum,line)=>sum+line.total,0);
             return {authority:'Cashier',snapshot:{currency:'JMD',lines,total,original:total,net:total,discount:0,
                 taxableNet:0,nonTaxableNet:0,unrecordedNet:total,tax:0}};
@@ -144,7 +247,7 @@ function setupSale() {
             if(++completeAttempts===1&&failCompletion)throw Error('Connection interrupted');
             return {id:'new-sale',tenders:[]};
         }
-        if(url.endsWith('/receipt'))return {receiptNumber:'POS-001',clientName:'Walk-in',total:1500,lines:[],tenders:[]};
+        if(url.endsWith('/receipt'))return {receiptNumber:'POS-001',currency:'JMD',clientName:'Walk-in',total:1500,lines:[],tenders:[]};
         return [];
     };
     return {...context,id,setFailCompletion:()=>{failCompletion=true;}};
@@ -179,8 +282,10 @@ test('New Sale opens one popup and completes a walk-in sale with the receipt in 
     assert.equal(JSON.parse(created[1].body).lines[0].quantity,2);
     assert.equal(JSON.parse(created[1].body).expectedTotal,1500);
     assert.equal(completed[1].headers['X-Studio-Pos-Launch'],'sale-token');
-    assert.deepEqual(JSON.parse(completed[1].body).tenders,[{kind:'Cash',amount:1500,reference:null}]);
+    assert.deepEqual(JSON.parse(completed[1].body).tenders,[{kind:'Cash',amount:1500,reference:null,cashReceived:null,operationId:JSON.parse(completed[1].body).tenders[0].operationId}]);
     assert.equal(w.document.querySelectorAll('dialog[open]').length,1);
+    dialog.querySelector('[data-receipt]').click();
+    await settle();
     assert.equal(dialog.id,'posReceiptDialog');
     assert.match(dialog.textContent,/POS-001/);
     assert.equal(windows.length,0);
@@ -198,9 +303,8 @@ test('New Sale can select a job after adding an item and retries checkout on the
     form.elements.jobId.dispatchEvent(new w.Event('change',{bubbles:true}));
     await new Promise(resolve=>setTimeout(resolve,220));
     assert.equal(form.querySelector('[data-total]').textContent,'J$700.00');
-    form.elements.payment.value='Card';
-    form.elements.payment.dispatchEvent(new w.Event('change'));
-    form.elements.reference.value='card slip';
+    field(w,form.querySelector('[data-kind]'),'Card','change');
+    field(w,form.querySelector('[data-reference] input'),'card slip');
     await form.onsubmit(new w.Event('submit'));
     assert.match(form.querySelector('[role=alert]').textContent,/Connection interrupted/);
     assert.equal(form.querySelector('fieldset').disabled,true);
@@ -210,6 +314,6 @@ test('New Sale can select a job after adding an item and retries checkout on the
     const completions=calls.filter(([url])=>url.endsWith('/complete'));
     assert.equal(completions.length,2);
     assert.equal(completions[0][1].body,completions[1][1].body);
-    assert.deepEqual(JSON.parse(completions[1][1].body).tenders,[{kind:'Card',amount:700,reference:'card slip'}]);
+    assert.deepEqual(JSON.parse(completions[1][1].body).tenders,[{kind:'Card',amount:700,reference:'card slip',cashReceived:null,operationId:JSON.parse(completions[1][1].body).tenders[0].operationId}]);
     assert.equal(windows.length,0);
 });

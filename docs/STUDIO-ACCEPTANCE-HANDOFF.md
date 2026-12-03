@@ -177,3 +177,12 @@ Register reports distinguish customer charges, deposits and balance payments. Da
 4. On a dedicated demo instance, use **Load Demo Data**. It creates illustrative rates, mixed packages, coupons, manager approvals, tax-aware sales and refunds, register history and quotations with a converted booking and partial deposit.
 
 Quotation booking conversion currently requires JMD because the existing Studio ledger posts in JMD. Legacy quotes remain accessible through their compatibility API. Historical records that lack tax detail remain visible in unrecorded totals.
+
+### Payment method and register settings
+
+Studio checkout uses the signed-in employee's active register session. The default manual methods are Cash, Card (external terminal), and Bank Transfer. Set `Studio:Payments:Methods` to a comma-separated allowlist using `Cash`, `Card`, `BankTransfer`, `Cheque`, and `Other`. Location and register allowlists can narrow the organization list.
+
+- Set `Studio:Payments:RegisterManagementEnabled` to `false` to allow authorized payments without a cash session. Ledger entries still attribute payments to the cashier.
+- Under `Studio:Payments:Locations:<workspace GUID>`, use `Methods`, `RegisterManagementEnabled`, or `CashEnabled` to control a checkout location.
+- Under `Studio:Payments:Registers:<register name>`, use `Methods` or `CashEnabled` to limit the methods at that register. Setting `CashEnabled` to `false` removes Cash from the selection and rejects direct Cash submissions.
+- In a disposable demo environment, set `Studio:Payments:Registers:Demo Reception:CashEnabled` to `false` for a cashless register, or set the organization `RegisterManagementEnabled` to `false` for the session-free workflow. The seeded commercial dataset includes split payments and historical tax scenarios.

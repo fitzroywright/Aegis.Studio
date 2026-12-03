@@ -5,8 +5,3 @@ header.pos-window-banner{background:#17314e;color:#fff;padding:10px 18px;border-
 #genericView{padding:8px;flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
 .pos-window-footer{background:#69503d;color:#fff;padding:8px 18px;flex-shrink:0}
 .hidden{display:none!important}
-.pos-payment-card{width:min(510px,100%);margin:auto;border:1px solid var(--theme-border);border-radius:9px;background:var(--theme-surface);box-shadow:0 10px 32px rgb(27 21 15 / 12%)}
-.pos-payment-card [role=alert]{color:#9b2222}
-.pos-payment-card .pos-grid{margin:0}
-.pos-payment-card .pos-grid :is(th,td){padding:6px 8px}
-.pos-payment-tender-summary{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}

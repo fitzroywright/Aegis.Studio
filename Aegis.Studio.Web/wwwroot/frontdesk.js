@@ -388,10 +388,8 @@ function frontDeskSelectedMarkup(entry){
  const detail=frontDeskDetails.get(String(entry.jobId)),job=detail?.job||entry.job||{},request=entry.request?.request||{};
  const client=frontDeskClients.find(c=>String(c.id)===String(job.clientId||request.clientId));
  const arrival=frontDeskArrival(entry),stageIndex=frontDeskArrivalStages.findIndex(([key])=>key===arrival.key);
- const events=job.financialEvents||[],financial=studioFinancials(job),quoted=request.priceSnapshot?.priceMinor;
- const ledgerPriced=events.some(event=>/^(charge|adjustment|discount|POS Sale|POS Refund)$/i.test(event.kind));
- const totalKnown=ledgerPriced||typeof quoted==='number';
- const total=Math.max(0,ledgerPriced?financial.charges:Number(quoted||0)/100),paid=events.length?financial.received:Number(entry.request?.recordedDeposit||0),balance=Math.max(0,total-paid);
+ const financial=detail?.financial||null;
+ const total=financial?.totalCharges,paid=financial?.paid,balance=financial?.balance;
  const snapshot=detail?.view?.data||{},sessions=snapshot.sessions||[],crew=[...new Set(sessions.flatMap(s=>(s.crew||[]).map(c=>c.display_name||c.user_name)).filter(Boolean))];
 
  const jobCount=client?frontDeskJobs.filter(j=>j.clientId===client.id).length:0;
@@ -407,13 +405,11 @@ function frontDeskSelectedMarkup(entry){
  if((receptionAction?.[0]==='Start'&&!receptionState.canStart)||(receptionAction?.[0]==='Complete'&&!receptionState.canComplete))receptionAction=null;
  if(receptionAction?.[0]==='Handover'&&!receptionState.photographers)receptionAction=null;
  const receptionNext=receptionAction?`<div class="fd-context-quick"><strong>Next required action</strong><button type="button" class="primary" data-fd-reception-action="${esc(receptionAction[0])}">${esc(receptionAction[1])}</button></div>`:nextMarkup;
- const canPay=(!!entry.jobId||!!pending)&&(totalKnown&&balance>0||!totalKnown)&&!['Cancelled','Archived'].includes(job.status)&&entry.request?.status!=='Cancelled';
- const depositRequired=Math.max(0,Number(request.requiredDeposit||0));
- const depositReceived=Math.max(0,Number(paid||0));
- const depositOutstanding=Math.max(0,Math.round((depositRequired-depositReceived)*100)/100);
- const canRefund=!!entry.jobId&&(paid>0||events.some(e=>/^POS Sale$/i.test(e.kind)));
- const canViewPayments=!!entry.jobId;
  const access=detail?.access?.permissions||detail?.access||{};
+ const canPay=!!financial&&access.usePos&&(pending?(balance===null||balance>0):balance>0)&&
+    !['Cancelled','Archived'].includes(job.status)&&entry.request?.status!=='Cancelled';
+ const depositRequired=financial?.requiredDeposit;
+ const depositOutstanding=financial?.depositOutstanding;
  return `<section class="fd-selected-request fd-context-panel fd-appointment-panel" aria-label="Selected customer">
  <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(client?.displayName||entry.name)} ${jobCount>1?'<small class="fd-returning">Returning client</small>':''}</h2><p>${esc(client?.phone||request.clientPhone||'')}${(client?.phone||request.clientPhone)&&(client?.email||request.clientEmail)?' · ':''}${esc(client?.email||request.clientEmail||entry.contact||'')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-client>✎ Edit customer</button>':''}</header>
  <section class="fd-context-section"><div class="fd-context-title"><h3>${entry.jobId?`<button type="button" class="fd-job-title-link" data-fd-open-selected title="Open job">${esc(entry.title)}</button>`:esc(entry.title)}</h3>${frontDeskStatusPill(frontDeskGridStatusOf({...entry,job}))}</div>
@@ -427,13 +423,20 @@ function frontDeskSelectedMarkup(entry){
      const complete=i<stageIndex&&(!field||!!value);
      return `<li class="fd-tone-${key}" ${i===stageIndex?'aria-current="step"':''} data-complete="${complete}"><span>${complete?'✓':'●'}</span>${label}${value?`<small><time datetime="${esc(value)}">${esc(new Date(value).toLocaleTimeString([],{timeZone:'America/Jamaica',hour:'2-digit',minute:'2-digit'}))}</time></small>`:''}${i===stageIndex&&arrival.key==='arrived'?'<small>'+esc(frontDeskWaiting(entry))+'</small>':''}</li>`;
  }).join('')}</ol>${receptionState?.handoverTo?.length?`<p class="muted">Handover to ${esc(receptionState.handoverTo.join(', '))}</p>`:''}`}</section>`:''}
- <section class="fd-context-section"><h3>Payment summary</h3><dl class="fd-money fd-payment-aligned">
- <div><dt>Total</dt><dd>${totalKnown?esc(money(total)):'Not priced'}</dd><button type="button" class="action" data-fd-payment ${canPay?'':'disabled'}>Take payment</button></div>
- <div><dt>Paid</dt><dd>${esc(money(paid))}</dd><button type="button" class="action" data-fd-issue-refund ${canRefund?'':'disabled'}>Request refund</button></div>
- <div class="fd-payment-balance"><dt>Balance</dt><dd>${totalKnown?esc(money(balance)):'Not priced'}</dd><button type="button" class="action" data-fd-payment-history ${canViewPayments?'':'disabled'}>Payment history</button></div>
- </dl>
-  ${totalKnown&&total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}</section>
- ${pending&&depositRequired>0?`<section class="fd-context-section" aria-label="Deposit"><h3>Deposit</h3><dl class="fd-money fd-payment-aligned"><div><dt>Required deposit</dt><dd>${esc(money(depositRequired))}</dd></div><div><dt>Received</dt><dd>${esc(money(depositReceived))}</dd></div><div class="fd-payment-balance"><dt>Outstanding deposit</dt><dd>${esc(money(depositOutstanding))}</dd></div></dl><div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Send deposit request</button>':'<span>Deposit requirement met</span>'}</div></section>`:''}
+ ${financial?`<section class="fd-context-section"><h3>Payment summary</h3>
+ ${StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid'})}
+ <div class="fd-context-actions">
+ ${canPay?`<button type="button" class="action" data-fd-payment>${pending?'Record deposit':'Take payment'}</button>`:''}
+ ${entry.jobId&&(access.usePos||access.viewFinancials)?'<button type="button" class="action" data-fd-payment-history>View receipts and payments</button>':''}
+ ${entry.jobId&&access.refundVoidPos&&paid>0?'<button type="button" class="action" data-fd-issue-refund>Request refund</button>':''}
+ </div>
+ ${total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}
+ </section>`:''}
+ ${pending&&depositRequired>0?`<section class="fd-context-section" aria-label="Deposit"><h3>Deposit</h3>
+ ${StudioCommercialUI.moneyRows([['Required deposit',depositRequired],['Deposit paid',financial.depositPaid],
+    ['Deposit outstanding',depositOutstanding,true]],financial.currency)}
+ ${access.usePos?`<div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Send deposit request</button>':'<span>Deposit requirement met</span>'}</div>`:''}
+ </section>`:''}
  ${entry.jobId?`<details class="fd-production-context fd-context-section"><summary>Booking and session details</summary><dl class="fd-context-facts">${fact('Photographer',esc(crew.join(', ')||'Not assigned'))}${fact('Job owner',esc(snapshot.owner||job.jobOwner||job.jobLead||'Not assigned'))}${fact('Subjects',subjects?esc(subjects.length):'Unavailable')}${fact('Session plan','<button type="button" class="fd-text-action" data-fd-session-plan>View session plan →</button>')}</dl></details>`:''}
  <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${entry.jobId&&(access.editJob||access.manageProduction)?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):detail?.loading?'Loading notes…':'No notes recorded.'}</div></section>
  ${detail?.error?'<p role="alert">'+esc(detail.error)+'</p><button type="button" class="fd-text-action" data-fd-detail-retry>Retry details</button>':''}<p role="alert" data-fd-selection-error></p></section>`;
@@ -547,9 +550,9 @@ async function frontDeskAddContextNote(entry){
 async function loadFrontDeskSelectedDetails(entry){
  const key=String(entry.jobId),state={loading:true};frontDeskDetails.set(key,state);
  if(document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)&&genericView.querySelector('.fd-selected-request')){genericView.querySelector('.fd-selected-request').outerHTML=frontDeskSelectedMarkup(entry);bindFrontDeskSelection(entry);}
- const results=await Promise.allSettled([json('/api/jobs/'+key),json('/api/jobs/'+key+'/connected-workflow'),json('/api/jobs/'+key+'/session-plan'),json('/api/jobs/'+key+'/notes'),json('/api/jobs/'+key+'/access')]);
+ const results=await Promise.allSettled([json('/api/jobs/'+key),json('/api/jobs/'+key+'/connected-workflow'),json('/api/jobs/'+key+'/session-plan'),json('/api/jobs/'+key+'/notes'),json('/api/jobs/'+key+'/access'),json('/api/jobs/'+key+'/payment-summary').catch(()=>null)]);
  if(frontDeskDetails.get(key)!==state)return;
- state.loading=false;const names=['job','view','subjects','notes','access'];results.forEach((result,i)=>{if(result.status==='fulfilled')state[names[i]]=result.value;else state.error='Some job details could not be loaded.';});
+ state.loading=false;const names=['job','view','subjects','notes','access','financial'];results.forEach((result,i)=>{if(result.status==='fulfilled')state[names[i]]=result.value;else state.error='Some job details could not be loaded.';});
 
  if(document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)&&genericView.querySelector('.fd-selected-request')){genericView.querySelector('.fd-selected-request').outerHTML=frontDeskSelectedMarkup(entry);bindFrontDeskSelection(entry);}
 }

@@ -13,7 +13,7 @@ public sealed record PriceInput(Guid LineId, decimal UnitPrice, int Quantity, Ta
 
 public sealed record DiscountInput(DiscountKind Kind, decimal Value, IReadOnlyCollection<Guid>? EligibleLines = null,
     Guid? RuleId = null, string? Description = null, decimal? Maximum = null, decimal MinimumPurchase = 0,
-    string? Reason = null, string? AppliedBy = null, string? ApprovedBy = null, Guid? ApprovalId = null, string? Source = null, string? CouponCode = null);
+    string? Reason = null, string? AppliedBy = null, string? ApprovedBy = null, Guid? ApprovalId = null, string? Source = null, string? CouponCode = null, bool? LineLevel = null);
 
 public sealed record AppliedDiscount(DiscountInput Input, decimal Amount);
 

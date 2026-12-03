@@ -85,23 +85,31 @@ public sealed partial class AccountingStore
     internal static RegisterSession RequirePostingRegister(NpgsqlConnection c, NpgsqlTransaction tx, string? terminal, string actor)
     {
         RequirePostingDay(c, tx);
+        return FindPostingRegister(c, tx, terminal, actor).Session
+            ?? throw new InvalidOperationException("Open a register assigned to you before posting a transaction. A register with a pending handover or cash count cannot post.");
+    }
+
+    internal static (RegisterSession? Session, Guid? Workspace) FindPostingRegister(NpgsqlConnection c,
+        NpgsqlTransaction? tx, string? terminal, string actor)
+    {
         using var q = Command(c, tx, $"""
-            select {SessionColumns} from studio_register_sessions s
+            select {SessionColumns},(select t.workspace_id from studio_register_terminals t where t.terminal_id=s.terminal_id)
+            from studio_register_sessions s
             where ($1::text is null or terminal_id=$1) and closed_at_utc is null and status='Open'
               and lower(cashier_user_id)=lower($2)
+              and exists(select 1 from studio_register_terminals t where t.terminal_id=s.terminal_id and t.enabled)
               and not exists(select 1 from studio_register_handovers h where h.session_id=s.id and h.accepted_at_utc is null and h.cancelled_at_utc is null)
-            order by opened_at_utc desc limit 1
+            order by opened_at_utc desc,s.id limit 1
             """, terminal, actor);
         using var r = q.ExecuteReader();
-        if (!r.Read()) throw new InvalidOperationException("Open a register assigned to you before posting a transaction. A register with a pending handover or cash count cannot post.");
-        return ReadSession(r);
+        return r.Read() ? (ReadSession(r), r.IsDBNull(10) ? null : r.GetGuid(10)) : (null, null);
     }
 
     internal static void PostEntry(NpgsqlConnection c, NpgsqlTransaction tx, Guid id, Guid? sessionId,
         Guid sourceId, Guid? jobId, string kind, TenderKind? tender, decimal amount, string actor,
         string? reason, string? reference)
     {
-        if (kind is "Deposit" or "Settlement" or "Sale" && tender is TenderKind.Card or TenderKind.BankTransfer)
+        if (kind is "Deposit" or "Settlement" or "Sale" && tender is TenderKind.Card or TenderKind.BankTransfer or TenderKind.Cheque)
         {
             reference = RequiredText(reference, "Payment reference", 200);
             using var check = Command(c, tx, """
@@ -110,11 +118,11 @@ public sealed partial class AccountingStore
                 """, (int)tender.Value, reference);
             if ((bool)check.ExecuteScalar()!) throw new InvalidOperationException("This payment reference was already posted.");
         }
-        if (sessionId.HasValue && amount < 0 && tender is not (null or TenderKind.Cash) && !string.IsNullOrWhiteSpace(reference))
+        if (amount < 0 && tender is not (null or TenderKind.Cash) && !string.IsNullOrWhiteSpace(reference))
         {
             using var check = Command(c, tx, """
                 select exists(select 1 from studio_register_entries where tender=$1 and lower(reference)=lower($2)
-                  and amount<0 and source_id<>$3 and session_id is not null)
+                  and amount<0 and source_id<>$3 and kind in ('SaleRefund','SettlementRefund','DepositReversal'))
                 """, (int)tender.Value, reference, sourceId);
             if ((bool)check.ExecuteScalar()!) throw new InvalidOperationException("This refund reference was already posted.");
         }
@@ -265,14 +273,8 @@ public sealed partial class AccountingStore
         tx.Commit();
     }
 
-    internal static Guid? ActiveWorkspace(NpgsqlConnection c, NpgsqlTransaction? tx, string actor)
-    {
-        using var q = Command(c, tx, """
-            select t.workspace_id from studio_register_sessions s join studio_register_terminals t on t.terminal_id=s.terminal_id
-            where s.closed_at_utc is null and lower(s.cashier_user_id)=lower($1) order by s.opened_at_utc desc limit 1
-            """, actor);
-        return q.ExecuteScalar() as Guid?;
-    }
+    internal static Guid? ActiveWorkspace(NpgsqlConnection c, NpgsqlTransaction? tx, string actor, string? terminal = null) =>
+        FindPostingRegister(c, tx, terminal, actor).Workspace;
 
     public IReadOnlyList<RegisterEntry> History(Guid sessionId, string actor, bool manager)
     {
@@ -287,18 +289,18 @@ public sealed partial class AccountingStore
         using var c = database.OpenConnection();
         using var q = Command(c, null, """
             select e.id,null::uuid,e.id,e.job_id,e.kind,null::integer,e.amount,coalesce(e.recorded_by,''),
-                e.note,e.payment_method,e.created_at_utc,s.id,false
+                e.note,e.payment_method,e.created_at_utc,s.id,false,null::uuid,null::uuid
             from studio_financial_events e left join studio_pos_sales s on s.id=e.id and s.status=2
             where e.job_id=$1 and lower(e.kind) in ('payment','paymentconfirmation','deposit','refund','reversal','pos sale','pos refund')
                 and not exists(select 1 from studio_register_entries p where p.source_id=e.id)
             union all
             select p.id,p.session_id,p.source_id,p.job_id,p.kind,p.tender,p.amount,p.actor,p.reason,p.reference,p.posted_at_utc,
-                s.id,($2 and d.id is not null and p.session_id is not null and p.kind in ('Deposit','Settlement') and p.amount > 0
+                s.id,($2 and d.id is not null and (p.session_id is not null or d.operation_id is not null) and p.kind in ('Deposit','Settlement') and p.amount > 0
                     and not exists(select 1 from studio_register_refund_requests rr
                         where rr.source_kind='Payment' and rr.source_id=p.id and rr.status in ('Pending','Approved'))
                     and p.amount > coalesce((select sum(-re.amount) from studio_register_entries re
                         join studio_register_refund_requests rr on rr.id=re.source_id where rr.source_kind='Payment'
-                        and rr.source_id=p.id and rr.status='Executed'),0))
+                        and rr.source_id=p.id and rr.status='Executed'),0)),d.request_id,coalesce(d.operation_id,d.id)
             from studio_register_entries p left join studio_pos_sales s on s.id=p.source_id and s.status=2
             left join studio_frontdesk_deposits d on d.id=p.source_id
             where p.job_id=$1 order by 11 desc,1
@@ -325,7 +327,9 @@ public sealed partial class AccountingStore
                 r.GetDecimal(6), r.GetString(7), Optional(r, 8), Optional(r, 9), r.GetFieldValue<DateTimeOffset>(10))
             {
                 PosSaleId = r.FieldCount > 11 && !r.IsDBNull(11) ? r.GetGuid(11) : null,
-                CanRequestPaymentRefund = r.FieldCount > 12 && r.GetBoolean(12)
+                CanRequestPaymentRefund = r.FieldCount > 12 && r.GetBoolean(12),
+                BookingId = r.FieldCount > 13 && !r.IsDBNull(13) ? r.GetGuid(13) : null,
+                BookingReceiptId = r.FieldCount > 14 && !r.IsDBNull(14) ? r.GetGuid(14) : null
             });
         return entries;
     }

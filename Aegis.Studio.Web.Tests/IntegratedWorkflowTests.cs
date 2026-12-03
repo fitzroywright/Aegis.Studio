@@ -273,6 +273,7 @@ public sealed class IntegratedWorkflowTests
             try
             {
                 Database.InitializeAsync().GetAwaiter().GetResult();new StudioFeatureDatabase(source).InitializeAsync().GetAwaiter().GetResult();
+                new Aegis.Studio.Web.FrontDesk.FrontDeskBookingRequestStore(Database).EnsureSchema();
                 Accounting=new AccountingStore(Database,new NullAccountingGateway());
                 new WorkspaceJobStore(Database).EnsureSchema();new StudioClientStore(Database).Migrate();new ScheduleStore(Database,new ConfigurationBuilder().Build()).EnsureOperationalSchema();
                 ExternalBookingResourceHolds.EnsureSchema(Database);

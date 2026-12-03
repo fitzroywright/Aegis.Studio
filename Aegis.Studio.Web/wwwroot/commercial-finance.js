@@ -11,20 +11,66 @@
     function write(url,body,method='POST'){
         return json(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     }
-    function taxLabel(tax){
-        if(tax.treatment===0||tax.treatment==='Unrecorded')return 'Tax unrecorded';
-        if(tax.rate)return `${tax.rateName||tax.categoryName||'Tax'} ${tax.rate}%${tax.inclusive?' incl.':''}`;
-        return tax.categoryName||({2:'Zero-rated',3:'Exempt',4:'Outside scope',ZeroRated:'Zero-rated',Exempt:'Exempt',OutsideScope:'Outside scope'}[tax.treatment]||'Taxable');
+    function taxTreatment(tax){
+        return ({0:'Tax treatment unavailable',2:'Zero-rated',3:'Exempt',4:'Non-taxable',
+            Unrecorded:'Tax treatment unavailable',ZeroRated:'Zero-rated',Exempt:'Exempt',OutsideScope:'Non-taxable'}[tax.treatment]);
     }
-    function priceSummary(snapshot,payment=null){
-        if(!snapshot)return '<p class="muted">Tax details unrecorded.</p>';
-        const format=amount=>new Intl.NumberFormat(undefined,{style:'currency',currency:snapshot.currency}).format(amount);
-        const taxes=(snapshot.taxBreakdown??[]).filter(t=>t.tax.rate>0).map(t=>[taxLabel(t.tax),t.taxAmount]);
-        const rows=[['Original subtotal',snapshot.original],['Discounts',-snapshot.discount],['Net before tax',snapshot.net],
-            ['Taxable subtotal',snapshot.taxableNet],['Non-taxable subtotal',snapshot.nonTaxableNet],
-            ...(snapshot.unrecordedNet?[['Tax treatment unrecorded',snapshot.unrecordedNet]]:[]),...taxes,['Total tax',snapshot.tax],
-            ...(payment===null?[]:[['Paid',payment.paid],['Balance',payment.balance]])];
-        return `<dl class="studio-dialog-amounts">${rows.map(([label,amount])=>`<div><dt>${esc(label)}</dt><dd>${format(amount)}</dd></div>`).join('')}</dl>`;
+    function taxLabel(tax){
+        const treatment=taxTreatment(tax);
+        if(treatment)return tax.categoryName?`${tax.categoryName} · ${treatment}`:treatment;
+        const mode=tax.inclusive?'Inclusive':'Exclusive';
+        const rate=tax.rateName||tax.categoryName||'Tax';
+        const category=tax.categoryName&&tax.categoryName!==rate?` · ${tax.categoryName}`:'';
+        return `${rate}${category} (${tax.rate??0}%, ${mode.toLowerCase()})`;
+    }
+    function moneyRows(rows,currency='JMD'){
+        return `<dl class="studio-payment-summary">${rows.map(([label,amount,strong])=>
+            `<div${strong?' class="studio-payment-emphasis"':''}><dt>${esc(label)}</dt><dd>${amount==null?'Unavailable':StudioPayment.format(amount,currency)}</dd></div>`).join('')}</dl>`;
+    }
+    function priceSummary(snapshot,payment=null,{hideTotal=false}={}){
+        const currency=snapshot?.currency||payment?.currency||'JMD';
+        const booking=payment?.bookingTax;
+        const total=payment?.totalCharges??snapshot?.total??null;
+        const allocated=new Map();
+        for(const line of snapshot?.lines||[]){
+            for(const discount of line.discounts){
+                const input=discount.input;
+                const percentage=input.kind==='Percentage'||input.kind===0;
+                const scope=input.lineLevel===true?'Line discount':input.lineLevel===false?'Transaction discount':'Discount';
+                const name=input.description&&input.description!=='Discretionary discount'?` · ${input.description}`:'';
+                const label=`${scope}${name}${percentage?` (${input.value}%)`:''}`;
+                allocated.set(label,(allocated.get(label)||0)+discount.amount);
+            }
+        }
+        const [singleDiscount]=allocated;
+        const discounts=allocated.size===1?[[singleDiscount[0],-singleDiscount[1]]]:
+            [['Discounts',snapshot?(-snapshot.discount||0):payment?.ledgerDiscount?-payment.ledgerDiscount:null],
+                ...[...allocated].map(([label,amount])=>[label,-amount])];
+        const rows=[['Original subtotal',snapshot?.original??(booking?.netMinor!=null?booking.netMinor/100:null)],
+            ...discounts,
+            ['Net subtotal before tax',snapshot?.net??(booking?.netMinor!=null?booking.netMinor/100:null)]];
+        if(snapshot&&payment?.ledgerDiscount)rows.push(['Additional ledger discounts',-payment.ledgerDiscount]);
+        const rates=(snapshot?.taxBreakdown??booking?.breakdown??[]).map(({tax,net,taxAmount})=>
+            [taxLabel(tax),taxTreatment(tax)?net:taxAmount]);
+        const tax=snapshot?.tax??(booking?.taxMinor!=null?booking.taxMinor/100:null);
+        const taxDetails=rates.length>2?`<details class="studio-payment-tax-details"><summary>Tax breakdown</summary>${moneyRows(rates,currency)}</details>`:'';
+        const soleTax=rates.length===1&&rates[0][1]===tax&&tax>0;
+        const totals=soleTax?[[`Total tax · ${rates[0][0]}`,tax]]:
+            [...(rates.length<=2?rates:[]),['Total tax',tax]];
+        const pricedTotal=snapshot?.total??(booking?(booking.netMinor+booking.taxMinor)/100:null);
+        if(pricedTotal!==null&&total!==null&&total!==pricedTotal)
+            totals.push(['Adjustments to recorded charges',total-pricedTotal]);
+        if(!hideTotal)totals.push(['Total charges',total,true]);
+        if(payment){
+            const paid=payment.paid;
+            if(paid!=null)totals.push([payment.paidLabel||'Previously paid',payment.paidLabel==='Paid'||paid===0?paid:-paid]);
+            if(payment.refunds)totals.push(['Refunds',payment.refunds]);
+            totals.push([payment.balanceLabel||'Outstanding balance',payment.balance,true]);
+        }
+        const incomplete=payment?.incompletePricing||tax===null||snapshot?.taxBreakdown?.some(t=>t.tax.treatment===0||t.tax.treatment==='Unrecorded')||booking?.recorded===false;
+        return moneyRows(rows,currency)+taxDetails+moneyRows(totals,currency)+
+            (incomplete?'<small class="muted">Historical tax details are unavailable for some or all charges.</small>':'')+
+            (booking?.recorded&&!rates.length?'<small class="muted">Historical tax rates and categories are unavailable.</small>':'');
     }
     async function edit(title,fields,save){
         const dialog=studioDialog(title,`<form class="commercial-form">${fields}<p role="alert"></p><footer><button type="submit" class="primary">Save</button></footer></form>`);
@@ -171,6 +217,6 @@
         });
     }
 
-    window.StudioCommercialUI={permissions,write,priceSummary,taxLabel,renderPricing,approvals,
+    window.StudioCommercialUI={permissions,write,priceSummary,moneyRows,taxLabel,renderPricing,approvals,
         edit,input,check,select,textarea,enumValues,choices,multi,selected,value,number,localDate,table,xButton};
 })();

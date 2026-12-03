@@ -136,6 +136,7 @@ public sealed class PricingConfigurationStore(StudioDatabase database)
             alter table studio_pos_sales add column if not exists pricing_snapshot jsonb;
             alter table studio_pos_sales add column if not exists pricing_workspace_id uuid references studio_workspaces(id);
             alter table studio_pos_sales add column if not exists pricing_register_id uuid;
+            alter table studio_pos_sales add column if not exists settlement_summary jsonb;
             alter table studio_pos_sale_lines add column if not exists line_total numeric(18,2) check(line_total >= 0);
             alter table studio_pos_refund_lines add column if not exists line_total numeric(18,2) check(line_total >= 0);
             alter table studio_pos_refund_lines add column if not exists pricing_reversal jsonb;

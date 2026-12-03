@@ -126,6 +126,7 @@ public static class PosHardeningEndpoints
         });
 
         app.MapRegister();
+        PaymentContext.MapPaymentContext(app);
 
         RouteGroupBuilder accountingAdmin = app.MapGroup("/api/admin/accounting")
             .RequireAuthorization(new AuthorizeAttribute { Roles = "Administrator" });

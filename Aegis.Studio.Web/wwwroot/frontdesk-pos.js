@@ -4,8 +4,11 @@ function authorizeFrontDeskPos(action,context){
     return json('/api/frontdesk/pos/launch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...context})});
 }
 async function launchFrontDeskPos(action,context={}){
-    if(!['IssueRefund','ViewReceipt'].includes(action)&&document.body.dataset.studioView!=='frontdesk')throw Error('Start this financial action from Front Desk.');
     if(action==='NewSale')return openFrontDeskNewSale(context.jobId);
+    if(action==='TakePayment')return openPosBalancePayment(context.jobId);
+    if(action==='RecordDeposit')return openFrontDeskDeposit(context.bookingId);
+    if(action==='CloseRegister')return studioNavigate('register');
+    if(!['IssueRefund','ViewReceipt'].includes(action))throw Error('Choose a financial operation.');
     const reusable=frontDeskPosWindow&&!frontDeskPosWindow.closed&&!frontDeskPosWindow.studioPosDirty;
     const target=reusable?frontDeskPosWindow:window.open('about:blank',`StudioPos-${crypto.randomUUID()}`,`popup=yes,width=${screen.availWidth},height=${screen.availHeight},left=0,top=0`);
     if(!target)throw Error('Allow popups for Studio to open this financial operation.');
@@ -13,111 +16,42 @@ async function launchFrontDeskPos(action,context={}){
     catch(error){if(!reusable)target.close();throw error;}
 }
 function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
-    // Pending bookings must use the booking deposit ledger until confirmed.
-    if(document.body.dataset.studioView!=='frontdesk')throw Error('Financial actions are available from Front Desk.');
-    const bookings=requests.filter(b=>!['Confirmed','Cancelled'].includes(b.status));
-    const preselected=bookings.some(b=>b.id===bookingId);
-    const dialog=studioDialog('Take Payment',`<form class="studio-compact-form fd-deposit-form">
-        <label>Apply Payment To<select name="bookingId" required ${preselected?'':'autofocus'}><option value="">Choose a booking…</option>
-        ${bookings.map(b=>`<option value="${esc(b.id)}" ${b.id===bookingId?'selected':''}>${esc(b.request.clientName)} · ${esc(b.request.title)}${b.intakeReference?' · '+esc(b.intakeReference):''}</option>`).join('')}</select></label>
-        <dl class="studio-dialog-amounts" data-deposit-summary hidden><div><dt>Deposit remaining</dt><dd data-deposit-remaining></dd></div></dl>
-        <div class="studio-dialog-pair">
-            <label>Payment purpose<select name="purpose"><option value="deposit">Deposit</option><option value="partial">Partial payment</option><option value="full">Full settlement</option></select></label>
+    const bookings=requests.filter(booking=>!['Confirmed','Cancelled'].includes(booking.status));
+    const selected=bookings.find(booking=>booking.id===bookingId);
+    const picker=selected?'':`<label>Booking<select name="bookingId" required autofocus><option value="">Choose a booking…</option>
+        ${bookings.map(booking=>`<option value="${esc(booking.id)}">${esc(booking.request.clientName)} · ${esc(booking.request.title)}</option>`).join('')}</select></label>`;
+    const refresh=async id=>{
+        const booking=bookings.find(candidate=>candidate.id===id);
+        if(!booking?.jobId)throw Error('Choose a booking with a linked job.');
+        const summary=await json(`/api/jobs/${booking.jobId}/payment-summary`);
+        const suggested=summary.depositOutstanding>0?Math.min(summary.depositOutstanding,summary.balance??summary.depositOutstanding):summary.balance;
+        return {summary,suggested,rejection:!summary.pendingBooking||['Cancelled','Archived'].includes(summary.status)
+            ?'This booking is no longer eligible for deposits.':summary.balance===0?'This booking has no outstanding balance.':''};
+    };
+    return openPaymentCollection({
+        title:'Record Deposit',action:'Record Deposit',selection:selected?.id,picker,showDeposit:true,refresh,
+        extra:`<details class="studio-payment-tax-details"><summary>Deposit date and notes</summary>
             <label>Deposit date<input name="depositDate" type="date" value="${frontDeskDateKey(new Date())}" required></label>
-        </div>
-        <div class="studio-dialog-pair">
-            <label>Amount (JMD)<input name="amount" type="number" min=".01" max="999999999" step=".01" required ${preselected?'autofocus':''}></label>
-            <label class="fd-payment-method">Payment method<select name="method" required><option value="">Choose a method…</option><option>Cash</option><option>Card</option><option value="BankTransfer">Bank Transfer</option><option>Other</option></select></label>
-        </div>
-        <label data-reference hidden>Reference number<input name="reference" maxlength="200" disabled></label>
-        <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label>
-        <p role="alert" hidden></p>
-        <div class="dialog-actions"><button type="button" data-cancel>Cancel</button><button class="primary" type="submit" ${bookings.length?'':'disabled'}>Record Payment</button></div>
-    </form>`, {size:'small'});
-    const form=dialog.querySelector('form');
-    const {amount,bookingId:target,method,reference,depositDate,notes,purpose}=form.elements;
-    const alert=form.querySelector('[role=alert]');
-    const submit=form.querySelector('[type=submit]');
-    const cancel=form.querySelector('[data-cancel]');
-    const close=dialog.querySelector('[data-close]');
-    const cashReference=crypto.randomUUID();
-    const showError=message=>{alert.textContent=message;alert.hidden=!message;};
-    const outstandingBalance=booking=>{
-        if(!booking)return null;
-        const job=frontDeskJobs.find(j=>String(j.id)===String(booking.jobId));
-        const events=job?.financialEvents||[];
-        const priced=events.some(e=>/^(charge|adjustment|discount|POS Sale|POS Refund)$/i.test(e.kind));
-        const quoted=booking.request?.priceSnapshot?.priceMinor;
-        if(!priced&&typeof quoted!=='number')return null;
-        const financial=job?studioFinancials(job):null;
-        const total=priced?financial.charges:quoted/100;
-        const received=events.length?financial.received:Number(booking.recordedDeposit||0);
-        return Math.max(0,Math.round((total-received)*100)/100);
-    };
-    const suggestAmount=()=>{
-        const booking=bookings.find(b=>b.id===target.value);
-        const due=booking?Math.max(0,Math.round((Number(booking.request.requiredDeposit||0)-Number(booking.recordedDeposit||0))*100)/100):0;
-        form.querySelector('[data-deposit-summary]').hidden=!booking;
-        form.querySelector('[data-deposit-remaining]').textContent=money(due);
-        const balance=outstandingBalance(booking);
-        purpose.querySelector('[value=full]').disabled=balance===null||balance<=0;
-        if(purpose.value==='full'&&purpose.querySelector('[value=full]').disabled)purpose.value='partial';
-        amount.max=balance===null?'999999999':String(balance);
-        amount.readOnly=purpose.value==='full';
-        const suggested=purpose.value==='full'?balance:purpose.value==='deposit'?Math.min(due,balance??due):0;
-        amount.value=suggested>0?suggested:'';
-    };
-    if(!bookings.length)showError('No pending bookings.');
-    suggestAmount();
-    target.onchange=()=>{purpose.value='deposit';suggestAmount();};
-    purpose.onchange=suggestAmount;
-    method.onchange=()=>{
-        const required=method.value!==''&&method.value!=='Cash';
-        reference.closest('[data-reference]').hidden=!required;
-        reference.required=required;
-        reference.disabled=!required;
-        reference.setCustomValidity('');
-    };
-    reference.oninput=()=>reference.setCustomValidity('');
-    cancel.onclick=()=>dialog.close();
-    dialog.addEventListener('cancel',event=>{if(close.disabled)event.preventDefault();});
-    form.onsubmit=async event=>{
-        event.preventDefault();
-        if(submit.disabled)return;
-        const booking=bookings.find(b=>b.id===target.value);
-        if(!booking||!form.reportValidity())return;
-        if(reference.required&&!reference.value.trim()){
-            reference.setCustomValidity('Enter a reference number.');
-            reference.reportValidity();
-            return;
+            <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label></details>`,
+        load:async id=>{
+            const [details,context]=await Promise.all([refresh(id),json(`/api/pos/payment-context?bookingId=${encodeURIComponent(id)}`)]);
+            return {...details,context};
+        },
+        submit:async ({selection:id,context,payments,attempt,summary,details})=>{
+            const booking=bookings.find(candidate=>candidate.id===id);
+            attempt.launch??=await authorizeFrontDeskPos('RecordDeposit',{bookingId:id,jobId:booking.jobId});
+            const updated=await paymentWrite(`/api/frontdesk/booking-requests/${id}/deposits/batch`,{
+                operationId:attempt.id,terminalId:context.session?.terminalId,sessionId:context.session?.id,
+                payments:payments.map(payment=>({amount:payment.amount,currency:summary.currency,provider:payment.kind,
+                    reference:payment.reference||payment.operationId,cashReceived:payment.cashReceived,depositDate:details.depositDate,notes:details.notes?.trim()||null}))
+            },attempt.launch);
+            return {updated,receiptId:attempt.id};
+        },
+        success:({updated,receiptId},dialog)=>{
+            offerPaymentReceipt(dialog,current=>showBookingReceipt(updated.id,receiptId,current),'Deposit recorded.');
+            void refreshFrontDeskDeposit(updated);
         }
-        const balance=outstandingBalance(booking);
-        if(purpose.value==='full'&&(balance===null||Math.abs(Number(amount.value)-balance)>.001)){showError('Enter the full outstanding balance.');return;}
-        if(purpose.value==='partial'&&balance!==null&&Number(amount.value)>=balance){showError('Select Full settlement for the outstanding balance.');return;}
-        const payment={
-            amount:Number(amount.value),currency:booking.request.currency,provider:method.value,
-            reference:reference.required?reference.value.trim():cashReference,
-            depositDate:depositDate.value,notes:notes.value.trim()||null,
-            ...(purpose.value==='deposit'?{}:{purpose:purpose.value})
-        };
-        submit.disabled=cancel.disabled=close.disabled=true;
-        showError('');
-        let updated;
-        try{
-            const launch=await authorizeFrontDeskPos('RecordDeposit',{bookingId:booking.id,jobId:booking.jobId});
-            updated=await json(`/api/frontdesk/booking-requests/${booking.id}/deposits`,{
-                method:'POST',headers:{'Content-Type':'application/json','X-Studio-Pos-Launch':launch.token},
-                body:JSON.stringify(payment)
-            });
-        }catch(error){
-            showError(error.message);
-            submit.disabled=cancel.disabled=close.disabled=false;
-            return;
-        }
-        dialog.close();
-        await refreshFrontDeskDeposit(updated);
-    };
-    return dialog;
+    });
 }
 async function refreshFrontDeskDeposit(booking){
     frontDeskRequests=frontDeskRequests.map(b=>b.id===booking.id?booking:b);
@@ -134,7 +68,7 @@ async function refreshFrontDeskDeposit(booking){
 async function openFrontDeskNewSale(jobId=''){
     const existing=document.querySelector('.pos-new-sale[open]');
     if(existing)return existing;
-    const jobs=frontDeskJobs;
+    const jobs=document.body.dataset.studioView==='frontdesk'?frontDeskJobs:await json('/api/jobs');
     const dialog=studioDialog('New Sale',`<form class="pos-new-sale-form">
         <fieldset class="pos-new-sale-columns">
             <section aria-label="Items">
@@ -155,8 +89,7 @@ async function openFrontDeskNewSale(jobId=''){
                 </details>
                 <div data-sale-breakdown></div>
                 <div class="pos-new-sale-total"><strong>Total</strong><output aria-live="polite" data-total></output></div>
-                <label>Payment method<select name="payment"><option>Cash</option><option>Card</option><option value="BankTransfer">Bank transfer</option><option>Other</option></select></label>
-                <label data-payment-reference hidden>Payment reference<input name="reference" maxlength="200"></label>
+                <div class="studio-compact-form pos-sale-payment" data-sale-payment></div>
                 <details class="pos-new-sale-job" ${jobId?'open':''}>
                     <summary>Link to a job (optional)</summary>
                     <label><span class="sr-only">Job</span><select name="jobId" aria-label="Job" data-job-picker>
@@ -168,6 +101,7 @@ async function openFrontDeskNewSale(jobId=''){
         </fieldset>
         <p class="pos-new-sale-error" role="alert" hidden></p>
         <footer class="pos-new-sale-footer">
+            <small class="studio-payment-register"></small>
             <button type="button" class="action" data-cancel>Cancel</button>
             <button type="submit" class="primary" disabled>Complete Sale</button>
         </footer>
@@ -178,7 +112,7 @@ async function openFrontDeskNewSale(jobId=''){
     dialog.setAttribute('aria-labelledby',title.id);
     const form=dialog.querySelector('form');
     const fields=form.querySelector('fieldset');
-    const {search,payment,reference,jobId:job}=form.elements;
+    const {search,jobId:job}=form.elements;
     const items=form.querySelector('[data-items]');
     const cart=form.querySelector('[data-cart]');
     const total=form.querySelector('[data-total]');
@@ -211,8 +145,11 @@ async function openFrontDeskNewSale(jobId=''){
             result.push({lineId:line.key,kind:line.discountKind,value:line.discountValue,reason:line.discountReason});
         return result;
     };
+    let checkout, context=null, contextRevision=0;
+    const register=form.querySelector('.studio-payment-register');
     const canComplete=()=>!busy&&(attempt ? !attempt.waitingApproval : (!pendingJob&&preview&&
-        (job.value||!lines.some(line=>requiresJob(line.item)))));
+        checkout?.ready()&&(job.value||!lines.some(line=>requiresJob(line.item)))));
+    checkout=StudioPayment.entry(form.querySelector('[data-sale-payment]'),()=>{submit.disabled=!canComplete();});
     const paintPrices=()=>{
         const snapshot=preview?.snapshot;
         const priced=new Map(snapshot?.lines.map(line=>[line.lineId,line]));
@@ -225,7 +162,8 @@ async function openFrontDeskNewSale(jobId=''){
             node.textContent=line ? [...new Set(line.components.map(c=>StudioCommercialUI.taxLabel(c.tax)))].join(', ') : '';
             if(line)node.textContent+=` · ${money(line.unitPrice)} each`+(line.discount?` · −${money(line.discount)}`:'');
         });
-        breakdown.innerHTML=snapshot?StudioCommercialUI.priceSummary(snapshot,{paid:0,balance:snapshot.total}):'';
+        breakdown.innerHTML=snapshot?StudioCommercialUI.priceSummary(snapshot,null,{hideTotal:true}):'';
+        checkout.setTotal(snapshot?.total??0,{fixed:true,currency:snapshot?.currency});
         total.textContent=snapshot?money(snapshot.total):lines.length?'—':money(0);
         submit.disabled=!canComplete();
         if(!busy&&!attempt)submit.textContent=preview?.authority&&preview.authority!=='Cashier'?'Request authorization':'Complete Sale';
@@ -389,7 +327,20 @@ async function openFrontDeskNewSale(jobId=''){
     search.oninput=renderItems;
     search.onkeydown=event=>{if(event.key==='Enter')event.preventDefault();};
     job.onchange=()=>{showError('');void loadJob();};
-    payment.onchange=()=>{reference.closest('label').hidden=payment.value==='Cash';};
+    const loadContext=async()=>{
+        const revision=++contextRevision;
+        context=null;
+        checkout.setContext(null);
+        register.textContent=StudioPayment.registerLabel(null);
+        try{
+            const value=await json('/api/pos/payment-context'+(job.value?'?jobId='+encodeURIComponent(job.value):''));
+            if(!dialog.open||revision!==contextRevision)return;
+            context=value;
+            checkout.setContext(value);
+            register.textContent=StudioPayment.registerLabel(value);
+        }catch(error){if(revision===contextRevision){register.textContent='';showError(error.message);}}
+    };
+    job.addEventListener('change',()=>void loadContext());
     const warnBeforeLeaving=event=>{if(busy||attempt)event.preventDefault();};
     window.addEventListener('beforeunload',warnBeforeLeaving);
     dialog.addEventListener('close',()=>{
@@ -407,7 +358,7 @@ async function openFrontDeskNewSale(jobId=''){
         attempt??={
             clientRequestId:crypto.randomUUID(),jobId:selected,lines:saleLines(),discounts:discounts(),
             needsApproval:preview.authority!=='Cashier',
-            amount, tender:{kind:payment.value,amount,reference:payment.value==='Cash'?null:reference.value.trim()||null}
+            amount,payments:checkout.payments(),context
         };
         busy=true;
         fields.disabled=submit.disabled=cancel.disabled=close.disabled=true;
@@ -445,23 +396,16 @@ async function openFrontDeskNewSale(jobId=''){
                 }
             }
             const sale=await json(`/api/pos/sales/${attempt.sale.id}/complete`,{
-                method:'POST',headers,body:JSON.stringify({tenders:attempt.amount===0?[]:[attempt.tender]})
+                method:'POST',headers,body:JSON.stringify({tenders:attempt.payments,terminalId:attempt.context.session?.terminalId,sessionId:attempt.context.session?.id})
             });
             busy=false;
             attempt=null;
             close.disabled=false;
             title.textContent='Sale completed';
-            const body=dialog.querySelector('.studio-dialog-body');
-            body.innerHTML='<p role="status">Sale completed.</p><button type="button" class="action" data-receipt>View receipt</button><p role="alert"></p>';
-            const receiptButton=body.querySelector('[data-receipt]');
-            receiptButton.onclick=async()=>{
-                receiptButton.disabled=true;
-                try{await showPosReceipt(sale.id,false,dialog);}
-                catch(error){body.querySelector('[role=alert]').textContent=error.message;receiptButton.disabled=false;}
-            };
-            receiptButton.click();
-            if(sale.tenders.length)void sendSaleToDeviceAgent(sale);
-            if(selected)void refreshFrontDeskAfterPos();
+            offerPaymentReceipt(dialog,current=>showPosReceipt(sale.id,true,current),'Sale completed.');
+            if(sale.terminalId&&sale.terminalId!=='Unmanaged'&&sale.tenders.length)void sendSaleToDeviceAgent(sale);
+            if(document.body.dataset.studioView==='register')void StudioRegister.render();
+            else if(selected)void refreshFrontDeskAfterPos();
         }catch(error){
             const canEdit=!attempt.launch||(!attempt.sale&&error.status>=400&&error.status<500);
             if(canEdit)attempt=null;
@@ -479,6 +423,7 @@ async function openFrontDeskNewSale(jobId=''){
         }
     };
     renderCart();
+    void loadContext();
     try{
         const [permissions]=await Promise.all([StudioCommercialUI.permissions(),loadCatalog()]);
         if(permissions.includes('studio.discounts.apply')){

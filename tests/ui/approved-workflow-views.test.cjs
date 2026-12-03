@@ -104,6 +104,7 @@ test('Production lists jobs by stage and opens Job Details',async t=>{
 
 test('Front Desk retains the scrolled seventh row, radio and double-click target on selection',async t=>{
  const {w,navigation}=setup(t,'frontdesk');w.StudioStatusOrder={sort:v=>v};
+ const json=w.json;w.json=(url,...args)=>url.endsWith('/payment-summary')?Promise.resolve(null):json(url,...args);
  w.configureFrontDesk(Array.from({length:10},(_,i)=>({id:'r'+i,jobId:'j'+i,status:'AwaitingDeposit',request:{clientName:'Client '+i,title:'Portrait '+i,requiredDeposit:100,eventDate:'2026-10-30'}})));
  const list=w.genericView.querySelector('.fd-appointment-scroll'),row=list.querySelector('[data-fd-row-open="r6"]');
  list.scrollTop=300;row.focus();row.click();

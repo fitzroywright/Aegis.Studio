@@ -37,10 +37,18 @@ public sealed class PosReceiptStore
         using NpgsqlConnection connection=database.OpenConnection(); using NpgsqlCommand command=connection.CreateCommand(); command.CommandText="select id,sale_id,job_id,receipt_number,client_name,job_title,cashier_user_id,currency,total,created_at_utc from studio_pos_receipts where sale_id=$1";command.Parameters.AddWithValue(saleId);using NpgsqlDataReader reader=command.ExecuteReader();if(!reader.Read())return null;Guid receiptId=reader.GetGuid(0);PosReceiptDocument header=new(receiptId,reader.GetGuid(1),reader.IsDBNull(2)?null:reader.GetGuid(2),reader.GetString(3),reader.GetString(4),reader.GetString(5),reader.GetString(6),reader.GetString(7),[],[],reader.GetDecimal(8),reader.GetFieldValue<DateTimeOffset>(9));reader.Close();
         List<PosReceiptLine> lines=[];using(NpgsqlCommand q=connection.CreateCommand()){q.CommandText="select description,quantity,unit_price,total,source_sale_line_id from studio_pos_receipt_lines where receipt_id=$1 order by sort_order";q.Parameters.AddWithValue(receiptId);using NpgsqlDataReader r=q.ExecuteReader();while(r.Read())lines.Add(new PosReceiptLine(r.GetString(0),r.GetInt32(1),r.GetDecimal(2),r.GetDecimal(3),r.IsDBNull(4)?null:r.GetGuid(4)));}
         List<PosReceiptTender> tenders=[];using(NpgsqlCommand q=connection.CreateCommand()){q.CommandText="select kind,amount,reference from studio_pos_receipt_tenders where receipt_id=$1 order by sort_order";q.Parameters.AddWithValue(receiptId);using NpgsqlDataReader r=q.ExecuteReader();while(r.Read())tenders.Add(new PosReceiptTender(r.GetString(0),r.GetDecimal(1),r.IsDBNull(2)?null:r.GetString(2)));}
-        using var price = new NpgsqlCommand("select pricing_snapshot::text from studio_pos_sales where id=$1", connection);
+        using var price = new NpgsqlCommand("""
+            select s.pricing_snapshot::text,s.settlement_summary::text,r.terminal_id,s.applies_to_balance
+            from studio_pos_sales s left join studio_register_sessions r on r.id=s.pricing_register_id
+            where s.id=$1
+            """, connection);
         price.Parameters.AddWithValue(saleId);
-        var snapshot = price.ExecuteScalar() is string json ? JsonSerializer.Deserialize<PriceSnapshot>(json, PricingConfigurationStore.Json) : null;
-        return header with { Lines=lines,Tenders=tenders,Pricing=snapshot };
+        using var priced = price.ExecuteReader();
+        if (!priced.Read()) return header with { Lines=lines,Tenders=tenders };
+        var snapshot = priced.IsDBNull(0) ? null : JsonSerializer.Deserialize<PriceSnapshot>(priced.GetString(0), PricingConfigurationStore.Json);
+        var settlement = priced.IsDBNull(1) ? null : JsonSerializer.Deserialize<JobPaymentSummary>(priced.GetString(1), PricingConfigurationStore.Json);
+        var register = priced.IsDBNull(2) ? null : priced.GetString(2);
+        return header with { Lines=lines,Tenders=tenders,Pricing=snapshot,Settlement=settlement,Register=register,HistoricalBalanceUnavailable=settlement is null && priced.GetBoolean(3) };
     }
 
     public Guid QueueEmail(PosReceiptDocument receipt, StudioJob job, string actor)
@@ -99,30 +107,49 @@ public sealed class PosReceiptStore
                 output.AppendLine($"  {discount.Input.Description ?? "Discount"}: −{discount.Amount:N2}");
             output.AppendLine($"  Net {priced.Net:N2}   Tax {priced.Tax:N2}");
         }
-        if (receipt.Pricing is { } pricing)
+        if (receipt.Settlement?.Reference is string reference) output.AppendLine($"Reference: {reference}");
+        if ((receipt.Settlement?.Pricing ?? receipt.Pricing) is { } pricing)
         {
             output.AppendLine($"Original subtotal {pricing.Original:N2}  Discounts {pricing.Discount:N2}");
             output.AppendLine($"Taxable {pricing.TaxableNet:N2}   Non-taxable {pricing.NonTaxableNet:N2}");
             if (pricing.UnrecordedNet != 0) output.AppendLine($"Tax treatment unrecorded: {pricing.UnrecordedNet:N2}");
-            foreach (var group in pricing.Lines.SelectMany(l => l.Components).Where(c => c.Tax.Treatment == TaxTreatment.Taxable).GroupBy(c => c.Tax))
-                output.AppendLine($"{group.Key.RateName} ({group.Key.Rate:0.####}%): {group.Sum(c => c.TaxAmount):N2}");
+            foreach (var group in pricing.TaxBreakdown.Where(group => group.Tax.Treatment != TaxTreatment.Unrecorded))
+            {
+                var tax = group.Tax;
+                if (tax.Treatment == TaxTreatment.Taxable)
+                    output.AppendLine($"{tax.RateName ?? tax.CategoryName ?? "Tax"} ({tax.Rate:0.####}%, {(tax.Inclusive ? "inclusive" : "exclusive")}): {group.TaxAmount:N2}");
+                else
+                    output.AppendLine($"{tax.CategoryName ?? tax.Treatment.ToString()}: {group.Net:N2}");
+            }
+            output.AppendLine($"Net subtotal {pricing.Net:N2}");
             output.AppendLine($"Total tax {pricing.Tax:N2}");
         }
-        else output.AppendLine("Tax details unrecorded");
-        output.AppendLine($"TOTAL {receipt.Total:N2} {receipt.Currency}");
+        else if (receipt.Settlement?.BookingTax is { } booking)
+        {
+            output.AppendLine($"Net subtotal {booking.NetMinor / 100m:N2}");
+            output.AppendLine($"Total tax {booking.TaxMinor / 100m:N2}");
+            output.AppendLine("Historical tax rates and categories are unavailable.");
+        }
+        else output.AppendLine("Historical tax details are unavailable.");
+        if ((receipt.Settlement?.TotalCharges ?? receipt.Pricing?.Total) is decimal charges)
+            output.AppendLine($"Total charges {charges:N2}");
+        if (!receipt.HistoricalBalanceUnavailable) output.AppendLine($"Previously paid {receipt.Settlement?.Paid ?? 0:N2}");
+        output.AppendLine($"PAYMENT {receipt.Total:N2} {receipt.Currency}");
         foreach (var tender in receipt.Tenders)
-            output.AppendLine($"{tender.Kind}: {tender.Amount:N2}{(string.IsNullOrWhiteSpace(tender.Reference) ? "" : " / " + tender.Reference)}");
-        output.AppendLine($"Paid {receipt.Paid:N2}   Balance {receipt.Balance:N2}");
+            output.AppendLine($"{(tender.Kind == "Card" ? "Card · External terminal" : tender.Kind)}: {tender.Amount:N2}{(string.IsNullOrWhiteSpace(tender.Reference) ? "" : " / " + tender.Reference)}");
+        output.AppendLine(receipt.Balance is decimal balance ? $"Remaining balance {balance:N2}" : "Remaining balance unavailable");
+        if (receipt.Register is string register) output.AppendLine($"Register: {register}");
         output.AppendLine($"Cashier: {receipt.CashierUserId}");
         output.AppendLine("Thank you.");
         return output.ToString();
     }
 }
 
-public sealed record PosReceiptDocument(Guid Id,Guid SaleId,Guid? JobId,string ReceiptNumber,string ClientName,string JobTitle,string CashierUserId,string Currency,List<PosReceiptLine> Lines,List<PosReceiptTender> Tenders,decimal Total,DateTimeOffset CreatedAtUtc,PriceSnapshot? Pricing=null)
+public sealed record PosReceiptDocument(Guid Id,Guid SaleId,Guid? JobId,string ReceiptNumber,string ClientName,string JobTitle,string CashierUserId,string Currency,List<PosReceiptLine> Lines,List<PosReceiptTender> Tenders,decimal Total,DateTimeOffset CreatedAtUtc,PriceSnapshot? Pricing=null,JobPaymentSummary? Settlement=null,string? Register=null,bool HistoricalBalanceUnavailable=false)
 {
     public decimal Paid => Tenders.Sum(t => t.Amount);
-    public decimal Balance => Math.Max(0, Total - Paid);
+    public decimal? Balance => HistoricalBalanceUnavailable ? null : Settlement is null ? Math.Max(0, Total - Paid) :
+        Settlement.Balance is decimal balance ? Math.Max(0, balance - Paid) : null;
 }
 public sealed record PosReceiptLine(string Description,int Quantity,decimal UnitPrice,decimal Total,Guid? SaleLineId=null);
 public sealed record PosReceiptTender(string Kind,decimal Amount,string? Reference);

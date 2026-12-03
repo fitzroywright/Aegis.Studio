@@ -125,9 +125,19 @@ public sealed partial class StudioPosStore
         if (request.Status != "Approved") throw new InvalidOperationException("The refund requires independent managerial approval.");
         if (request.Request.Tenders.Any(t => t.Kind != TenderKind.Cash))
             reference = AccountingStore.RequiredText(reference, "Refund confirmation reference", 200);
-        var register = AccountingStore.RequirePostingRegister(c, tx, null, actor);
+        var payment = request.SourceKind == "Payment" ? ReadRefundablePayment(c, tx, request.SourceId) : null;
+        var sale = request.SourceKind == "Sale" ? GetSnapshot(request.SourceId) : null;
+        Guid? job = payment?.JobId ?? (sale is null ? null : GetJobId(Rehydrate(sale)));
+        var workspace = sale?.PricingWorkspace;
+        if (job is Guid idOfJob)
+        {
+            using var location = Command(c, tx, "select workspace_id from studio_jobs where id=$1", idOfJob);
+            workspace = location.ExecuteScalar() as Guid?;
+        }
+        var context = PaymentContext.Read(c, tx, configuration, actor, workspace);
+        var register = context.RequirePosting(c, tx, null);
         var cash = request.Request.Tenders.Where(t => t.Kind == TenderKind.Cash).Sum(t => t.Amount);
-        AccountingStore.RequireCashAvailable(c, tx, register, cash);
+        if (register is not null) AccountingStore.RequireCashAvailable(c, tx, register, cash);
         if (request.SourceKind == "Sale") PostSaleRefund(c, tx, request, register, actor, reference);
         else PostPaymentRefund(c, tx, request, register, actor, reference);
         Execute(c, tx, """
@@ -139,7 +149,7 @@ public sealed partial class StudioPosStore
         return result;
     }
 
-    private void PostSaleRefund(NpgsqlConnection c, NpgsqlTransaction tx, RegisterRefund request, RegisterSession register, string actor, string? reference)
+    private void PostSaleRefund(NpgsqlConnection c, NpgsqlTransaction tx, RegisterRefund request, RegisterSession? register, string actor, string? reference)
     {
         var persisted = GetSnapshot(request.SourceId) ?? throw new KeyNotFoundException("Sale was not found.");
         var sale = Rehydrate(persisted);
@@ -152,7 +162,7 @@ public sealed partial class StudioPosStore
                 update studio_pos_refund_lines set pricing_reversal=$3::jsonb where refund_id=$1 and sale_line_id=$2
                 """, refund.Id, lineId, JsonSerializer.Serialize(components, PricingConfigurationStore.Json));
         foreach (var tender in refund.Tenders)
-            AccountingStore.PostEntry(c, tx, tender.Id, register.Id, refund.Id, jobId,
+            AccountingStore.PostEntry(c, tx, tender.Id, register?.Id, refund.Id, jobId,
                 persisted.AppliesToBalance ? "SettlementRefund" : "SaleRefund",
                 tender.Kind, -tender.Amount, actor, refund.Reason, reference ?? tender.Reference);
         if (jobId is Guid job)
@@ -164,13 +174,13 @@ public sealed partial class StudioPosStore
         PosAuditStore.Record(c, tx, "RefundCompleted", request.SourceId, jobId, actor, -refund.Total, refund.Reason);
     }
 
-    private static void PostPaymentRefund(NpgsqlConnection c, NpgsqlTransaction tx, RegisterRefund request, RegisterSession register, string actor, string? reference)
+    private static void PostPaymentRefund(NpgsqlConnection c, NpgsqlTransaction tx, RegisterRefund request, RegisterSession? register, string actor, string? reference)
     {
         var payment = ReadRefundablePayment(c, tx, request.SourceId);
         var tender = request.Request.Tenders.Single();
         RequireRefundableAmount(c, tx, payment, tender.Amount);
         var job = payment.JobId!.Value;
-        AccountingStore.PostEntry(c, tx, request.Id, register.Id, request.Id, job,
+        AccountingStore.PostEntry(c, tx, request.Id, register?.Id, request.Id, job,
             payment.Kind == "Deposit" ? "DepositReversal" : "SettlementRefund",
             tender.Kind, -tender.Amount, actor, request.Request.Reason, reference ?? payment.Reference);
         WriteJobFinancialEvent(c, tx, request.Id, job, "Refund", -tender.Amount, request.Request.Reason,
@@ -179,9 +189,10 @@ public sealed partial class StudioPosStore
 
     private static RegisterEntry ReadRefundablePayment(NpgsqlConnection c, NpgsqlTransaction tx, Guid id) =>
         AccountingStore.ReadEntries(c, tx, """
-            id=$1 and session_id is not null and job_id is not null and tender is not null
+            id=$1 and job_id is not null and tender is not null
             and kind in ('Deposit','Settlement') and amount>0
-            and exists(select 1 from studio_frontdesk_deposits d where d.id=studio_register_entries.source_id)
+            and exists(select 1 from studio_frontdesk_deposits d where d.id=studio_register_entries.source_id
+                and (studio_register_entries.session_id is not null or d.operation_id is not null))
             """, id).SingleOrDefault() ?? throw new KeyNotFoundException("Refundable payment was not found.");
 
     private static void RequireRefundableAmount(NpgsqlConnection c, NpgsqlTransaction tx, RegisterEntry payment, decimal amount)
@@ -199,7 +210,7 @@ public sealed partial class StudioPosStore
         out Dictionary<Guid, IReadOnlyList<ComponentPrice>> reversals)
     {
         if (request.Lines is not { Count: > 0 } || request.Tenders is not { Count: > 0 })
-            throw new ArgumentException("Choose at least one refund line and tender.");
+            throw new ArgumentException("Choose at least one refund line and payment method.");
         if (request.Tenders.Any(x => !Enum.IsDefined(x.Kind)))
             throw new ArgumentException("Choose a valid refund payment method.");
         var lines = CalculateRefundLines(sale, pricing, request.Lines, out reversals);
@@ -228,7 +239,7 @@ public sealed partial class StudioPosStore
             tenders.Add(new(group.Key, amount, null));
             remaining -= amount;
         }
-        if (remaining != 0) throw new InvalidOperationException("Refund exceeds available tenders.");
+        if (remaining != 0) throw new InvalidOperationException("Refund exceeds the amount originally paid.");
         return new(lines, tenders, total, reversals.Values.SelectMany(r => r).Sum(r => r.TaxAmount),
             reversals.Values.SelectMany(r => r).Sum(r => r.Discount));
     }

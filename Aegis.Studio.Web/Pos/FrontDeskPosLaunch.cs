@@ -22,7 +22,8 @@ public static class FrontDeskPosLaunch
         path = path.TrimEnd('/').ToLowerInvariant();
         if (path == "/api/pos/sales") return launch.Action == "NewSale" && launch.JobId is null;
         if(path.StartsWith("/api/pos/register/"))return launch.Action=="CloseRegister";
-        if(path.StartsWith("/api/frontdesk/booking-requests/"))return launch.Action=="RecordDeposit"&&launch.BookingId.HasValue&&path== $"/api/frontdesk/booking-requests/{launch.BookingId:D}/deposits";
+        if(path.StartsWith("/api/frontdesk/booking-requests/"))return launch.Action=="RecordDeposit"&&launch.BookingId.HasValue&&(path == $"/api/frontdesk/booking-requests/{launch.BookingId:D}/deposits" ||
+                path == $"/api/frontdesk/booking-requests/{launch.BookingId:D}/deposits/batch");
         if(path.StartsWith("/api/jobs/"))return launch.Action is "NewSale" or "TakePayment"&&launch.JobId.HasValue&&path==$"/api/jobs/{launch.JobId:D}/pos/sales";
         if(SensitiveRouteAuthorization.TryParsePosSalePath(path,out var saleId,out var operation))
         {
@@ -45,7 +46,7 @@ public static class FrontDeskPosLaunch
             Execute(c, null, "create table if not exists studio_pos_launches(token uuid primary key,action text not null,job_id uuid null,booking_id uuid null,sale_id uuid null,actor text not null,expires_at timestamptz not null)");
         app.MapPost("/api/frontdesk/pos/launch", (PosLaunchRequest request, ClaimsPrincipal user, WorkflowStore workflow, StudioDatabase database) => CommercialEndpoints.Run(() =>
         {
-            if (!workflow.IsFrontDesk(user) && !(request.Action is "CloseRegister" or "IssueRefund" or "RecordDeposit" && RegisterEndpoints.CanOperate(user,database))) return Results.Forbid();
+            if (!workflow.IsFrontDesk(user) && !(request.Action is "CloseRegister" or "IssueRefund" or "RecordDeposit" or "TakePayment" or "NewSale" && RegisterEndpoints.CanOperate(user,database))) return Results.Forbid();
             if (!Actions.Contains(request.Action)) throw new ArgumentException("Choose a Front Desk financial action.");
             if (request.Action == "TakePayment" && request.JobId is null) throw new ArgumentException("Choose a Job.");
             if (request.Action == "RecordDeposit" && request.BookingId is null) throw new ArgumentException("Choose a booking.");
@@ -65,7 +66,7 @@ public static class FrontDeskPosLaunch
             using var c = database.OpenConnection();
             Execute(c, null, "delete from studio_pos_launches where expires_at<now()");
             Execute(c, null, "insert into studio_pos_launches(token,action,job_id,booking_id,sale_id,actor,expires_at) values($1,$2,$3,$4,$5,$6,now()+interval '12 hours')", launch.Token, launch.Action, launch.JobId, launch.BookingId, launch.SaleId, launch.Actor);
-            return Results.Ok(new { launch.Token, url = launch.Action == "NewSale" ? null : $"/pos-window.html?launch={launch.Token:D}" });
+            return Results.Ok(new { launch.Token, url = launch.Action is "NewSale" or "TakePayment" or "RecordDeposit" ? null : $"/pos-window.html?launch={launch.Token:D}" });
         })).RequireAuthorization();
         app.MapGet("/api/frontdesk/pos/launch/{token:guid}", (Guid token, ClaimsPrincipal user, WorkflowStore workflow, StudioDatabase database) =>
         {
@@ -81,7 +82,7 @@ public static class FrontDeskPosLaunch
             bool financialWrite = !HttpMethods.IsGet(context.Request.Method) &&
                 (path == "/api/pos/sales" || path.StartsWith("/api/pos/sales/") || path.StartsWith("/api/pos/register/") ||
                  (path.StartsWith("/api/jobs/") && path.EndsWith("/pos/sales")) ||
-                 (path.StartsWith("/api/frontdesk/booking-requests/") && path.EndsWith("/deposits")));
+                 (path.StartsWith("/api/frontdesk/booking-requests/") && (path.EndsWith("/deposits") || path.EndsWith("/deposits/batch"))));
             if (financialWrite)
             {
                 var workflow = context.RequestServices.GetRequiredService<WorkflowStore>();

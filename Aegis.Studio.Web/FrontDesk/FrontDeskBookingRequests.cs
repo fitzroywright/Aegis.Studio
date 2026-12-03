@@ -16,7 +16,8 @@ namespace Aegis.Studio.Web.FrontDesk;
 
 public sealed record BookingPriceSnapshot(string SessionTypeId,string SessionType,long CatalogRevision,long PriceMinor,long DepositMinor,string Currency,IReadOnlyDictionary<string,int> ResourceRequirements,int SetupBufferMinutes=0,int CleanupBufferMinutes=0,Aegis.Studio.Web.Bookings.PublicBookingTax? Tax=null);
 public sealed record PendingBookingRequest(Guid WorkspaceId,string ClientName,string ClientEmail,string Title,DateOnly EventDate,decimal RequiredDeposit,string Currency,string? Notes,Guid? ConversationId=null,Guid? ClientId=null,string? ExternalBookingId=null,DateTimeOffset? StartsAtUtc=null,DateTimeOffset? EndsAtUtc=null,string? Location=null,string? ClientPhone=null,string? Destination=null,string BookingSource="FrontDesk",Guid? JobTemplateId=null,Guid[]? SelectedServiceIds=null,BookingPriceSnapshot? PriceSnapshot=null,string? Source=null,Guid? QuotationId=null,string? QuotationReference=null,PriceSnapshot? AgreedPricing=null,QuotationLine[]? AgreedLines=null,Guid[]? ProposedResourceIds=null);
-public sealed record VerifiedDepositRequest(decimal Amount,string Currency,string Provider,string Reference,DateOnly? DepositDate=null,string? Notes=null,string? Purpose=null);
+public sealed record VerifiedDepositRequest(decimal Amount,string Currency,string Provider,string Reference,DateOnly? DepositDate=null,string? Notes=null,string? Purpose=null, decimal? CashReceived=null);
+public sealed record BookingPaymentBatch(IReadOnlyList<VerifiedDepositRequest> Payments,string? TerminalId=null,Guid? SessionId=null,Guid? OperationId=null);
 public sealed record FrontDeskRequest(Guid Id,PendingBookingRequest Request,string Status,Guid? JobId,decimal RecordedDeposit,DateTimeOffset CreatedAtUtc,string? IntakeReference=null);
 
 public sealed record GalleryRequestResolution(Guid ClientId,Guid? PublicationId=null,string? Note=null);
@@ -37,6 +38,10 @@ public static class FrontDeskRequestRules
         if (request.PriceSnapshot is { Tax: { } tax } snapshot && (tax.NetMinor < 0 || tax.TaxMinor < 0 ||
             (decimal)tax.NetMinor + tax.TaxMinor != snapshot.PriceMinor))
             throw new ArgumentException("Published booking tax does not reconcile to the price.");
+        if (request.PriceSnapshot?.Tax is { Pricing: { } pricing } frozen &&
+            (pricing.Currency != request.Currency || pricing.Precision != 2 || pricing.Net != frozen.NetMinor / 100m ||
+             pricing.Tax != frozen.TaxMinor / 100m || pricing.Lines.Count is < 1 or > 100))
+            throw new ArgumentException("Published booking pricing does not reconcile to the recorded tax.");
         if(request.PriceSnapshot is { } price && (string.IsNullOrWhiteSpace(price.SessionTypeId)||price.SessionTypeId.Length>100||string.IsNullOrWhiteSpace(price.SessionType)||price.SessionType.Length>160||price.CatalogRevision<1||price.PriceMinor<0||price.PriceMinor>99_999_999_900||price.DepositMinor<0||price.DepositMinor>price.PriceMinor||price.Currency!="JMD"||request.RequiredDeposit!=price.DepositMinor/100m||price.SetupBufferMinutes is <0 or >480||price.CleanupBufferMinutes is <0 or >480||price.ResourceRequirements is null||price.ResourceRequirements.Any(x=>string.IsNullOrWhiteSpace(x.Key)||x.Value is <0 or >20)))throw new ArgumentException("The published session price snapshot is invalid.");
     }
     public static void ValidateMoney(decimal amount,string currency)
@@ -56,6 +61,8 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
             "create table if not exists studio_frontdesk_requests(id uuid primary key,workspace_id uuid not null references studio_workspaces(id),payload jsonb not null,status text not null default 'Pending',job_id uuid null references studio_jobs(id),created_by text not null,created_at_utc timestamptz not null default now(),deposit_requested_at_utc timestamptz null)",
             "create table if not exists studio_frontdesk_deposits(id uuid primary key,request_id uuid not null references studio_frontdesk_requests(id),amount numeric(18,2) not null check(amount>0),currency text not null,provider text not null,reference text not null,recorded_by text not null,created_at_utc timestamptz not null default now(),unique(provider,reference))",
             "alter table studio_frontdesk_deposits add column if not exists deposit_date date, add column if not exists notes text",
+            "alter table studio_frontdesk_deposits add column if not exists operation_id uuid, add column if not exists receipt_summary jsonb",
+            "create index if not exists ix_frontdesk_deposit_operation on studio_frontdesk_deposits(request_id,operation_id)",
             "create index if not exists ix_frontdesk_request_deposits on studio_frontdesk_deposits(request_id)",
             "alter table studio_frontdesk_requests add column if not exists deposit_message_id uuid",
             "drop index if exists ux_frontdesk_external_booking",
@@ -65,12 +72,40 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         foreach(string statement in sql)Execute(connection,tx,statement);
         tx.Commit();
     }
+    private const string RequestQuery = """
+        select r.id,r.payload::text,r.status,r.job_id,
+            greatest(0,coalesce((select sum(d.amount) from studio_frontdesk_deposits d where d.request_id=r.id),0)
+              +coalesce((select sum(e.amount) from studio_financial_events e
+                where e.job_id=r.job_id and e.kind in ('Refund','Reversal')),0)),
+            r.created_at_utc,v.intake_reference
+        from studio_frontdesk_requests r left join studio_jobs j on j.id=r.job_id
+        left join studio_conversations v on v.id=coalesce(j.conversation_id,(r.payload->>'conversationId')::uuid)
+        """;
+
     public IReadOnlyList<FrontDeskRequest> GetAll()
     {
-        using var connection=database.OpenConnection();using var command=new NpgsqlCommand("select r.id,r.payload::text,r.status,r.job_id,greatest(0,coalesce((select sum(d.amount) from studio_frontdesk_deposits d where d.request_id=r.id),0)+coalesce((select sum(e.amount) from studio_financial_events e where e.job_id=r.job_id and e.kind in ('Refund','Reversal')),0)),r.created_at_utc,(select v.intake_reference from studio_conversations v where v.id=(r.payload->>'conversationId')::uuid) from studio_frontdesk_requests r order by r.created_at_utc desc",connection);
-        using var reader=command.ExecuteReader();List<FrontDeskRequest> result=[];
-        while(reader.Read())result.Add(Read(reader));return result;
+        using var connection=database.OpenConnection();
+        using var command=new NpgsqlCommand(RequestQuery+" order by r.created_at_utc desc",connection);
+        using var reader=command.ExecuteReader();
+        List<FrontDeskRequest> result=[];
+        while(reader.Read())result.Add(Read(reader));
+        return result;
     }
+
+    public FrontDeskRequest? Get(Guid id)
+    {
+        using var connection=database.OpenConnection();
+        return Find(connection,null,id);
+    }
+
+    internal static FrontDeskRequest? Find(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid id)
+    {
+        using var command=CommercialTemplateStore.Command(connection,transaction,
+            RequestQuery+" where r.id=$1"+(transaction is null?"":" for update of r"),id);
+        using var reader=command.ExecuteReader();
+        return reader.Read()?Read(reader):null;
+    }
+
     public FrontDeskRequest Create(PendingBookingRequest request,string user)
     {
         FrontDeskRequestRules.Validate(request);
@@ -164,77 +199,165 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         q.Parameters.AddWithValue(id);using var r=q.ExecuteReader();if(!r.Read())throw new KeyNotFoundException();
         return new{messageId=r.IsDBNull(0)?(Guid?)null:r.GetGuid(0),state=r.IsDBNull(1)?"NotRequested":r.GetString(1),attempts=r.IsDBNull(2)?0:r.GetInt32(2),lastError=r.IsDBNull(3)?null:r.GetString(3),providerAcceptedAtUtc=r.IsDBNull(4)?(DateTimeOffset?)null:r.GetFieldValue<DateTimeOffset>(4),providerMessageId=r.IsDBNull(5)?null:r.GetString(5),channel=r.IsDBNull(6)?null:r.GetString(6),deliveryReceiptAvailable=false};
     }
-    public FrontDeskRequest RecordDeposit(Guid id,VerifiedDepositRequest payment,string user,bool external=false)
+    public FrontDeskRequest RecordDeposit(Guid id, VerifiedDepositRequest payment, string user, bool external = false,
+        IConfiguration? configuration = null) =>
+        RecordPayments(id, new([payment]), user, external, configuration);
+
+    public FrontDeskRequest RecordPayments(Guid id, BookingPaymentBatch request, string user, bool external = false,
+        IConfiguration? configuration = null)
     {
-        FrontDeskRequestRules.ValidateMoney(payment.Amount,payment.Currency);
-        if(string.IsNullOrWhiteSpace(payment.Provider)||payment.Provider.Length>100||string.IsNullOrWhiteSpace(payment.Reference)||payment.Reference.Length>200)throw new ArgumentException("Provider and receipt/reference are required.");
-        if((payment.Notes?.Length??0)>4000)throw new ArgumentException("Deposit notes must be at most 4000 characters.");
-        string provider=payment.Provider.Trim().ToLowerInvariant(),reference=payment.Reference.Trim().ToLowerInvariant(),currency=payment.Currency.Trim().ToUpperInvariant();
-        if (currency != "JMD") throw new ArgumentException("The studio register accepts JMD payments.");
-        string? notes=string.IsNullOrWhiteSpace(payment.Notes)?null:payment.Notes.Trim();
-        using var connection=database.OpenConnection();using var tx=connection.BeginTransaction();
-        AccountingStore.LockRegister(connection,tx);
-        Execute(connection,tx,"select pg_advisory_xact_lock(hashtextextended($1,0))",provider+":"+reference);
-        FrontDeskRequest current;
-        using(var get=new NpgsqlCommand("select r.id,r.payload::text,r.status,r.job_id,greatest(0,coalesce((select sum(d.amount) from studio_frontdesk_deposits d where d.request_id=r.id),0)+coalesce((select sum(e.amount) from studio_financial_events e where e.job_id=r.job_id and e.kind in ('Refund','Reversal')),0)),r.created_at_utc from studio_frontdesk_requests r where r.id=$1 for update",connection,tx))
-        {get.Parameters.AddWithValue(id);using var reader=get.ExecuteReader();if(!reader.Read())throw new KeyNotFoundException("Booking request not found.");current=Read(reader);}
-        if(currency!=current.Request.Currency)throw new ArgumentException("Currency must match the booking request.");
-        using(var prior=new NpgsqlCommand("select request_id,amount,currency from studio_frontdesk_deposits where provider=$1 and reference=$2",connection,tx))
+        if (request.Payments is not { Count: > 0 and <= 20 }) throw new ArgumentException("Use one to twenty payment methods.");
+        var payments = request.Payments.Select(payment => NormalizePayment(payment, external)).ToArray();
+        if (payments.Select(entry => (entry.Provider, entry.Reference)).Distinct().Count() != payments.Length)
+            throw new ArgumentException("Use each payment reference once.");
+
+        using var connection = database.OpenConnection();
+        using var tx = connection.BeginTransaction();
+        AccountingStore.LockRegister(connection, tx);
+        using (var job = CommercialTemplateStore.Command(connection, tx, """
+            select j.id from studio_jobs j join studio_frontdesk_requests r on r.job_id=j.id where r.id=$1 for update of j
+            """, id))
+            job.ExecuteScalar();
+        var current = Find(connection, tx, id) ?? throw new KeyNotFoundException("Booking request not found.");
+        if (payments.Any(entry => entry.Currency != current.Request.Currency))
+            throw new ArgumentException("Currency must match the booking request.");
+        if (request.OperationId == Guid.Empty) throw new ArgumentException("A valid payment operation is required.");
+        var recordedOperation = false;
+        if (request.OperationId is Guid operation)
         {
-            prior.Parameters.AddWithValue(provider);prior.Parameters.AddWithValue(reference);using var reader=prior.ExecuteReader();
-            if(reader.Read())
+            using var count = CommercialTemplateStore.Command(connection, tx, """
+                select count(*)::int from studio_frontdesk_deposits where request_id=$1 and operation_id=$2
+                """, id, operation);
+            var recorded = (int)count.ExecuteScalar()!;
+            recordedOperation = recorded != 0;
+            if (recordedOperation && recorded != payments.Length)
+                throw new ArgumentException("This payment operation was already recorded with different details.");
+        }
+        int replayed = 0;
+        foreach (var entry in payments)
+        {
+            using var prior = CommercialTemplateStore.Command(connection, tx, """
+                select request_id,amount,currency,operation_id from studio_frontdesk_deposits where provider=$1 and reference=$2
+                """, entry.Provider, entry.Reference);
+            using var reader = prior.ExecuteReader();
+            if (!reader.Read()) continue;
+            if (reader.GetGuid(0)!=id || reader.GetDecimal(1)!=entry.Payment.Amount || reader.GetString(2)!=entry.Currency ||
+                request.OperationId is Guid retry && (reader.IsDBNull(3) || reader.GetGuid(3)!=retry))
+                throw new ArgumentException("This payment reference was already recorded with different details.");
+            replayed++;
+        }
+        if (replayed == payments.Length) return current;
+        if (replayed > 0 || recordedOperation) throw new ArgumentException("A payment reference has already been recorded. Review payment history before retrying.");
+        if (current.Status is "Confirmed" or "Cancelled")
+            throw new ArgumentException("This booking is no longer eligible for deposits.");
+        var summary = current.JobId is Guid linked ? JobPaymentSummary.Read(connection, tx, linked, includeSales:false) : null;
+        if (summary?.Status is "Cancelled" or "Archived")
+            throw new InvalidOperationException("This job is no longer eligible for payments.");
+        var due = summary?.Balance ?? current.Request.AgreedPricing?.Total - current.RecordedDeposit
+            ?? current.Request.PriceSnapshot?.PriceMinor / 100m - current.RecordedDeposit;
+        var total = payments.Sum(entry => entry.Payment.Amount);
+        if (total > 999999999 || due.HasValue && total > due.Value ||
+            (payments.Any(entry => entry.Payment.Purpose == "full") && total != due) ||
+            (payments.Any(entry => entry.Payment.Purpose == "partial") && total >= due))
+            throw new ArgumentException("The payment does not match the outstanding booking balance.");
+
+        RegisterSession? session = null;
+        if (!external)
+        {
+            var context = PaymentContext.Read(connection, tx, configuration, user, current.Request.WorkspaceId, request.TerminalId);
+            foreach (var entry in payments) context.ValidateMethod(entry.Method);
+            session = context.RequirePosting(connection, tx, request.SessionId);
+        }
+        var frozen = summary is null ? null : JsonSerializer.Serialize(summary, Finance.PricingConfigurationStore.Json);
+        foreach (var entry in payments)
+        {
+            var payment = entry.Payment;
+            var kind = payment.Purpose is "full" or "partial" ? "Settlement" : "Deposit";
+            var notes = entry.Payment.Notes;
+            Guid depositId = Guid.NewGuid();
+            AccountingStore.PostEntry(connection, tx, depositId, session?.Id, depositId, current.JobId, kind, entry.Method,
+                payment.Amount, user, notes ?? entry.Provider, entry.Reference);
+            CommercialTemplateStore.Execute(connection, tx, """
+                insert into studio_frontdesk_deposits(id,request_id,amount,currency,provider,reference,recorded_by,deposit_date,notes,operation_id,receipt_summary)
+                values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+                """, depositId, id, payment.Amount, entry.Currency, entry.Provider, entry.Reference, user, payment.DepositDate, notes,
+                request.OperationId, frozen);
+            if (current.JobId is Guid job)
             {
-                if(reader.GetGuid(0)!=id || reader.GetDecimal(1)!=payment.Amount || reader.GetString(2)!=currency)throw new ArgumentException("This payment reference was already recorded with different details.");
-                reader.Close();
-                tx.Commit();
-                return GetAll().Single(x=>x.Id==id);
+                var ledgerNote = string.Join(" / ", new[] { entry.Currency, entry.Provider, entry.Reference,
+                    payment.DepositDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), notes }.OfType<string>());
+                CommercialTemplateStore.Execute(connection, tx, """
+                    insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc,payment_method)
+                    values($1,$2,$3,$4,$5,$6,now(),$7)
+                    """, depositId, job, kind == "Settlement" ? "Payment" : "Deposit", payment.Amount, ledgerNote, user, entry.Method.ToString());
             }
         }
-        if(current.Status is "Confirmed" or "Cancelled")throw new ArgumentException("Use Job Billing for payments after confirmation, or resolve the cancelled booking first.");
-        var tender = provider switch
+        Execute(connection,tx,"update studio_frontdesk_requests set status='AwaitingConfirmation' where id=$1",id);
+        var updated = Find(connection, tx, id)!;
+        tx.Commit();
+        return updated;
+    }
+
+    public PosReceiptDocument GetReceipt(Guid bookingId, Guid operation)
+    {
+        using var c = database.OpenConnection();
+        var booking = Find(c, null, bookingId) ?? throw new KeyNotFoundException("Booking was not found.");
+        using var q = CommercialTemplateStore.Command(c, null, """
+            select d.provider,d.amount,d.reference,d.recorded_by,d.created_at_utc,d.receipt_summary::text,s.terminal_id
+            from studio_frontdesk_deposits d left join studio_register_entries e on e.id=d.id
+            left join studio_register_sessions s on s.id=e.session_id
+            where d.request_id=$1 and coalesce(d.operation_id,d.id)=$2
+            order by d.created_at_utc,d.id
+            """, bookingId, operation);
+        using var r = q.ExecuteReader();
+        if (!r.Read()) throw new KeyNotFoundException("Deposit receipt was not found.");
+        var at = r.GetFieldValue<DateTimeOffset>(4);
+        var actor = r.GetString(3);
+        var summary = r.IsDBNull(5) ? null : JsonSerializer.Deserialize<JobPaymentSummary>(r.GetString(5), Finance.PricingConfigurationStore.Json);
+        var register = r.IsDBNull(6) ? null : r.GetString(6);
+        List<PosReceiptTender> payments = [];
+        do
+        {
+            var provider = r.GetString(0);
+            var method = provider switch
+            {
+                "cash" => "Cash", "card" when !actor.StartsWith("Website", StringComparison.Ordinal) => "Card",
+                "banktransfer" or "bank" => "BankTransfer", "cheque" => "Cheque", _ => provider
+            };
+            payments.Add(new(method,r.GetDecimal(1),method == "Cash" ? null : r.GetString(2)));
+        } while (r.Read());
+        return new(operation,operation,booking.JobId,$"DEP-{at:yyyyMMdd}-{operation.ToString("N")[..8].ToUpperInvariant()}",
+            booking.Request.ClientName,booking.Request.Title,actor,booking.Request.Currency,[],payments,
+            payments.Sum(p=>p.Amount),at,Settlement:summary,Register:register,HistoricalBalanceUnavailable:summary is null);
+    }
+
+    private static (VerifiedDepositRequest Payment, string Provider, string Reference, string Currency, TenderKind Method)
+        NormalizePayment(VerifiedDepositRequest payment, bool external)
+    {
+        FrontDeskRequestRules.ValidateMoney(payment.Amount, payment.Currency);
+        if (string.IsNullOrWhiteSpace(payment.Provider) || payment.Provider.Length > 100 ||
+            string.IsNullOrWhiteSpace(payment.Reference) || payment.Reference.Length > 200)
+            throw new ArgumentException("Provider and payment reference are required.");
+        if ((payment.Notes?.Length ?? 0) > 4000) throw new ArgumentException("Deposit notes must be at most 4000 characters.");
+        if (payment.Purpose is not (null or "deposit") && (external || payment.Purpose is not ("partial" or "full")))
+            throw new ArgumentException("Choose a valid payment purpose.");
+        string provider = payment.Provider.Trim().ToLowerInvariant();
+        var method = provider switch
         {
             "cash" => TenderKind.Cash,
             "card" => TenderKind.Card,
             "banktransfer" or "bank" => TenderKind.BankTransfer,
-            _ => TenderKind.Other
+            "cheque" => TenderKind.Cheque,
+            "other" => TenderKind.Other,
+            _ when external => TenderKind.Other,
+            _ => throw new ArgumentException("Choose a valid payment method.")
         };
-        if (external && tender == TenderKind.Cash) throw new ArgumentException("Record cash at a studio register.");
-        var session = external ? null : AccountingStore.RequirePostingRegister(connection,tx,null,user);
-        var kind = payment.Purpose switch
-        {
-            null or "deposit" => "Deposit",
-            "partial" or "full" when !external => "Settlement",
-            _ => throw new ArgumentException("Choose a valid payment purpose.")
-        };
-        if (current.Request.PriceSnapshot is { } quote)
-        {
-            var outstanding = quote.PriceMinor / 100m - current.RecordedDeposit;
-            if (payment.Amount > outstanding || (payment.Purpose == "full" && payment.Amount != outstanding) ||
-                (payment.Purpose == "partial" && payment.Amount >= outstanding))
-                throw new ArgumentException("The payment does not match the outstanding booking balance.");
-        }
-        else if (current.Request.AgreedPricing is { } agreed)
-        {
-            var outstanding = agreed.Total - current.RecordedDeposit;
-            if (payment.Amount > outstanding || (payment.Purpose == "full" && payment.Amount != outstanding) ||
-                (payment.Purpose == "partial" && payment.Amount >= outstanding))
-                throw new ArgumentException("The payment does not match the outstanding agreed quotation balance.");
-        }
-        else if (payment.Purpose == "full") throw new ArgumentException("Confirm the quoted total before taking full payment.");
-        Guid depositId=Guid.NewGuid();
-        AccountingStore.PostEntry(connection,tx,depositId,session?.Id,depositId,current.JobId,kind,tender,
-            payment.Amount,user,notes ?? provider,reference);
-        Execute(connection,tx,"insert into studio_frontdesk_deposits(id,request_id,amount,currency,provider,reference,recorded_by,deposit_date,notes) values($1,$2,$3,$4,$5,$6,$7,$8,$9)",depositId,id,payment.Amount,currency,provider,reference,user,(object?)payment.DepositDate??DBNull.Value,(object?)notes??DBNull.Value);
-        if(current.JobId is Guid job)
-        {
-            string ledgerNote=currency+" / "+provider+" / "+reference;
-            if(payment.DepositDate is DateOnly depositDate)ledgerNote+=" / "+depositDate.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
-            if(notes is not null)ledgerNote+=" / "+notes;
-            Execute(connection,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc,payment_method) values($1,$2,$6,$3,$4,$5,now(),$7) on conflict(id) do nothing",depositId,job,payment.Amount,ledgerNote,user,kind == "Settlement" ? "Payment" : "Deposit",tender.ToString());
-        }
-        Execute(connection,tx,"update studio_frontdesk_requests set status='AwaitingConfirmation' where id=$1",id);
-        tx.Commit();return GetAll().Single(x=>x.Id==id);
+        if (external && method == TenderKind.Cash) throw new ArgumentException("Record cash at a studio register.");
+        PaymentContext.ValidatePayment(method, payment.Amount, payment.Reference, payment.CashReceived);
+        return (payment with { Notes = string.IsNullOrWhiteSpace(payment.Notes) ? null : payment.Notes.Trim() },
+            provider, payment.Reference.Trim().ToLowerInvariant(), payment.Currency.Trim().ToUpperInvariant(), method);
     }
+
     internal static (Guid Booking, Guid Job) InsertPending(NpgsqlConnection c, NpgsqlTransaction tx, PendingBookingRequest request, string actor)
     {
         FrontDeskRequestRules.Validate(request);
@@ -303,6 +426,16 @@ public static class FrontDeskBookingRequestEndpoints
     public static void MapFrontDeskBookingRequests(this WebApplication app)
     {
         var group=app.MapGroup("/api/frontdesk").RequireAuthorization();
+        group.MapGet("/booking-requests/{id:guid}/deposits/{operation:guid}/receipt",
+            (Guid id,Guid operation,ClaimsPrincipal user,StudioDatabase db,JobAccessService access)=>
+                RegisterEndpoints.Run(()=>
+                {
+                    var store=new FrontDeskBookingRequestStore(db);
+                    var booking=store.Get(id)??throw new KeyNotFoundException();
+                    if(!Allowed(user,db)&&(booking.JobId is not Guid job||!access.HasPermission(user,job,"ViewFinancials")))
+                        return Results.Forbid();
+                    return Results.Ok(store.GetReceipt(id,operation));
+                }));
         group.MapGet("/booking-requests",(ClaimsPrincipal user,StudioDatabase db)=>Allowed(user,db)?Results.Ok(new FrontDeskBookingRequestStore(db).GetAll()):Results.Forbid());
         group.MapGet("/intake-options",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration)=>
             Allowed(user,db)?Results.Ok(new{sources=BookingSources.Selectable,timeZone=configuration["Studio:TimeZoneId"]??"America/Jamaica"}):Results.Forbid());
@@ -555,9 +688,14 @@ public static class FrontDeskBookingRequestEndpoints
             return Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db).MarkRequested(id,Name(user),chosen,configuration,reminder==true)));
         });
         group.MapGet("/booking-requests/{id:guid}/deposit-delivery",(Guid id,ClaimsPrincipal user,StudioDatabase db)=>Allowed(user,db)?Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db).DepositDelivery(id))):Results.Forbid());
-        group.MapPost("/booking-requests/{id:guid}/deposits",(Guid id,VerifiedDepositRequest request,ClaimsPrincipal user,StudioDatabase db)=>RegisterEndpoints.CanOperate(user,db)&&Allowed(user,db)?RegisterEndpoints.Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db).RecordDeposit(id,request,WorkflowStore.Name(user)))):Results.Forbid());
+        group.MapPost("/booking-requests/{id:guid}/deposits",(Guid id,VerifiedDepositRequest request,ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration)=>
+            RegisterEndpoints.CanOperate(user,db)&&Allowed(user,db)?RegisterEndpoints.Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db)
+                .RecordDeposit(id,request,WorkflowStore.Name(user),configuration:configuration))):Results.Forbid());
+        group.MapPost("/booking-requests/{id:guid}/deposits/batch",(Guid id,BookingPaymentBatch request,ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration)=>
+            RegisterEndpoints.CanOperate(user,db)&&Allowed(user,db)?RegisterEndpoints.Run(()=>Results.Ok(new FrontDeskBookingRequestStore(db)
+                .RecordPayments(id,request,WorkflowStore.Name(user),configuration:configuration))):Results.Forbid());
     }
-    private static bool Allowed(ClaimsPrincipal user,StudioDatabase db)=>user.IsInRole("Administrator") || (new GlobalOperationalRoleStore(db).HasPermission(user,"ViewAllJobs") && new GlobalOperationalRoleStore(db).HasPermission(user,"Billing"));
+    internal static bool Allowed(ClaimsPrincipal user,StudioDatabase db)=>user.IsInRole("Administrator") || (new GlobalOperationalRoleStore(db).HasPermission(user,"ViewAllJobs") && new GlobalOperationalRoleStore(db).HasPermission(user,"Billing"));
     private static string Name(ClaimsPrincipal user)=>user.FindFirstValue("login_name")??user.Identity?.Name??throw new UnauthorizedAccessException();
     private static IResult Run(Func<IResult> action)
     {try{return action();}catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}catch(KeyNotFoundException){return Results.NotFound();}}

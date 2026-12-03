@@ -7,5 +7,6 @@ public enum TenderKind
     BankTransfer,
     Account,
     Credit,
-    Other
+    Other,
+    Cheque
 }

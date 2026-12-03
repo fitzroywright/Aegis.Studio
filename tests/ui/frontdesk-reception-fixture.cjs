@@ -21,9 +21,19 @@ module.exports=function setup(t){
  if(url.startsWith('/api/frontdesk/intake?')){const query=new URL(url,'https://studio.test').searchParams;return (fixture.intake||[]).filter(item=>!query.get('source')||item.source===query.get('source')).filter(item=>!query.get('from')||item.receivedAtUtc&&item.receivedAtUtc.slice(0,10)>=query.get('from')).filter(item=>!query.get('to')||item.receivedAtUtc&&item.receivedAtUtc.slice(0,10)<=query.get('to'));}
  if(url==='/api/auth/me')return{user:{isAdministrator:fixture.role}};if(url==='/api/security/global-role-me')return{frontDesk:fixture.role};if(url==='/api/jobs')return fixture.jobs;if(url==='/api/frontdesk/booking-requests')return fixture.requests;if(url==='/api/frontdesk/enquiries')return fixture.enquiries;if(url==='/api/frontdesk/workspaces')return[{id:'w',name:'Photography'}];if(url==='/api/frontdesk/clients')return fixture.clients;if(url.startsWith('/api/schedule/entries?'))return[];if(url.startsWith('/api/frontdesk/reception?')){if(fixture.failReception)throw Error('Reception offline');return fixture.reception;}if(url==='/api/accounts/invoices'||url.includes('gallery-access-requests'))return[];
  const job=fixture.jobs.find(j=>url==='/api/jobs/'+j.id);if(job){if(fixture.failDetail)throw Error('Details offline');return job;}
+ if(url.endsWith('/payment-summary')){
+  const id=url.split('/')[3],booking=fixture.requests.find(b=>b.jobId===id);
+  if(!booking)return null;
+  const total=booking.request.priceSnapshot?.priceMinor;
+  return {currency:'JMD',totalCharges:total==null?null:total/100,paid:booking.recordedDeposit||0,
+   balance:total==null?null:Math.max(0,total/100-(booking.recordedDeposit||0)),
+   requiredDeposit:booking.request.requiredDeposit,depositPaid:booking.recordedDeposit,depositOutstanding:Math.max(0,(booking.request.requiredDeposit||0)-(booking.recordedDeposit||0))};
+ }
+ if(url.endsWith('/access'))return {permissions:{viewFinancials:true,usePos:true,refundVoidPos:true}};
  if(url.endsWith('/connected-workflow'))return{canManage:true,data:{owner:'Lisa Brown',sessions:[{crew:[{user_name:'Daniel'}]}]}};if(url.endsWith('/session-plan'))return[{name:'Alicia Campbell',isSystem:false}];if(url.endsWith('/operations/audit'))return[{action:'FrontDeskCheckIn',detail:'Client checked in',createdAtUtc:'2026-10-29T13:04:00Z'}];if(url.endsWith('/check-in'))return{};throw Error('Unexpected '+url);};
- w.eval(fs.readFileSync(path.join(root,'studio-dialog.js'),'utf8'));
+ for(const file of ['studio-dialog.js','studio-payment.js','commercial-finance.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
  w.studioNavigate=async(view,options)=>fixture.actions.push(['navigate',view,options]);w.studioLaunchNewBooking=async()=>fixture.actions.push(['booking']);w.launchFrontDeskPos=async(action,context)=>fixture.actions.push(['pos',action,context]);w.pickFrontDeskFinancialAction=async action=>fixture.actions.push(['financial',action]);w.StudioWorkflow={open:async(job,selector)=>{fixture.actions.push(['workflow',job,selector]);return w.studioDialog('Report','');}};
+ w.takeFrontDeskPayment=entry=>w.launchFrontDeskPos('TakePayment',{jobId:entry.jobId});
  w.eval(fs.readFileSync(path.join(root,'frontdesk.js'),'utf8')+"\nfrontDeskDate='2026-10-29';frontDeskTab='today';window.fdTest={render:()=>renderFrontDesk(),clearDetails:()=>frontDeskDetails.clear()};");
  w.studioLaunchNewBooking=async()=>fixture.actions.push(['booking']);
  return{w,fixture,render:()=>w.showFrontDesk(),settle:()=>new Promise(resolve=>setImmediate(resolve))};

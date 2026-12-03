@@ -21,7 +21,7 @@ public sealed class Refund
         Tender[] refundTenders = tenders?.ToArray() ?? throw new ArgumentNullException(nameof(tenders));
         if (refundLines.Length == 0 || refundTenders.Length == 0)
         {
-            throw new InvalidOperationException("A refund requires lines and tender allocations.");
+            throw new InvalidOperationException("A refund requires lines and payment allocations.");
         }
 
         Id = id;
@@ -33,7 +33,7 @@ public sealed class Refund
 
         if (Tenders.Sum(x => x.Amount) != Total)
         {
-            throw new InvalidOperationException("Refund tender allocations must equal the refund total.");
+            throw new InvalidOperationException("Refund payment allocations must equal the refund total.");
         }
     }
 

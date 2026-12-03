@@ -24,10 +24,13 @@ public sealed partial class StudioPosStore
     private readonly StudioDatabase database;
     private readonly PosAuditStore audit;
 
-    public StudioPosStore(StudioDatabase database, PosAuditStore audit)
+    private readonly IConfiguration? configuration;
+
+    public StudioPosStore(StudioDatabase database, PosAuditStore audit, IConfiguration? configuration = null)
     {
         this.database = database;
         this.audit = audit;
+        this.configuration = configuration;
     }
 
     public IReadOnlyList<Sale> GetForJob(Guid jobId)
@@ -229,11 +232,14 @@ public sealed partial class StudioPosStore
             if((bool)agreementGuard.ExecuteScalar()!)throw new InvalidOperationException("This confirmed agreement was already sold. Refresh the order before taking payment.");
         if (sale.Status == SaleStatus.Voided) throw new InvalidOperationException("A voided sale cannot be completed.");
         if (request.Tenders is null || (request.Tenders.Count == 0 && sale.Total != 0))
-            throw new InvalidOperationException("At least one tender is required.");
+            throw new InvalidOperationException("Choose at least one payment method.");
+        if (request.Tenders.Count > 20) throw new ArgumentException("Use at most twenty payment methods.");
+        if (!string.Equals(request.Currency, "JMD", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Studio checkout accepts JMD payments.");
         Tender[] tenders = request.Tenders.Select(x =>
         {
             if (!Enum.IsDefined(x.Kind)) throw new ArgumentException("Choose a valid payment method.");
-            AccountingStore.ValidateAmount(x.Amount);
+            PaymentContext.ValidatePayment(x.Kind, x.Amount, x.Reference, x.CashReceived);
             return Tender.Create(x.Kind, x.Amount, x.Reference);
         }).ToArray();
         if (sale.Status == SaleStatus.Completed)
@@ -248,18 +254,36 @@ public sealed partial class StudioPosStore
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         AccountingStore.LockRegister(c, tx);
-        var session = AccountingStore.RequirePostingRegister(c, tx, request.TerminalId, cashierUserId);
-        if (jobId is null && snapshot.Pricing is not null && snapshot.PricingWorkspace != AccountingStore.ActiveWorkspace(c, tx, cashierUserId))
+        JobPaymentSummary? summary = null;
+        if (jobId is Guid linkedJob)
+        {
+            using var jobRow = CommercialTemplateStore.Command(c, tx, "select id from studio_jobs where id=$1 for update", linkedJob);
+            if (jobRow.ExecuteScalar() is null) throw new KeyNotFoundException("Job was not found.");
+            summary = JobPaymentSummary.Read(c, tx, linkedJob);
+            if (summary.Status is "Cancelled" or "Archived")
+                throw new InvalidOperationException("This job is no longer eligible for payments.");
+        }
+        var context = PaymentContext.Read(c, tx, configuration, cashierUserId, summary?.WorkspaceId, request.TerminalId);
+        foreach (var tender in tenders) context.ValidateMethod(tender.Kind);
+        var session = context.RequirePosting(c, tx, request.SessionId);
+        if (jobId is null && snapshot.Pricing is not null && snapshot.PricingWorkspace != AccountingStore.ActiveWorkspace(c, tx, cashierUserId,request.TerminalId))
             throw new InvalidOperationException("The register location changed. Start a new sale to use its tax settings.");
-        if (snapshot.AppliesToBalance && jobId is Guid balanceJob)
-            RequireOutstandingBalance(c, tx, balanceJob, sale.Total);
+        if (snapshot.AppliesToBalance && summary is not null)
+        {
+            if (summary.PendingBooking) throw new InvalidOperationException("Record this payment as a booking deposit.");
+            if (sale.Total <= 0 || summary.Balance is not decimal balance || sale.Total > balance)
+                throw new InvalidOperationException("The payment exceeds the remaining job balance. Refresh the job before posting.");
+        }
         RequireDiscountApprovalAndRedeem(c, tx, sale.Id, snapshot.Pricing);
-        sale.Complete(tenders, DateTimeOffset.UtcNow, cashierUserId, session.TerminalId);
-        CommercialTemplateStore.Execute(c, tx, "update studio_pos_sales set pricing_register_id=$2 where id=$1", sale.Id, session.Id);
+        sale.Complete(tenders, DateTimeOffset.UtcNow, cashierUserId, session?.TerminalId ?? "Unmanaged");
+        CommercialTemplateStore.Execute(c, tx, """
+            update studio_pos_sales set pricing_register_id=$2,settlement_summary=$3::jsonb where id=$1
+            """, sale.Id, session?.Id, snapshot.AppliesToBalance && summary is not null
+                ? JsonSerializer.Serialize(summary, PricingConfigurationStore.Json) : null);
         Save(sale, true, snapshot.ClientRequestId, existingConnection: c, existingTransaction: tx);
         var kind = snapshot.AppliesToBalance ? "Settlement" : "Sale";
         foreach (var tender in sale.Tenders)
-            AccountingStore.PostEntry(c, tx, tender.Id, session.Id, sale.Id, jobId, kind, tender.Kind,
+            AccountingStore.PostEntry(c, tx, tender.Id, session?.Id, sale.Id, jobId, kind, tender.Kind,
                 tender.Amount, cashierUserId, null, tender.Reference);
         if (jobId is Guid job)
         {
@@ -288,18 +312,6 @@ public sealed partial class StudioPosStore
     {
         IReadOnlyList<Sale> sales = GetAll();
         return new PosDiagnosticsSnapshot(sales.Count, sales.Count(x => x.Status == SaleStatus.Draft), sales.Count(x => x.Status == SaleStatus.Completed), sales.Count(x => x.Status == SaleStatus.Voided), sales.Where(x => x.Status == SaleStatus.Completed).Sum(x => x.Total), sales.SelectMany(x => x.Refunds).Sum(x => x.Total), sales.OrderByDescending(x => x.CreatedAtUtc).FirstOrDefault()?.CreatedAtUtc);
-    }
-
-    private static void RequireOutstandingBalance(NpgsqlConnection c, NpgsqlTransaction tx, Guid job, decimal amount)
-    {
-        using var q = CommercialTemplateStore.Command(c, tx, """
-            select coalesce(sum(case when lower(kind) in ('charge','adjustment','discount') then amount
-                when lower(kind) in ('payment','paymentconfirmation','deposit','refund','reversal') then -amount
-                else 0 end),0)
-            from studio_financial_events where job_id=$1
-            """, job);
-        if (amount > (decimal)q.ExecuteScalar()!)
-            throw new InvalidOperationException("The payment exceeds the remaining job balance. Refresh the job before posting.");
     }
 
     private void Save(Sale sale, bool financialEventPosted, Guid? clientRequestId,bool? applyToBalance=null,IReadOnlyList<CreateStudioSaleLineRequest>? sourceLines=null,IReadOnlyList<(PosCatalogItem Item,decimal Net,CatalogProductionSnapshot[] Frozen)?>? catalogSnapshots=null, NpgsqlConnection? existingConnection=null, NpgsqlTransaction? existingTransaction=null)
@@ -404,8 +416,8 @@ public sealed record PersistedSale(Guid Id,string ReferenceType,string Reference
 public sealed record PersistedRefund(Guid Id,List<RefundLine> Lines,List<Tender> Tenders,string Reason,DateTimeOffset CreatedAtUtc);
 public sealed record CreateStudioSaleRequest(IReadOnlyList<CreateStudioSaleLineRequest> Lines,Guid? ClientRequestId=null,bool ApplyToJobBalance=false,decimal? ExpectedTotal=null,IReadOnlyList<DiscountSelection>? Discounts=null);
 public sealed record CreateStudioSaleLineRequest(string? Code,string Description,decimal UnitPrice,int Quantity,Guid? SourceAssetId=null,Guid? CatalogItemId=null,string? Specifications=null,decimal DiscountPercent=0,Guid? AgreementId=null,Guid? LineKey=null,decimal? OverrideUnitPrice=null,string? DiscountReason=null);
-public sealed record CompleteStudioSaleRequest(IReadOnlyList<StudioTenderRequest> Tenders,string? TerminalId);
-public sealed record StudioTenderRequest(TenderKind Kind,decimal Amount,string? Reference);
+public sealed record CompleteStudioSaleRequest(IReadOnlyList<StudioTenderRequest> Tenders,string? TerminalId,Guid? SessionId=null,string Currency="JMD");
+public sealed record StudioTenderRequest(TenderKind Kind,decimal Amount,string? Reference,decimal? CashReceived=null);
 public sealed record VoidStudioSaleRequest(string Reason,Guid? OperationId=null);
 public sealed record RefundStudioSaleRequest(IReadOnlyList<RefundStudioSaleLineRequest> Lines,IReadOnlyList<StudioTenderRequest> Tenders,string Reason,Guid? OperationId=null);
 public sealed record RefundStudioSaleLineRequest(Guid SaleLineId,decimal UnitPrice,int Quantity);

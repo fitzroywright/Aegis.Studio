@@ -66,20 +66,20 @@
         const dialog = studioDialog(title, '<div class="studio-compact-form"><label>Search transactions<input type="search" data-transaction-search placeholder="Search by method, amount or reference" autofocus></label>' + grid(
             ['Date','Type','Method','Amount','Recorded by','Reason / reference', ...(jobId ? ['Register session','Actions'] : [])],
             entries.map(row => cells([
-                esc(stamp(row.postedAtUtc)), esc(label(row.kind)), esc(row.tender || '—'), amount(row.amount),
+                esc(stamp(row.postedAtUtc)), esc(label(row.kind)), esc(window.StudioPayment?.labels[row.tender] || row.tender || '—'), amount(row.amount),
                 esc(row.actor || '—'), esc([row.reason,row.reference].filter(Boolean).join(' / ') || '—'),
                 ...(jobId ? [
                     row.sessionId ? esc(row.sessionId) : '—',
-                    row.posSaleId
-                        ? '<button type="button" class="action" data-receipt="' + esc(row.posSaleId) + '">View receipt</button>'
-                        : row.canRequestPaymentRefund
-                            ? '<button type="button" class="action" data-request-payment-refund="' + esc(row.id) + '">Request refund</button>' : '—'
+                    `${row.posSaleId?`<button type="button" class="action" data-receipt="${esc(row.posSaleId)}">View receipt</button>`:''}
+                     ${row.bookingReceiptId?`<button type="button" class="action" data-booking-receipt="${esc(row.bookingReceiptId)}" data-booking="${esc(row.bookingId)}">View receipt</button>`:''}
+                     ${row.canRequestPaymentRefund?`<button type="button" class="action" data-request-payment-refund="${esc(row.id)}">Request refund</button>`:''}`
                 ] : [])
             ])), 'No transactions recorded.') + '<p role="alert"></p>');
-        dialog.querySelectorAll('[data-receipt]').forEach(button => {
+        dialog.querySelectorAll('[data-receipt],[data-booking-receipt]').forEach(button => {
             button.onclick = async () => {
                 try {
-                    await showPosReceipt(button.dataset.receipt);
+                    if(button.dataset.bookingReceipt)await showBookingReceipt(button.dataset.booking,button.dataset.bookingReceipt);
+                    else await showPosReceipt(button.dataset.receipt);
                 } catch (error) {
                     dialog.querySelector('[role=alert]').textContent = error.message;
                 }
@@ -279,7 +279,7 @@
         genericView.innerHTML = '<section class="fd-reception fd-unified-work" aria-label="Register"><div class="fd-service-desk">' +
             '<section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions">' +
             (available.length && !sessions.some(s => !s.closedAtUtc && same(s.cashierUserId,data.actor)) ? action('open','Open register',true) : '') +
-            action('refresh','Refresh') + action('refunds','Refund requests') + (permissions.includes('studio.discounts.approve') ? action('discount-approvals','Discount Approvals') : '') + (data.canManage ? action('reports','Reports and Daily Close') : '') +
+            action('new-sale','New Sale',true) + action('refresh','Refresh') + action('refunds','Refund requests') + (permissions.includes('studio.discounts.approve') ? action('discount-approvals','Discount Approvals') : '') + (data.canManage ? action('reports','Reports and Daily Close') : '') +
             '</div><label>Business date <input type="date" data-day value="' + esc(day) + '"></label></header>' +
             grid(['Register','Cashier','Opened','Opening float','Closed','Variance','Status'], rows, 'No register sessions for this date.') +
             '</section><section class="fd-selected-request fd-context-panel" aria-label="Register details"></section></div></section>';
@@ -294,6 +294,7 @@
         };
         const bind = (key, runAction) => genericView.querySelector('[data-action=' + key + ']')?.addEventListener('click', () =>
             Promise.resolve().then(runAction).catch(error => alert(error.message)));
+        bind('new-sale', () => openFrontDeskNewSale());
         bind('discount-approvals', () => window.StudioCommercialUI.approvals());
         bind('open', () => formDialog('Open register',
             '<label>Register<select name="terminal" required>' + available.map(terminal =>

@@ -66,7 +66,7 @@ public static class StudioPricing
             var input = new DiscountInput(rule?.Kind ?? selection.Kind ?? throw new ArgumentException("Select a discount type."),
                 rule?.Value ?? selection.Value ?? throw new ArgumentException("Enter a discount value."),
                 eligible, rule?.Id, rule?.Name ?? "Discretionary discount", rule?.Maximum, rule?.Minimum ?? 0,
-                selection.Reason?.Trim(), actor, Source: rule?.Purpose.ToString(), CouponCode: rule?.CouponCode);
+                selection.Reason?.Trim(), actor, Source: rule?.Purpose.ToString(), CouponCode: rule?.CouponCode, LineLevel: selection.LineId.HasValue);
             return (Rule: rule, Input: input);
         }).OrderByDescending(x => x.Rule?.Priority ?? 0).ToArray();
         if (requested.Where(x => x.Rule is not null).GroupBy(x => x.Rule!.Id).Any(g => g.Count() > 1))

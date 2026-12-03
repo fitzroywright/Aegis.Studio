@@ -17,7 +17,7 @@ using Npgsql;
 namespace Aegis.Studio.Web.Bookings;
 
 public sealed record PublicBookingSessionType(string Id,string Name,string Description,int DurationMinutes,int SetupBufferMinutes,int CleanupBufferMinutes,long PriceMinor,long DepositMinor,string Currency,IReadOnlyList<string> Locations,IReadOnlyDictionary<string,int> ResourceRequirements,bool IsActive,bool IsPublished,Guid? DefaultWorkspaceId=null,string? Category=null,BookingPromotion? Promotion=null,Guid? CatalogueItemId=null,PublicBookingTax? Tax=null);
-public sealed record PublicBookingTax(long NetMinor,long TaxMinor,bool Recorded);
+public sealed record PublicBookingTax(long NetMinor,long TaxMinor,bool Recorded,PriceSnapshot? Pricing=null);
 public sealed record PublicBookingCatalog(long Revision,IReadOnlyList<PublicBookingSessionType> SessionTypes);
 public sealed record PublicBookingHours(string LocationCode,int DayOfWeek,string OpensAt,string ClosesAt,int SlotStepMinutes);
 public sealed record PublicBookingLocation(string Code,string Name);
@@ -102,7 +102,7 @@ public sealed partial class StudioPublicBookingCatalogStore(StudioDatabase datab
             var price = PricingEngine.Calculate([line], [], session.Currency, 2, now);
             return session with { PriceMinor = checked((long)(price.Total * 100m)), Tax = new(
                 checked((long)(price.Net * 100m)), checked((long)(price.Tax * 100m)),
-                price.Lines.SelectMany(x => x.Components).All(x => x.Tax.Treatment != TaxTreatment.Unrecorded)) };
+                price.Lines.SelectMany(x => x.Components).All(x => x.Tax.Treatment != TaxTreatment.Unrecorded), price) };
         }).ToArray();
     }
 

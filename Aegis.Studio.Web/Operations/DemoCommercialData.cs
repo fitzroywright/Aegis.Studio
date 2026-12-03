@@ -25,7 +25,8 @@ internal static class DemoCommercialData
         var config = PricingConfigurationStore.Get(c, tx, locked: true);
         var now = DateTimeOffset.UtcNow;
         var date = StudioPricing.BusinessDate(now);
-        var categories = PricingConfiguration.Default.Tax.Categories;
+        var reduced = new StudioTaxCategory(Id(5), "Reduced demo tax", TaxTreatment.Taxable);
+        var categories = PricingConfiguration.Default.Tax.Categories.Concat([reduced]).ToArray();
         var standard = categories[0];
         var rate = new StudioTaxRate(Id(1), standard.Id, "DEMO-STUDIO", "Demo studio tax", "Illustrative rate", 12.5m, date.AddDays(-30), null, true);
         var earlier = rate with { Id = Id(2), Name = "Earlier demo studio tax", Percent = 10, StartsOn = date.AddYears(-1), EndsOn = date.AddDays(-31) };
@@ -33,7 +34,8 @@ internal static class DemoCommercialData
             10, date.AddDays(-7), date.AddDays(7), true, Items: [Id(10)]);
         var coupon = new StudioDiscountRule(Id(4), "Print package credit", null, DiscountPurpose.Coupon, DiscountKind.FixedAmount,
             250, date.AddDays(-7), date.AddDays(7), true, "DEMO250", Items: [Id(14)], UsageLimit: 20, Authority: DiscountAuthority.Manager);
-        config = config with { Revision = config.Revision + 1, Tax = new(true, null, false, categories, [rate, earlier]), Rules = [promotion, coupon],
+        var secondary = new StudioTaxRate(Id(6), reduced.Id, "DEMO-REDUCED", "Reduced studio tax", null, 5m, date.AddYears(-1), null, true);
+        config = config with { Revision = config.Revision + 1, Tax = new(true, null, false, categories, [rate, earlier, secondary]), Rules = [promotion, coupon],
             Limits = new(new(10, 100), new(25, 500), new(100, 10000)) };
         config.Validate();
         Execute(c, tx, """
@@ -48,7 +50,9 @@ internal static class DemoCommercialData
             Product(12, "ALBUM", "Exempt archive album (demo)", "Albums", 1800, categories[3].Id, false),
             Product(13, "DIGITAL", "Zero-rated digital copy (demo)", "Digital", 900, categories[2].Id, false),
             Product(14, "COLLECTION", "Portrait and archive collection", "Packages", 4200, standard.Id, false) with
-            { Bundle = [new(Id(10), 1), new(Id(12), 1), new(Id(13), 1)] }
+            { Bundle = [new(Id(10), 1), new(Id(12), 1), new(Id(13), 1), new(Id(15), 1)] },
+            Product(15, "MOUNT", "Additional print mount", "Prints", 550, reduced.Id, false),
+            Product(16, "DELIVERY", "Outside-scope delivery (demo)", "Service", 250, categories[4].Id, false)
         };
         foreach (var p in products)
             Execute(c, tx, """
@@ -75,6 +79,18 @@ internal static class DemoCommercialData
         Sale(30, products[4], 2, closed, now.AddDays(-4).AddMinutes(15), null, 1, new(CouponCode: coupon.CouponCode));
         Sale(40, products[0], 1, closed, now.AddDays(-4).AddMinutes(25), job, 0, new(RuleId: promotion.Id));
         Sale(50, products[1], 1, open, now, null, 1, null);
+        Sale(60, products[6], 1, open, now, null, 0, null);
+        var partialJob = DemoDataExpansion.Id(41, 102);
+        using (var exists = Command(c, tx, "select exists(select 1 from studio_jobs where id=$1)", partialJob))
+        if (exists.ExecuteScalar() is true)
+        {
+            Execute(c, tx, """
+                insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc)
+                values($1,$2,'Charge',2000,'Demo job charge',$3,$4)
+                """, Id(80), partialJob, actor, now);
+            JobEvent(Id(81), partialJob, "Payment", 600, now);
+            Ledger(Id(81), open, Id(81), partialJob, "Settlement", 600, now, "Demo partial payment");
+        }
         var closeTime = now.AddDays(-4).AddHours(1);
         var reconciliation = AccountingStore.Snapshot(c, tx, closed, closeTime, null);
         var counted = reconciliation.ExpectedCash;
@@ -148,8 +164,18 @@ internal static class DemoCommercialData
                 register.TerminalId, linkedJob.HasValue, JsonSerializer.Serialize(snapshot, PricingConfigurationStore.Json), workspace, register.Id);
             Execute(c, tx, "insert into studio_pos_sale_lines(id,sale_id,code,description,unit_price,quantity,line_total) values($1,$2,$3,$4,$5,$6,$7)", lineId, id, item.Code, item.Name, charged, count, priced.Total);
             Aegis.Studio.Web.Production.CatalogWorkOrders.SnapshotLine(c, tx, lineId, item, priced.Net / count, null, [new(item, null, 1)]);
-            Execute(c, tx, "insert into studio_pos_tenders(id,sale_id,kind,amount,reference) values($1,$2,0,$3,'Demo cash sale')", Id(number + 2), id, priced.Total);
-            Ledger(Id(number + 2), register, id, linkedJob, "Sale", priced.Total, at, "Demo cash sale");
+            var methods = number == 60
+                ? new[] { (TenderKind.Cash, 50m), (TenderKind.Card, 100m), (TenderKind.BankTransfer, priced.Total - 150m) }
+                : [(TenderKind.Cash, priced.Total)];
+            int paymentIndex = 0;
+            foreach (var (method, amount) in methods)
+            {
+                var paymentId = Id(number + 2 + paymentIndex++);
+                var reference = $"DEMO-{number}-{method}";
+                Execute(c, tx, "insert into studio_pos_tenders(id,sale_id,kind,amount,reference) values($1,$2,$3,$4,$5)",
+                    paymentId, id, (int)method, amount, reference);
+                Ledger(paymentId, register, id, linkedJob, "Sale", amount, at, reference, method);
+            }
             if (linkedJob.HasValue) JobEvent(id, linkedJob.Value, "POS Sale", priced.Total, at);
             if (discount?.CouponCode is not null)
             {
@@ -171,11 +197,11 @@ internal static class DemoCommercialData
             Ledger(Id(number + 5), register, refundId, linkedJob, "SaleRefund", -value, at, "Demo cash refund");
         }
 
-        void Ledger(Guid id, RegisterSession register, Guid source, Guid? linkedJob, string kind, decimal amount, DateTimeOffset at, string? note) =>
+        void Ledger(Guid id, RegisterSession register, Guid source, Guid? linkedJob, string kind, decimal amount, DateTimeOffset at, string? note, TenderKind method = TenderKind.Cash) =>
             Execute(c, tx, """
                 insert into studio_register_entries(id,session_id,source_id,job_id,kind,tender,amount,actor,posted_at_utc,business_date,reason)
-                values($1,$2,$3,$4,$5,0,$6,$7,$8,$9,$10)
-                """, id, register.Id, source, linkedJob, kind, amount, actor, at, StudioPricing.BusinessDate(at), note);
+                values($1,$2,$3,$4,$5,$11,$6,$7,$8,$9,$10)
+                """, id, register.Id, source, linkedJob, kind, amount, actor, at, StudioPricing.BusinessDate(at), note, (int)method);
 
         void JobEvent(Guid id, Guid jobId, string kind, decimal amount, DateTimeOffset at) => Execute(c, tx, """
             insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc,payment_method)

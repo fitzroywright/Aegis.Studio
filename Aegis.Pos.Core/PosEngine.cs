@@ -14,15 +14,15 @@ public sealed class PosEngine
         Tender[] values = tenders.ToArray();
         if (values.Length == 0 && saleTotal != 0)
         {
-            throw new InvalidOperationException("A completed sale requires at least one tender.");
+            throw new InvalidOperationException("A completed sale requires at least one payment.");
         }
         if (values.Any(x => x.Amount <= 0m))
         {
-            throw new InvalidOperationException("Tender amounts must be positive.");
+            throw new InvalidOperationException("Payment amounts must be positive.");
         }
         if (values.Sum(x => x.Amount) != saleTotal)
         {
-            throw new InvalidOperationException("Tender amounts must equal the sale total.");
+            throw new InvalidOperationException("Payment amounts must equal the sale total.");
         }
     }
 
@@ -73,7 +73,7 @@ public sealed class PosEngine
             decimal alreadyRefunded = sale.Refunds.SelectMany(x => x.Tenders).Where(x => x.Kind == tenderGroup.Key).Sum(x => x.Amount);
             if (tenderGroup.Sum(x => x.Amount) > paid - alreadyRefunded)
             {
-                throw new InvalidOperationException($"Refund allocation exceeds remaining {tenderGroup.Key} tender.");
+                throw new InvalidOperationException($"Refund allocation exceeds remaining {tenderGroup.Key} payment.");
             }
         }
     }
