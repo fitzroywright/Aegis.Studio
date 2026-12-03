@@ -1,5 +1,8 @@
 using System.Security.Cryptography;
 using Aegis.Pos.Core;
+using Aegis.Studio.Domain.Pricing;
+using Aegis.Studio.Web.Finance;
+using System.Text.Json;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
@@ -41,7 +44,8 @@ public sealed partial class StudioPosStore
         return snapshot is null ? null : Rehydrate(snapshot);
     }
 
-    public Sale Create(Guid? jobId, CreateStudioSaleRequest request, StudioStore studio, string userId, bool allowPriceOverride = false, Guid? walkInLaunch = null)
+    public Sale Create(Guid? jobId, CreateStudioSaleRequest request, StudioStore studio, string userId,
+        bool allowPriceOverride = false, Guid? walkInLaunch = null, bool allowDiscount = false)
     {
         string referenceType = jobId.HasValue ? JobReferenceType : WalkInReferenceType;
         string referenceId = jobId is Guid referenceJob
@@ -50,64 +54,168 @@ public sealed partial class StudioPosStore
         using var creationLock = request.ClientRequestId is Guid requestId
             ? new PosOperationLock(database, $"POSCreate:{referenceType}:{referenceId}:{requestId}")
             : null;
-        if (jobId is Guid linkedJob && studio.GetJob(linkedJob) is null) throw new KeyNotFoundException("Job was not found.");
-        if (jobId is null && (request.ApplyToJobBalance || request.Lines?.Any(line => line.SourceAssetId.HasValue || line.AgreementId.HasValue) == true))
-            throw new ArgumentException("Job payments, agreements and approved images require a linked job.");
-        if (request.Lines is null || request.Lines.Count == 0) throw new InvalidOperationException("At least one sale line is required.");
-
         if (request.ClientRequestId.HasValue)
         {
-            using NpgsqlConnection connection = database.OpenConnection();
-            using NpgsqlCommand command = connection.CreateCommand();
-            command.CommandText = "select id from studio_pos_sales where reference_type=$1 and reference_id=$2 and client_request_id=$3 limit 1";
-            command.Parameters.AddWithValue(referenceType);
-            command.Parameters.AddWithValue(referenceId);
-            command.Parameters.AddWithValue(request.ClientRequestId.Value);
-            object? existingId = command.ExecuteScalar();
-            if (existingId is Guid id) return Get(id)!;
+            using var connection = database.OpenConnection();
+            using var command = CommercialTemplateStore.Command(connection, null,
+                "select id from studio_pos_sales where reference_type=$1 and reference_id=$2 and client_request_id=$3",
+                referenceType, referenceId, request.ClientRequestId.Value);
+            if (command.ExecuteScalar() is Guid id) return Get(id)!;
         }
 
-        if(request.ApplyToJobBalance && (request.Lines.Any(l=>l.Code!="BALANCE"||l.Quantity!=1)||request.Lines.Count!=1))throw new InvalidOperationException("Balance payments require a single balance payment line.");
-        Sale sale = new(Guid.NewGuid(), referenceType, referenceId, DateTimeOffset.UtcNow);
-        var snapshots=new List<(PosCatalogItem Item,decimal Net,CatalogProductionSnapshot[] Frozen)?>();
-        var catalog=new PosCatalogStore(database);
-        foreach (CreateStudioSaleLineRequest line in request.Lines)
-        {
-            PosCatalogItem? item=line.CatalogItemId is Guid catalogId?catalog.Get(catalogId):catalog.GetAll().FirstOrDefault(p=>p.Code.Equals(line.Code,StringComparison.OrdinalIgnoreCase));
-            if(item is null)
-            {
-                if (line.CatalogItemId.HasValue) throw new ArgumentException("Catalog item is no longer available.");
-                if(!request.ApplyToJobBalance&&!allowPriceOverride)throw new UnauthorizedAccessException("Manual charges require price-override permission.");
-                snapshots.Add(null);sale.AddLine(SaleLine.Create(line.Code??string.Empty,line.Description,line.UnitPrice,line.Quantity));continue;
-            }
-            if(!item.IsActive)throw new ArgumentException("Catalog item is inactive.");
-            decimal gross=decimal.Round(item.UnitPrice*(1+item.TaxRate/100),2,MidpointRounding.AwayFromZero);
-            if (jobId.HasValue)
-            {
-                using var agreements = database.OpenConnection();
-                using var price = CommercialTemplateStore.Command(agreements, null,
-                    """
-                    select confirmed_unit_price from studio_job_catalog_agreements
-                    where job_id=$1 and catalog_item_id=$2 and confirmed_at is not null and sale_line_id is null
-                        and ($3::uuid is null or id=$3) order by id limit 1
-                    """, jobId.Value, item.Id, line.AgreementId);
-                if (price.ExecuteScalar() is decimal agreed) gross = agreed;
-            }
-            decimal? requested = request.ExpectedTotal.HasValue ? null : line.UnitPrice;
-            decimal charged = CommercialRules.Price(gross, requested, line.DiscountPercent, allowPriceOverride);
-            decimal net = decimal.Round(charged / (1 + item.TaxRate / 100), 2, MidpointRounding.AwayFromZero);
-            var frozen = CatalogWorkOrders.Freeze(item, database);
-            if (jobId is null && (item.RequiresProduction || frozen.Any(part => part.Product.RequiresProduction)))
-                throw new ArgumentException($"{item.Name} requires a linked job for production.");
-            snapshots.Add((item, net, frozen));
-            sale.AddLine(SaleLine.Create(item.Code,item.Name,charged,line.Quantity));
-        }
+        var checkout = Price(jobId, request, studio, userId, allowPriceOverride, allowDiscount);
+        Sale sale = new(Guid.NewGuid(), referenceType, referenceId, checkout.CalculatedAt);
+        var newIds = checkout.Lines.ToDictionary(line => line.Id, _ => Guid.NewGuid());
+        foreach (var line in checkout.Lines) sale.AddLine(line with { Id = newIds[line.Id] });
         if (request.ExpectedTotal is decimal expected && sale.Total != expected)
             throw new InvalidOperationException("The sale total changed. Review the current prices before completing the sale.");
-        Save(sale, false, request.ClientRequestId,request.ApplyToJobBalance,request.Lines,snapshots);
-        audit.Record("SaleCreated", sale.Id, jobId, userId, sale.Total, $"{sale.Lines.Count} line(s)");
+        using var c = database.OpenConnection();
+        using var tx = c.BeginTransaction();
+        Save(sale, false, request.ClientRequestId, request.ApplyToJobBalance, request.Lines, checkout.Catalogue,
+            existingConnection: c, existingTransaction: tx);
+        if (checkout.Pricing is { } pricing)
+        {
+            CommercialTemplateStore.Execute(c, tx,
+                "update studio_pos_sales set pricing_snapshot=$2::jsonb,pricing_workspace_id=$3::uuid where id=$1",
+                sale.Id, JsonSerializer.Serialize(pricing.Snapshot with
+                {
+                    Lines = pricing.Snapshot.Lines.Select(line => line with
+                    {
+                        LineId = newIds[line.LineId],
+                        Discounts = line.Discounts.Select(discount => discount with
+                        {
+                            Input = discount.Input with
+                            {
+                                EligibleLines = discount.Input.EligibleLines?.Select(id => newIds[id]).ToArray()
+                            }
+                        }).ToArray()
+                    }).ToArray()
+                }, PricingConfigurationStore.Json), checkout.Workspace);
+            if (pricing.Authority > DiscountAuthority.Cashier)
+                CommercialTemplateStore.Execute(c, tx,
+                    "insert into studio_discount_approvals(sale_id,applied_by,required_level) values($1,$2,$3)",
+                    sale.Id, userId, (int)pricing.Authority);
+        }
+        PosAuditStore.Record(c, tx, "SaleCreated", sale.Id, jobId, userId, sale.Total, $"{sale.Lines.Count} line(s)");
+        tx.Commit();
         return sale;
     }
+
+    public StudioPriceResult Preview(Guid? jobId, CreateStudioSaleRequest request, StudioStore studio, string actor,
+        bool allowPriceOverride, bool allowDiscount) =>
+        Price(jobId, request, studio, actor, allowPriceOverride, allowDiscount).Pricing
+        ?? throw new ArgumentException("A settlement applies to an existing financial balance.");
+
+    private Checkout Price(Guid? jobId, CreateStudioSaleRequest request, StudioStore studio, string actor,
+        bool overridePrice, bool allowDiscount)
+    {
+        var job = jobId is Guid linked ? studio.GetJob(linked) ?? throw new KeyNotFoundException("Job was not found.") : null;
+        if (request.Lines is not { Count: > 0 and <= 100 } ||
+            request.Lines.Any(l => l.Quantity is < 1 or > 100000 || l.UnitPrice is < 0 or > 999999999 || l.OverrideUnitPrice is < 0 or > 999999999 ||
+                string.IsNullOrWhiteSpace(l.Description) || l.Description.Length > 500))
+            throw new ArgumentException("Supply valid sale lines and quantities.");
+        var now = DateTimeOffset.UtcNow;
+        if (request.ApplyToJobBalance)
+        {
+            if (job is null || request.Lines.Count != 1 || request.Lines[0] is not { Code: "BALANCE", Quantity: 1, CatalogItemId: null, AgreementId: null, DiscountPercent: 0 } ||
+                request.Discounts is { Count: > 0 })
+                throw new ArgumentException("Balance payments require one settlement line and a linked job.");
+            var line = request.Lines[0];
+            return new(now, [SaleLine.Create("BALANCE", line.Description, line.UnitPrice, 1)], [null], null, job.WorkspaceId);
+        }
+        if (job is null && request.Lines.Any(line => line.SourceAssetId.HasValue || line.AgreementId.HasValue))
+            throw new ArgumentException("Agreements and approved images require a linked job.");
+
+        using var c = database.OpenConnection();
+        var config = PricingConfigurationStore.Get(c);
+        var workspace = job?.WorkspaceId ?? AccountingStore.ActiveWorkspace(c, null, actor);
+        var catalog = new PosCatalogStore(database).GetAll(true).ToDictionary(item => item.Id);
+        var priced = new List<StudioPriceLine>();
+        var frozenPrices = new Dictionary<Guid, PricedLine>();
+        var descriptions = new List<(string Code, string Description)>();
+        var frozen = new List<CatalogProductionSnapshot[]>();
+        var discounts = new List<DiscountSelection>();
+        var ids = new HashSet<Guid>();
+        foreach (var line in request.Lines)
+        {
+            if (line.LineKey is Guid key && (key == Guid.Empty || !ids.Add(key)))
+                throw new ArgumentException("Supply unique cart line identifiers.");
+            var lineId = line.LineKey ?? Guid.NewGuid();
+            var item = line.CatalogItemId is Guid id ? catalog.GetValueOrDefault(id) :
+                catalog.Values.FirstOrDefault(p => p.Code.Equals(line.Code, StringComparison.OrdinalIgnoreCase));
+            if (item is null)
+            {
+                if (line.CatalogItemId.HasValue || line.AgreementId.HasValue) throw new ArgumentException("The catalogue item is unavailable.");
+                if (!overridePrice) throw new UnauthorizedAccessException("Manual charges require price-override permission.");
+                priced.Add(new(new(lineId, line.UnitPrice, line.Quantity, new(TaxTreatment.Unrecorded)), null));
+                descriptions.Add((line.Code ?? "", line.Description.Trim()));
+                frozen.Add([]);
+            }
+            else
+            {
+                if (!item.IsActive && !line.AgreementId.HasValue) throw new ArgumentException("Catalogue item is inactive.");
+                decimal? agreed = null;
+                if (job is not null)
+                {
+                    using var price = CommercialTemplateStore.Command(c, null, """
+                        select confirmed_unit_price,pricing_snapshot::text from studio_job_catalog_agreements
+                        where job_id=$1 and catalog_item_id=$2 and confirmed_at is not null and sale_line_id is null
+                            and ($3::uuid is null or id=$3) order by id limit 1
+                        """, job.Id, item.Id, line.AgreementId);
+                    using var agreement = price.ExecuteReader();
+                    if (agreement.Read())
+                    {
+                        agreed = agreement.GetDecimal(0);
+                        if (!agreement.IsDBNull(1))
+                        {
+                            var saved = JsonSerializer.Deserialize<PriceSnapshot>(agreement.GetString(1), PricingConfigurationStore.Json)!.Lines.Single();
+                            if (line.Quantity != saved.Quantity)
+                                throw new ArgumentException("The confirmed agreement must be sold in its agreed quantity.");
+                            frozenPrices.Add(lineId, saved with { LineId = lineId });
+                        }
+                    }
+                    if (line.AgreementId.HasValue && agreed is null)
+                        throw new ArgumentException("The confirmed agreement is unavailable.");
+                }
+                var date = StudioPricing.BusinessDate(now);
+                var input = agreed.HasValue
+                    ? new PriceInput(lineId, agreed.Value, line.Quantity, new(TaxTreatment.Unrecorded), false)
+                    : StudioPricing.CatalogueLine(config, catalog, item, lineId, line.OverrideUnitPrice, line.Quantity, date, workspace);
+                if (line.OverrideUnitPrice.HasValue && (!overridePrice || agreed.HasValue))
+                    throw new UnauthorizedAccessException("The price override is not permitted for this line.");
+                priced.Add(new(input, item));
+                descriptions.Add((item.Code, item.Name));
+                var production = CatalogWorkOrders.Freeze(item, database);
+                if (job is null && (item.RequiresProduction || production.Any(part => part.Product.RequiresProduction)))
+                    throw new ArgumentException($"{item.Name} requires a linked job for production.");
+                frozen.Add(production);
+            }
+            if (line.DiscountPercent != 0)
+                discounts.Add(new(lineId, Kind: DiscountKind.Percentage, Value: line.DiscountPercent, Reason: line.DiscountReason));
+        }
+
+        foreach (var discount in request.Discounts ?? [])
+        {
+            if (discount.LineId is Guid id && !ids.Contains(id))
+                throw new ArgumentException("The discount line is absent from the cart.");
+            discounts.Add(discount);
+        }
+
+        var result = StudioPricing.Calculate(config, priced, discounts, actor, allowDiscount, job?.ClientId, workspace, now, frozenLines: frozenPrices);
+        if (result.Snapshot.Total > 999999999m) throw new ArgumentException("The total exceeds the Studio checkout limit.");
+        var saleLines = result.Snapshot.Lines.Select((line, index) =>
+            new SaleLine(line.LineId, descriptions[index].Code, descriptions[index].Description,
+                decimal.Round(line.Total / line.Quantity, 2, MidpointRounding.AwayFromZero), line.Quantity) { RecordedTotal = line.Total }).ToArray();
+        var catalogue = result.Snapshot.Lines.Select((line, index) => priced[index].Product is { } item
+            ? ((PosCatalogItem Item, decimal Net, CatalogProductionSnapshot[] Frozen)?)(item,
+                decimal.Round(line.Net / line.Quantity, 2, MidpointRounding.AwayFromZero), frozen[index])
+            : null).ToArray();
+        return new(now, saleLines, catalogue, result, workspace);
+    }
+
+    private sealed record Checkout(DateTimeOffset CalculatedAt, SaleLine[] Lines,
+        (PosCatalogItem Item, decimal Net, CatalogProductionSnapshot[] Frozen)?[] Catalogue,
+        StudioPriceResult? Pricing, Guid? Workspace);
 
     public Sale Complete(Guid saleId, CompleteStudioSaleRequest request, string cashierUserId)
     {
@@ -120,7 +228,8 @@ public sealed partial class StudioPosStore
         using(var agreementGuard=CommercialTemplateStore.Command(agreementConnection,null,"select exists(select 1 from studio_catalog_line_snapshots snap join studio_pos_sale_lines l on l.id=snap.sale_line_id join studio_job_catalog_agreements a on a.id=snap.agreement_id where l.sale_id=$1 and a.sale_line_id is not null and a.sale_line_id<>l.id)",sale.Id))
             if((bool)agreementGuard.ExecuteScalar()!)throw new InvalidOperationException("This confirmed agreement was already sold. Refresh the order before taking payment.");
         if (sale.Status == SaleStatus.Voided) throw new InvalidOperationException("A voided sale cannot be completed.");
-        if (request.Tenders is null || request.Tenders.Count == 0) throw new InvalidOperationException("At least one tender is required.");
+        if (request.Tenders is null || (request.Tenders.Count == 0 && sale.Total != 0))
+            throw new InvalidOperationException("At least one tender is required.");
         Tender[] tenders = request.Tenders.Select(x =>
         {
             if (!Enum.IsDefined(x.Kind)) throw new ArgumentException("Choose a valid payment method.");
@@ -140,9 +249,13 @@ public sealed partial class StudioPosStore
         using var tx = c.BeginTransaction();
         AccountingStore.LockRegister(c, tx);
         var session = AccountingStore.RequirePostingRegister(c, tx, request.TerminalId, cashierUserId);
+        if (jobId is null && snapshot.Pricing is not null && snapshot.PricingWorkspace != AccountingStore.ActiveWorkspace(c, tx, cashierUserId))
+            throw new InvalidOperationException("The register location changed. Start a new sale to use its tax settings.");
         if (snapshot.AppliesToBalance && jobId is Guid balanceJob)
             RequireOutstandingBalance(c, tx, balanceJob, sale.Total);
+        RequireDiscountApprovalAndRedeem(c, tx, sale.Id, snapshot.Pricing);
         sale.Complete(tenders, DateTimeOffset.UtcNow, cashierUserId, session.TerminalId);
+        CommercialTemplateStore.Execute(c, tx, "update studio_pos_sales set pricing_register_id=$2 where id=$1", sale.Id, session.Id);
         Save(sale, true, snapshot.ClientRequestId, existingConnection: c, existingTransaction: tx);
         var kind = snapshot.AppliesToBalance ? "Settlement" : "Sale";
         foreach (var tender in sale.Tenders)
@@ -210,8 +323,8 @@ public sealed partial class StudioPosStore
         foreach (SaleLine line in sale.Lines)
         {
             using NpgsqlCommand command = connection.CreateCommand(); command.Transaction = transaction;
-            command.CommandText = "insert into studio_pos_sale_lines(id,sale_id,code,description,unit_price,quantity) values ($1,$2,$3,$4,$5,$6) on conflict(id) do update set code=excluded.code,description=excluded.description,unit_price=excluded.unit_price,quantity=excluded.quantity";
-            command.Parameters.AddWithValue(line.Id); command.Parameters.AddWithValue(sale.Id); command.Parameters.AddWithValue(line.Code); command.Parameters.AddWithValue(line.Description); command.Parameters.AddWithValue(line.UnitPrice); command.Parameters.AddWithValue(line.Quantity); command.ExecuteNonQuery();
+            command.CommandText = "insert into studio_pos_sale_lines(id,sale_id,code,description,unit_price,quantity,line_total) values ($1,$2,$3,$4,$5,$6,$7::numeric) on conflict(id) do nothing";
+            command.Parameters.AddWithValue(line.Id); command.Parameters.AddWithValue(sale.Id); command.Parameters.AddWithValue(line.Code); command.Parameters.AddWithValue(line.Description); command.Parameters.AddWithValue(line.UnitPrice); command.Parameters.AddWithValue(line.Quantity); command.Parameters.AddWithValue((object?)line.RecordedTotal??DBNull.Value); command.ExecuteNonQuery();
         }
         if(sourceLines is not null)
         {
@@ -249,7 +362,7 @@ public sealed partial class StudioPosStore
         foreach (Refund refund in sale.Refunds)
         {
             using (NpgsqlCommand command = connection.CreateCommand()) { command.Transaction=transaction; command.CommandText="insert into studio_pos_refunds(id,sale_id,reason,created_at_utc) values ($1,$2,$3,$4) on conflict(id) do nothing"; command.Parameters.AddWithValue(refund.Id); command.Parameters.AddWithValue(sale.Id); command.Parameters.AddWithValue(refund.Reason); command.Parameters.AddWithValue(refund.CreatedAtUtc); if (command.ExecuteNonQuery() == 0) continue; }
-            foreach (RefundLine line in refund.Lines) { using NpgsqlCommand command=connection.CreateCommand(); command.Transaction=transaction; command.CommandText="insert into studio_pos_refund_lines(id,refund_id,sale_line_id,unit_price,quantity) values ($1,$2,$3,$4,$5)"; command.Parameters.AddWithValue(Guid.NewGuid()); command.Parameters.AddWithValue(refund.Id); command.Parameters.AddWithValue(line.SaleLineId); command.Parameters.AddWithValue(line.UnitPrice); command.Parameters.AddWithValue(line.Quantity); command.ExecuteNonQuery(); }
+            foreach (RefundLine line in refund.Lines) { using NpgsqlCommand command=connection.CreateCommand(); command.Transaction=transaction; command.CommandText="insert into studio_pos_refund_lines(id,refund_id,sale_line_id,unit_price,quantity,line_total) values ($1,$2,$3,$4,$5,$6::numeric)"; command.Parameters.AddWithValue(Guid.NewGuid()); command.Parameters.AddWithValue(refund.Id); command.Parameters.AddWithValue(line.SaleLineId); command.Parameters.AddWithValue(line.UnitPrice); command.Parameters.AddWithValue(line.Quantity); command.Parameters.AddWithValue((object?)line.RecordedTotal??DBNull.Value); command.ExecuteNonQuery(); }
             foreach (Tender tender in refund.Tenders) { using NpgsqlCommand command=connection.CreateCommand(); command.Transaction=transaction; command.CommandText="insert into studio_pos_refund_tenders(id,refund_id,kind,amount,reference) values ($1,$2,$3,$4,$5)"; command.Parameters.AddWithValue(tender.Id); command.Parameters.AddWithValue(refund.Id); command.Parameters.AddWithValue((int)tender.Kind); command.Parameters.AddWithValue(tender.Amount); command.Parameters.AddWithValue((object?)tender.Reference??DBNull.Value); command.ExecuteNonQuery(); }
         }
         ownedTransaction?.Commit();
@@ -272,12 +385,12 @@ public sealed partial class StudioPosStore
     private PersistedSale? GetSnapshot(Guid saleId)
     {
         using NpgsqlConnection connection = database.OpenConnection(); using NpgsqlCommand command=connection.CreateCommand();
-        command.CommandText="select id,reference_type,reference_id,created_at_utc,submitted_at_utc,completed_at_utc,voided_at_utc,voided_by,void_reason,cashier_user_id,terminal_id,status,financial_event_posted,client_request_id,applies_to_balance from studio_pos_sales where id=$1"; command.Parameters.AddWithValue(saleId);
+        command.CommandText="select id,reference_type,reference_id,created_at_utc,submitted_at_utc,completed_at_utc,voided_at_utc,voided_by,void_reason,cashier_user_id,terminal_id,status,financial_event_posted,client_request_id,applies_to_balance,pricing_snapshot::text,pricing_workspace_id from studio_pos_sales where id=$1"; command.Parameters.AddWithValue(saleId);
         using NpgsqlDataReader reader=command.ExecuteReader(); if(!reader.Read()) return null;
-        PersistedSale header = new(reader.GetGuid(0),reader.GetString(1),reader.GetString(2),reader.GetFieldValue<DateTimeOffset>(3),reader.IsDBNull(4)?null:reader.GetFieldValue<DateTimeOffset>(4),reader.IsDBNull(5)?null:reader.GetFieldValue<DateTimeOffset>(5),reader.IsDBNull(6)?null:reader.GetFieldValue<DateTimeOffset>(6),reader.IsDBNull(7)?null:reader.GetString(7),reader.IsDBNull(8)?null:reader.GetString(8),reader.IsDBNull(9)?null:reader.GetString(9),reader.IsDBNull(10)?null:reader.GetString(10),(SaleStatus)reader.GetInt32(11),[],[],[],reader.GetBoolean(12),reader.IsDBNull(13)?null:reader.GetGuid(13)); header=header with{AppliesToBalance=reader.GetBoolean(14)};reader.Close();
-        List<SaleLine> lines=[]; using(NpgsqlCommand q=connection.CreateCommand()){q.CommandText="select id,code,description,unit_price,quantity from studio_pos_sale_lines where sale_id=$1";q.Parameters.AddWithValue(saleId);using NpgsqlDataReader r=q.ExecuteReader();while(r.Read())lines.Add(new SaleLine(r.GetGuid(0),r.GetString(1),r.GetString(2),r.GetDecimal(3),r.GetInt32(4)));}
+        PersistedSale header = new(reader.GetGuid(0),reader.GetString(1),reader.GetString(2),reader.GetFieldValue<DateTimeOffset>(3),reader.IsDBNull(4)?null:reader.GetFieldValue<DateTimeOffset>(4),reader.IsDBNull(5)?null:reader.GetFieldValue<DateTimeOffset>(5),reader.IsDBNull(6)?null:reader.GetFieldValue<DateTimeOffset>(6),reader.IsDBNull(7)?null:reader.GetString(7),reader.IsDBNull(8)?null:reader.GetString(8),reader.IsDBNull(9)?null:reader.GetString(9),reader.IsDBNull(10)?null:reader.GetString(10),(SaleStatus)reader.GetInt32(11),[],[],[],reader.GetBoolean(12),reader.IsDBNull(13)?null:reader.GetGuid(13)); header=header with{AppliesToBalance=reader.GetBoolean(14),Pricing=reader.IsDBNull(15)?null:JsonSerializer.Deserialize<PriceSnapshot>(reader.GetString(15), PricingConfigurationStore.Json),PricingWorkspace=reader.IsDBNull(16)?null:reader.GetGuid(16)};reader.Close();
+        List<SaleLine> lines=[]; using(NpgsqlCommand q=connection.CreateCommand()){q.CommandText="select id,code,description,unit_price,quantity,line_total from studio_pos_sale_lines where sale_id=$1";q.Parameters.AddWithValue(saleId);using NpgsqlDataReader r=q.ExecuteReader();while(r.Read())lines.Add(new SaleLine(r.GetGuid(0),r.GetString(1),r.GetString(2),r.GetDecimal(3),r.GetInt32(4)){RecordedTotal=r.IsDBNull(5)?null:r.GetDecimal(5)});}
         List<Tender> tenders=[]; using(NpgsqlCommand q=connection.CreateCommand()){q.CommandText="select id,kind,amount,reference from studio_pos_tenders where sale_id=$1";q.Parameters.AddWithValue(saleId);using NpgsqlDataReader r=q.ExecuteReader();while(r.Read())tenders.Add(new Tender(r.GetGuid(0),(TenderKind)r.GetInt32(1),r.GetDecimal(2),r.IsDBNull(3)?null:r.GetString(3)));}
-        List<PersistedRefund> refunds=[]; using(NpgsqlCommand q=connection.CreateCommand()){q.CommandText="select id,reason,created_at_utc from studio_pos_refunds where sale_id=$1 order by created_at_utc";q.Parameters.AddWithValue(saleId);using NpgsqlDataReader r=q.ExecuteReader();List<(Guid,string,DateTimeOffset)> rs=[];while(r.Read())rs.Add((r.GetGuid(0),r.GetString(1),r.GetFieldValue<DateTimeOffset>(2)));r.Close();foreach(var item in rs){List<RefundLine> refundLines=[];using(NpgsqlCommand l=connection.CreateCommand()){l.CommandText="select sale_line_id,unit_price,quantity from studio_pos_refund_lines where refund_id=$1";l.Parameters.AddWithValue(item.Item1);using NpgsqlDataReader lr=l.ExecuteReader();while(lr.Read())refundLines.Add(new RefundLine(lr.GetGuid(0),lr.GetDecimal(1),lr.GetInt32(2)));}List<Tender> refundTenders=[];using(NpgsqlCommand t=connection.CreateCommand()){t.CommandText="select id,kind,amount,reference from studio_pos_refund_tenders where refund_id=$1";t.Parameters.AddWithValue(item.Item1);using NpgsqlDataReader tr=t.ExecuteReader();while(tr.Read())refundTenders.Add(new Tender(tr.GetGuid(0),(TenderKind)tr.GetInt32(1),tr.GetDecimal(2),tr.IsDBNull(3)?null:tr.GetString(3)));}refunds.Add(new PersistedRefund(item.Item1,refundLines,refundTenders,item.Item2,item.Item3));}};
+        List<PersistedRefund> refunds=[]; using(NpgsqlCommand q=connection.CreateCommand()){q.CommandText="select id,reason,created_at_utc from studio_pos_refunds where sale_id=$1 order by created_at_utc,id";q.Parameters.AddWithValue(saleId);using NpgsqlDataReader r=q.ExecuteReader();List<(Guid,string,DateTimeOffset)> rs=[];while(r.Read())rs.Add((r.GetGuid(0),r.GetString(1),r.GetFieldValue<DateTimeOffset>(2)));r.Close();foreach(var item in rs){List<RefundLine> refundLines=[];using(NpgsqlCommand l=connection.CreateCommand()){l.CommandText="select sale_line_id,unit_price,quantity,line_total from studio_pos_refund_lines where refund_id=$1";l.Parameters.AddWithValue(item.Item1);using NpgsqlDataReader lr=l.ExecuteReader();while(lr.Read())refundLines.Add(new RefundLine(lr.GetGuid(0),lr.GetDecimal(1),lr.GetInt32(2)){RecordedTotal=lr.IsDBNull(3)?null:lr.GetDecimal(3)});}List<Tender> refundTenders=[];using(NpgsqlCommand t=connection.CreateCommand()){t.CommandText="select id,kind,amount,reference from studio_pos_refund_tenders where refund_id=$1";t.Parameters.AddWithValue(item.Item1);using NpgsqlDataReader tr=t.ExecuteReader();while(tr.Read())refundTenders.Add(new Tender(tr.GetGuid(0),(TenderKind)tr.GetInt32(1),tr.GetDecimal(2),tr.IsDBNull(3)?null:tr.GetString(3)));}refunds.Add(new PersistedRefund(item.Item1,refundLines,refundTenders,item.Item2,item.Item3));}};
         return header with { Lines=lines, Tenders=tenders, Refunds=refunds };
     }
 
@@ -287,10 +400,10 @@ public sealed partial class StudioPosStore
     }
 }
 
-public sealed record PersistedSale(Guid Id,string ReferenceType,string ReferenceId,DateTimeOffset CreatedAtUtc,DateTimeOffset? SubmittedAtUtc,DateTimeOffset? CompletedAtUtc,DateTimeOffset? VoidedAtUtc,string? VoidedBy,string? VoidReason,string? CashierUserId,string? TerminalId,SaleStatus Status,List<SaleLine> Lines,List<Tender> Tenders,List<PersistedRefund> Refunds,bool FinancialEventPosted,Guid? ClientRequestId=null,bool AppliesToBalance=false);
+public sealed record PersistedSale(Guid Id,string ReferenceType,string ReferenceId,DateTimeOffset CreatedAtUtc,DateTimeOffset? SubmittedAtUtc,DateTimeOffset? CompletedAtUtc,DateTimeOffset? VoidedAtUtc,string? VoidedBy,string? VoidReason,string? CashierUserId,string? TerminalId,SaleStatus Status,List<SaleLine> Lines,List<Tender> Tenders,List<PersistedRefund> Refunds,bool FinancialEventPosted,Guid? ClientRequestId=null,bool AppliesToBalance=false,PriceSnapshot? Pricing=null,Guid? PricingWorkspace=null);
 public sealed record PersistedRefund(Guid Id,List<RefundLine> Lines,List<Tender> Tenders,string Reason,DateTimeOffset CreatedAtUtc);
-public sealed record CreateStudioSaleRequest(IReadOnlyList<CreateStudioSaleLineRequest> Lines,Guid? ClientRequestId=null,bool ApplyToJobBalance=false,decimal? ExpectedTotal=null);
-public sealed record CreateStudioSaleLineRequest(string? Code,string Description,decimal UnitPrice,int Quantity,Guid? SourceAssetId=null,Guid? CatalogItemId=null,string? Specifications=null,decimal DiscountPercent=0,Guid? AgreementId=null);
+public sealed record CreateStudioSaleRequest(IReadOnlyList<CreateStudioSaleLineRequest> Lines,Guid? ClientRequestId=null,bool ApplyToJobBalance=false,decimal? ExpectedTotal=null,IReadOnlyList<DiscountSelection>? Discounts=null);
+public sealed record CreateStudioSaleLineRequest(string? Code,string Description,decimal UnitPrice,int Quantity,Guid? SourceAssetId=null,Guid? CatalogItemId=null,string? Specifications=null,decimal DiscountPercent=0,Guid? AgreementId=null,Guid? LineKey=null,decimal? OverrideUnitPrice=null,string? DiscountReason=null);
 public sealed record CompleteStudioSaleRequest(IReadOnlyList<StudioTenderRequest> Tenders,string? TerminalId);
 public sealed record StudioTenderRequest(TenderKind Kind,decimal Amount,string? Reference);
 public sealed record VoidStudioSaleRequest(string Reason,Guid? OperationId=null);

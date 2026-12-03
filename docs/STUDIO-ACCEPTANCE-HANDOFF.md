@@ -134,3 +134,46 @@ The gallery manifest is stored under `studio/client-galleries/{jobId-without-hyp
 - Gallery delivery stops at the real provider handoff manifest. The external client-site consumer, public website and payment-provider truth must be proven locally/in their actual integrations.
 - Existing raw-camera archive/backup verification is retained as a separate legacy archive workflow. The new media/review/publication path uses Common.Storage; this change does not redesign the camera archive or migrate those existing archive directories.
 - Local builds, tests, visual review, role checks and infrastructure proof are outstanding. The branch must pass those before being called acceptance-ready. Existing Pipeline/FrontDesk/Admin features have been retained, not independently re-proven in this environment.
+
+## Commercial management
+
+The release adds configured tax, promotions, discount approvals, quotation revisions and customer review links, and commercial reports. New Sale remains a compact Front Desk dialog. Studio records the server calculation at checkout or quotation save, including item prices, allocated discounts, and each applicable tax rate. Older sales without a financial snapshot show tax treatment as unrecorded.
+
+### Taxes, Products and Services
+
+1. Open **Admin → Taxes and Discounts**. Choose the tax categories the organization uses. Assign named rates to taxable categories with an effective start date and an optional inclusive end date. A workspace rate takes precedence over the organization rate for the same category and date.
+2. Open **Tax defaults** to select the default category and whether catalogue prices include tax. Set the workspace for each point of sale under **Admin → Register Settings** so walk-ins use the correct location rate. Enable configured collection after verifying the rates. Installations start with this setting disabled. Existing catalogue percentage fields continue to apply under their legacy pricing behavior.
+3. In **Admin → Products and Services**, select each product's tax category and price basis, set discount eligibility, and check the server preview. Mixed packages allocate their price in proportion to each component's catalogue price multiplied by its quantity. A package uses one inclusive or exclusive price basis.
+4. To publish a tax-aware booking price, link its session type to a catalogue item and save the booking catalogue. The published charge and tax summary are saved together. Review and republish linked sessions when their rates or catalogue prices change. New bookings use the published snapshot the customer saw.
+
+Studio uses decimal arithmetic and rounds away from zero at the currency precision. Studio's register and deposit ledger use JMD and two places. Discounts reduce the configured price basis before tax. Transaction discounts allocate proportionally to eligible lines, with residual minor units assigned by largest remainder and then by line order. Tax-inclusive transactions derive tax from the discounted customer price. Quantity refunds allocate reversals cumulatively against the original net amount, discount and tax, so refunding all units restores the recorded amounts.
+
+### Discounts and checkout
+
+- Configure reusable rules in **Discount Rules** and offers and codes in **Promotions and Coupons**. Use product, category, customer, workspace and purchase criteria to restrict eligibility. Select an authority level and stacking policy. Coupon usage is recorded on completed checkout or quotation acceptance.
+- Set **Authorization Limits** for cashiers, supervisors and managers. Assign **Apply Discounts**, **Approve Discounts** and **Override Pricing** through **Staff and Roles** as needed. Manager-level approval also requires register management authority.
+- In **Front Desk → New Sale**, apply a line or transaction discount, select a promotion, or enter a coupon. Check the server-calculated totals before taking payment. For approval, the cashier requests authorization and a different employee reviews the draft from **Register → Discount Approvals**. The completed sale records both employees.
+- Use **Take Payment** for money received against an existing job or booking balance. This posts a settlement or deposit. Checkout receipts use the original charge snapshot. For job-linked receipts, authorized staff can queue email through the workspace outbox.
+- Use the existing gated refund workflow. Select quantities to reverse and confirm the original tender allocation. Refunds create separate reversal records. Further refunds are limited to the remaining units and tenders.
+
+### Quotations
+
+- Open **Front Desk → New Quote** or choose an existing quotation from **Quotations**. Select the customer, workspace, items, optional appointment and resources, terms and required deposit. Review the saved draft pricing and preview the branded PDF.
+- Customize branding, defaults and email wording in **Admin → Templates → Quotation Templates**. Logo paths point to PNG assets under Studio's `/assets/` directory. Template email variables are `{reference}`, `{customer}` and `{link}`.
+- **Issue** freezes the revision for offline review. **Send Quotation** queues a workspace email with a secure link. A customer can review the terms, download the PDF, and accept or decline. Use **Record Acceptance** or **Record Decline** for an offline decision and record its reference. Use **Revise Quotation** for changes after issue. Studio retains the previous document and pricing.
+- **Convert to Booking** creates a pending booking and job after checking the proposed resource slot when one is supplied. Front Desk can choose a new date or time. The booking carries the accepted lines, pricing, deposit, and original reference. The job charge uses the agreed snapshot even if rates change. Continue through the existing booking and scheduling workflow once deposit and scheduling requirements are met.
+
+### Reporting and reconciliation
+
+The Reports menu includes separate taxation, discount, quotation, commercial sales and register reports. Choose the report filters before running it. Excel, CSV and PDF exports use the same filters and require **Export Financial Reports** alongside the relevant view permission. Quotation conversion rate uses converted current revisions divided by issued current revisions in the selected cohort. Quotation currencies are grouped separately.
+
+Register reports distinguish customer charges, deposits and balance payments. Daily and closing reconciliation use actual tenders and cash movements. The sales-side liability summary measures recorded output tax less recorded reversals. Purchase-side credits are outside its scope. Configure the accounting mapping `Liability:SalesTax` before exporting tax-bearing register batches.
+
+### Migration and deployment
+
+1. Back up the target PostgreSQL database and verify Studio configuration. Start Studio on a disposable copy first. Startup applies additive pricing, refund and quotation schemas through the existing migration mechanism.
+2. Confirm historical sale totals and closed register reconciliation in staging. Verify permissions, tax treatment and a sample refund. Enable configured collection after finance has reviewed the settings.
+3. Deploy Studio before updating the public reference site. Set Studio's `PublicSite__BaseUrl` to the HTTPS customer site. Set `STUDIO_QUOTATION_API_ORIGIN` on the reference site's server to the HTTPS Studio API origin. The site proxies quotation view, decision and PDF operations with the scoped bearer token. Configure the workspace's approved email identity.
+4. On a dedicated demo instance, use **Load Demo Data**. It creates illustrative rates, mixed packages, coupons, manager approvals, tax-aware sales and refunds, register history and quotations with a converted booking and partial deposit.
+
+Quotation booking conversion currently requires JMD because the existing Studio ledger posts in JMD. Legacy quotes remain accessible through their compatibility API. Historical records that lack tax detail remain visible in unrecorded totals.

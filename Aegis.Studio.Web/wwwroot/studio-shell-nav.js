@@ -71,11 +71,18 @@
         menu.className='studio-admin-menu studio-reports-menu';
         menu.innerHTML='<summary aria-label="Reports menu"><svg class="studio-navigation-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10m5 10V5m5 15v-8m5 8V8"/><path d="M2 20h20"/></svg>Reports <span aria-hidden="true">⌄</span></summary><div class="studio-admin-popover" aria-label="Reports"></div>';
         const body=menu.querySelector('.studio-admin-popover');
-        for(const [view,label] of [['finance','Finance Reports'],['reports','Management Reports'],['register-reports','Register Reports'],['completed-transactions','Completed Transactions'],['walk-in-sales','Walk-In Sales']]){
+        for(const [view,label,permission] of [['finance','Finance Reports'],['reports','Management Reports'],['register-reports','Register Reports'],['completed-transactions','Completed Transactions'],['walk-in-sales','Walk-In Sales'],
+            ['tax','Taxation Reports','studio.reports.tax'],['discounts','Discount Reports','studio.reports.discounts'],
+            ['quotations','Quotation Reports','studio.reports.quotations'],['sales','Commercial Sales Reports','studio.reports.financial'],
+            ['register','Register Financial Reports','studio.reports.financial']]){
             const button=document.createElement('button');
             button.type='button';
             button.className='studio-admin-item';
             button.dataset.studioReportView=view;
+            if(permission){
+                button.hidden=true;
+                window.StudioCommercialUI?.permissions().then(list=>{button.hidden=!list.includes(permission);}).catch(()=>{});
+            }
             const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
             icon.setAttribute('class','studio-navigation-icon');
             icon.setAttribute('viewBox','0 0 24 24');
@@ -93,6 +100,7 @@
             button.append(icon,caption);
             button.addEventListener('click',()=>{
                 menu.open=false;
+                if(permission){void window.StudioFinancialReports.open(view);return;}
                 if(view==='register-reports'){window.StudioRegister.showReport().catch(error=>alert(error.message));return;}
                 if(view==='walk-in-sales'){void openFrontDeskWalkInSales();return;}
                 if(view==='completed-transactions'){studioReportActive.finance='completed';window.studioNavigate?.('finance');return;}
@@ -105,7 +113,7 @@
             if(event.key==='Escape'&&menu.open){event.preventDefault();menu.open=false;menu.querySelector('summary').focus();}
             if(event.key==='ArrowDown'||event.key==='ArrowUp'){
                 event.preventDefault();menu.open=true;
-                const buttons=[...body.querySelectorAll('button')],index=buttons.indexOf(document.activeElement);
+                const buttons=[...body.querySelectorAll('button:not([hidden])')],index=buttons.indexOf(document.activeElement);
                 buttons[index<0?(event.key==='ArrowDown'?0:buttons.length-1):(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus();
             }
         });

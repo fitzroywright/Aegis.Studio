@@ -33,7 +33,7 @@ public static class PosHardeningEndpoints
     {
         app.MapStudioEngineeringDiagnostics();
 
-        app.MapGet("/api/pos/catalog", (PosCatalogStore catalog) => Results.Ok(catalog.GetAll()));
+        app.MapGet("/api/pos/catalog", (PosCatalogStore catalog, Persistence.StudioDatabase db) => Results.Ok(PriceCatalogue(catalog, db)));
 
         app.MapGet("/api/pos/sales/walk-in", (int? offset, ClaimsPrincipal user, Aegis.Studio.Web.Persistence.StudioDatabase db, StudioPosStore pos) =>
         {
@@ -45,6 +45,20 @@ public static class PosHardeningEndpoints
         RouteGroupBuilder catalogAdmin = app.MapGroup("/api/admin/pos/catalog")
             .RequireAuthorization(new AuthorizeAttribute { Roles = "Administrator" });
         catalogAdmin.MapGet("/", (PosCatalogStore catalog) => Results.Ok(catalog.GetAll(true)));
+        catalogAdmin.MapPost("/preview", (PosCatalogItemRequest request, PosCatalogStore catalog, Persistence.StudioDatabase db) =>
+            Finance.PricingEndpoints.Run(() =>
+            {
+                var configuration = new Finance.PricingConfigurationStore(db).Get();
+                var items = catalog.GetAll(true).ToDictionary(p => p.Id);
+                Guid id = Guid.NewGuid();
+                var item = new PosCatalogItem(id, "", request.Name, request.Category ?? "", request.UnitPrice,
+                    true, 0, DateTimeOffset.UtcNow, TaxRate: request.TaxRate, Bundle: request.Bundle,
+                    TaxCategoryId: request.TaxCategoryId, TaxInclusive: request.TaxInclusive);
+                var now = DateTimeOffset.UtcNow;
+                var input = Finance.StudioPricing.CatalogueLine(configuration, items, item, id, null, 1,
+                    Finance.StudioPricing.BusinessDate(now), null);
+                return Results.Ok(Domain.Pricing.PricingEngine.Calculate([input], [], "JMD", 2, now));
+            }));
         catalogAdmin.MapPost("/", (PosCatalogItemRequest request, PosCatalogStore catalog) =>
         {
             try
@@ -140,4 +154,24 @@ public static class PosHardeningEndpoints
             catch (Exception exception) { return Results.BadRequest(new { error = exception.Message }); }
         });
     }
+    private static IReadOnlyList<PosCatalogItem> PriceCatalogue(PosCatalogStore catalog, Persistence.StudioDatabase db)
+    {
+        var all = catalog.GetAll(true).ToDictionary(x => x.Id);
+        var config = new Finance.PricingConfigurationStore(db).Get();
+        var now = DateTimeOffset.UtcNow;
+        return all.Values.Where(p => p.IsActive).Select(p =>
+        {
+            try
+            {
+                var input = Finance.StudioPricing.CatalogueLine(config, all, p, p.Id, null, 1, Finance.StudioPricing.BusinessDate(now), null);
+                var pricing = Domain.Pricing.PricingEngine.Calculate([input], [], "JMD", 2, now);
+                return p with { CustomerPrice = pricing.Total, PricePreview = pricing };
+            }
+            catch (InvalidOperationException)
+            {
+                return p;
+            }
+        }).ToArray();
+    }
+
 }

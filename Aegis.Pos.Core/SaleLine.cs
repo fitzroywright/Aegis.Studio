@@ -2,7 +2,8 @@ namespace Aegis.Pos.Core;
 
 public sealed record SaleLine(Guid Id, string Code, string Description, decimal UnitPrice, int Quantity)
 {
-    public decimal Total => UnitPrice * Quantity;
+    public decimal? RecordedTotal { get; init; }
+    public decimal Total => RecordedTotal ?? UnitPrice * Quantity;
 
     public static SaleLine Create(string code, string description, decimal unitPrice, int quantity)
     {

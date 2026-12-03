@@ -118,20 +118,31 @@ function setupSale() {
     w.StudioSubjectPicker={jobOptions:jobs=>jobs.map(item=>`<option value="${item.id}">${item.title}</option>`).join('')};
     w.money=amount=>`J$${Number(amount).toFixed(2)}`;
     w.renderFrontDesk=()=>{};
+    w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/commercial-finance.js'),'utf8'));
     w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/pos.js'),'utf8'));
     w.sendSaleToDeviceAgent=()=>{};
     let completeAttempts=0;
     let failCompletion=false;
     w.json=async (url,options)=>{
         calls.push([url,options]);
-        if(url==='/api/pos/catalog')return [{id,name:'8 × 10 Photo Print',code:'PRINT-8X10',unitPrice:750,taxRate:0,thumbnailUrl:'https://example.test/print.jpg'}];
+        if(url==='/api/finance/permissions')return [];
+        if(url==='/api/finance/sale-preview'){
+            const {jobId,sale}=JSON.parse(options.body);
+            const unitPrice=jobId?700:750;
+            const lines=sale.lines.map(line=>({lineId:line.lineKey,unitPrice,
+                total:unitPrice*line.quantity,discount:0,components:[{tax:{treatment:'Unrecorded'}}]}));
+            const total=lines.reduce((sum,line)=>sum+line.total,0);
+            return {authority:'Cashier',snapshot:{currency:'JMD',lines,total,original:total,net:total,discount:0,
+                taxableNet:0,nonTaxableNet:0,unrecordedNet:total,tax:0}};
+        }
+        if(url==='/api/pos/catalog')return [{id,customerPrice:750,name:'8 × 10 Photo Print',code:'PRINT-8X10',unitPrice:750,taxRate:0,thumbnailUrl:'https://example.test/print.jpg'}];
         if(url.endsWith('commercial/agreement'))return [{id:'agreement-1',catalogItemId:id,confirmed:true,quantity:2,unitPrice:700}];
         if(url.endsWith('commercial/approved-sources'))return [];
         if(url.endsWith('/pos/launch'))return {token:'sale-token'};
         if(url==='/api/pos/sales'||url.endsWith('/pos/sales'))return {id:'new-sale'};
         if(url.endsWith('/complete')){
             if(++completeAttempts===1&&failCompletion)throw Error('Connection interrupted');
-            return {id:'new-sale'};
+            return {id:'new-sale',tenders:[]};
         }
         if(url.endsWith('/receipt'))return {receiptNumber:'POS-001',clientName:'Walk-in',total:1500,lines:[],tenders:[]};
         return [];
@@ -157,14 +168,18 @@ test('New Sale opens one popup and completes a walk-in sale with the receipt in 
     form.elements.search.dispatchEvent(new w.Event('input'));
     form.querySelector(`[data-item="${id}"]`).click();
     form.querySelector('[data-delta="1"]').click();
+    await new Promise(resolve=>setTimeout(resolve,220));
     assert.equal(form.querySelector('[data-total]').textContent,'J$1500.00');
     await form.onsubmit(new w.Event('submit'));
     await new Promise(resolve=>setImmediate(resolve));
-    assert.deepEqual(JSON.parse(calls[1][1].body),{action:'NewSale',jobId:null});
-    assert.equal(calls[2][0],'/api/pos/sales');
-    assert.equal(JSON.parse(calls[2][1].body).lines[0].quantity,2);
-    assert.equal(calls[3][1].headers['X-Studio-Pos-Launch'],'sale-token');
-    assert.deepEqual(JSON.parse(calls[3][1].body).tenders,[{kind:'Cash',amount:1500,reference:null}]);
+    const launch=calls.find(([url])=>url.endsWith('/pos/launch'));
+    const created=calls.find(([url])=>url==='/api/pos/sales');
+    const completed=calls.find(([url])=>url.endsWith('/complete'));
+    assert.deepEqual(JSON.parse(launch[1].body),{action:'NewSale',jobId:null});
+    assert.equal(JSON.parse(created[1].body).lines[0].quantity,2);
+    assert.equal(JSON.parse(created[1].body).expectedTotal,1500);
+    assert.equal(completed[1].headers['X-Studio-Pos-Launch'],'sale-token');
+    assert.deepEqual(JSON.parse(completed[1].body).tenders,[{kind:'Cash',amount:1500,reference:null}]);
     assert.equal(w.document.querySelectorAll('dialog[open]').length,1);
     assert.equal(dialog.id,'posReceiptDialog');
     assert.match(dialog.textContent,/POS-001/);
@@ -181,7 +196,7 @@ test('New Sale can select a job after adding an item and retries checkout on the
     form.querySelector('details').open=true;
     form.elements.jobId.value='job-1';
     form.elements.jobId.dispatchEvent(new w.Event('change',{bubbles:true}));
-    await new Promise(resolve=>setImmediate(resolve));
+    await new Promise(resolve=>setTimeout(resolve,220));
     assert.equal(form.querySelector('[data-total]').textContent,'J$700.00');
     form.elements.payment.value='Card';
     form.elements.payment.dispatchEvent(new w.Event('change'));

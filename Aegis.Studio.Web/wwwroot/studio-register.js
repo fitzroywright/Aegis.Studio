@@ -140,13 +140,23 @@
             '<div><dt>' + title + '</dt><dd>' + value + '</dd></div>').join('') + '</dl>';
     }
 
+    function financialRows(financials) {
+        if(!financials)return [];
+        return [
+            ['Original subtotal',amount(financials.original)],['Discounts',amount(financials.discounts)],
+            ['Net before tax',amount(financials.netBeforeTax)],['Tax collected',amount(financials.taxCollected)],
+            ['Tax reversed',amount(financials.taxReversed)],['Tax treatment unrecorded',amount(financials.unrecorded)]
+        ];
+    }
+
     async function showReport(date = day) {
         const report = await json(api + '/reports/' + date);
         const signed = report.dailyClose;
         const dialog = studioDialog('Register reports',
             '<header class="fd-grid-toolbar"><label>Business date <input type="date" data-report-date value="' +
             esc(date) + '"></label></header><p role="alert"></p><section class="fd-context-section"><h3>Daily sales</h3>' + facts([
-                ['Gross sales',amount(report.grossSales)],['Sales refunds',amount(report.salesRefunds)],['Net sales',amount(report.netSales)],
+                ['Customer charges',amount(report.grossSales)],['Sales refunds',amount(report.salesRefunds)],['Net customer charges',amount(report.netSales)],
+                ...financialRows(report.financials),
                 ['Deposits',amount(report.deposits)],['Balance payments',amount(report.settlements)],
                 ['Payment refunds',amount(report.settlementRefunds)]
             ]) + '</section><section class="fd-context-section"><h3>Payment methods</h3>' +
@@ -207,7 +217,10 @@
                 ...(handover.approvedBy ? [['Approved by',esc(handover.approvedBy)]] : handoverVariance ? [['Status','Awaiting variance approval']] : [])
             ]) + '</section>' : '') + (reconciliation ? '<section class="fd-context-section"><h3>Cash reconciliation</h3>' + facts([
                 ['Expected cash',amount(reconciliation.expectedCash)],['Counted cash',amount(reconciliation.countedCash)],
-                ['Variance',amount(reconciliation.cashVariance)]
+                ['Variance',amount(reconciliation.cashVariance)],
+                ...financialRows(reconciliation.financials),
+                ['Customer charges',amount(reconciliation.grossSales)],['Refunds',amount(reconciliation.refundTotal)],
+                ['Net customer charges',amount(reconciliation.netSales)]
             ]) + (reconciliation.isLegacy ? '<p class="muted">Historical count. Register attribution uses matching records available at migration.</p>' : '') +
             '</section>' : '') + '<section class="fd-context-section"><div class="fd-new-actions">' +
             [...actions,action('transactions','Transaction history')].join(' ') + '</div><p role="alert"></p></section>';
@@ -252,7 +265,8 @@
         conversationView.classList.add('hidden');
         genericView.classList.remove('hidden');
         genericView.innerHTML = '<p role="status">Loading register sessions…</p>';
-        const data = await json(api + '/sessions?date=' + encodeURIComponent(day));
+        const [data,permissions] = await Promise.all([json(api + '/sessions?date=' + encodeURIComponent(day)),
+            window.StudioCommercialUI?.permissions().catch(()=>[])??[]]);
         if (run !== revision || document.body.dataset.studioView !== 'register') return;
         const sessions = data.sessions;
         const available = data.terminals.filter(terminal => terminal.enabled && !data.activeTerminals.includes(terminal.terminalId));
@@ -265,7 +279,7 @@
         genericView.innerHTML = '<section class="fd-reception fd-unified-work" aria-label="Register"><div class="fd-service-desk">' +
             '<section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions">' +
             (available.length && !sessions.some(s => !s.closedAtUtc && same(s.cashierUserId,data.actor)) ? action('open','Open register',true) : '') +
-            action('refresh','Refresh') + action('refunds','Refund requests') + (data.canManage ? action('reports','Reports and Daily Close') : '') +
+            action('refresh','Refresh') + action('refunds','Refund requests') + (permissions.includes('studio.discounts.approve') ? action('discount-approvals','Discount Approvals') : '') + (data.canManage ? action('reports','Reports and Daily Close') : '') +
             '</div><label>Business date <input type="date" data-day value="' + esc(day) + '"></label></header>' +
             grid(['Register','Cashier','Opened','Opening float','Closed','Variance','Status'], rows, 'No register sessions for this date.') +
             '</section><section class="fd-selected-request fd-context-panel" aria-label="Register details"></section></div></section>';
@@ -280,6 +294,7 @@
         };
         const bind = (key, runAction) => genericView.querySelector('[data-action=' + key + ']')?.addEventListener('click', () =>
             Promise.resolve().then(runAction).catch(error => alert(error.message)));
+        bind('discount-approvals', () => window.StudioCommercialUI.approvals());
         bind('open', () => formDialog('Open register',
             '<label>Register<select name="terminal" required>' + available.map(terminal =>
                 '<option>' + esc(terminal.terminalId) + '</option>').join('') + '</select></label>' + cashField('Opening float (JMD)'),
@@ -303,27 +318,35 @@
     }
 
     async function settings() {
-        const terminals = await json('/api/admin/register/terminals');
+        const [terminals,workspaces]=await Promise.all([json('/api/admin/register/terminals'),json('/api/admin/workspaces/')]);
+        const workspaceField=id=>'<label>Workspace<select name="workspace"><option value="">Organization defaults</option>'+
+            workspaces.filter(w=>w.isEnabled).map(w=>'<option value="'+esc(w.id)+'" '+(w.id===id?'selected':'')+'>'+esc(w.name)+'</option>').join('')+
+            '</select></label>';
         const dialog = studioDialog('Register settings',
-            grid(['Register','Status','Actions'], terminals.map(terminal =>
-                '<tr data-terminal="' + esc(terminal.terminalId) + '">' + [esc(terminal.terminalId), terminal.enabled ? 'Enabled' : 'Disabled',
-                    action('toggle',terminal.enabled ? 'Disable' : 'Enable')].map(value => '<td>' + value + '</td>').join('') + '</tr>'),
+            grid(['Register','Workspace','Status','Actions'], terminals.map(terminal =>
+                '<tr data-terminal="' + esc(terminal.terminalId) + '">' + [esc(terminal.terminalId), esc(workspaces.find(w=>w.id===terminal.workspaceId)?.name||'Organization defaults'), terminal.enabled ? 'Enabled' : 'Disabled',
+                    action('location','Change workspace')+action('toggle',terminal.enabled ? 'Disable' : 'Enable')].map(value => '<td>' + value + '</td>').join('') + '</tr>'),
                 'No registers configured.') + action('add','Add register',true) +
             '<section class="fd-context-section"><h3>Register permissions</h3>' + facts([
                 ['Front Desk','Operate assigned registers, request refunds and execute approved refunds.'],
                 ['Operations Manager and Finance Manager','Review refunds and discrepancies, run reports and sign off Daily Close.'],
                 ['Administrator','Manage register configuration and role assignments.']
             ]) + action('roles','Staff and Roles') + '<p role="alert"></p></section>');
-        const save = async (terminalId,enabled) => {
-            await json('/api/admin/register/terminals',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({terminalId,enabled})});
+        const save = async (terminalId,enabled,workspaceId=null) => {
+            await json('/api/admin/register/terminals',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({terminalId,enabled,workspaceId,clearWorkspace:!workspaceId})});
             dialog.close();
             await settings();
         };
-        dialog.querySelectorAll('[data-terminal]').forEach((row,index) => row.querySelector('button').onclick = () =>
-            save(terminals[index].terminalId,!terminals[index].enabled).catch(error => dialog.querySelector('[role=alert]').textContent = error.message));
+        dialog.querySelectorAll('[data-terminal]').forEach((row,index)=>{
+            const terminal=terminals[index];
+            row.querySelector('[data-action=toggle]').onclick=()=>
+                save(terminal.terminalId,!terminal.enabled,terminal.workspaceId).catch(error=>dialog.querySelector('[role=alert]').textContent=error.message);
+            row.querySelector('[data-action=location]').onclick=()=>formDialog('Register workspace',workspaceField(terminal.workspaceId),
+                'Save workspace',fields=>save(terminal.terminalId,terminal.enabled,fields.workspace||null),()=>{});
+        });
         dialog.querySelector('[data-action=add]').onclick = () => formDialog('Add register',
-            '<label>Register name<input name="terminal" maxlength="60" required></label>','Add register',
-            fields => save(fields.terminal,true), () => {});
+            '<label>Register name<input name="terminal" maxlength="60" required></label>'+workspaceField(null),'Add register',
+            fields => save(fields.terminal,true,fields.workspace||null), () => {});
         dialog.querySelector('[data-action=roles]').onclick = () => { dialog.close(); window.studioNavigate('staff-roles'); };
     }
 

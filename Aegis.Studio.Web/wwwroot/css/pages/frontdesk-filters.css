@@ -169,6 +169,9 @@
 .fd-next-table th:has(.fd-header-filter[open]){z-index:5}
 
 /* Unified reception grid: keep customer details visible with every filter. */
+.studio-quotation-screen .fd-next-table { min-width: 860px; }
+.studio-quotation-screen .fd-next-table input { width: 100%; min-width: 80px; }
+.studio-quotation-screen [data-detail] { overflow: auto; min-width: 0; padding: 12px; }
 .fd-unified-work .fd-service-desk{grid-template-columns:minmax(0,1fr) minmax(320px,36%)}
 .fd-unified-work .fd-appointment-list{min-width:0}
 .fd-unified-work .fd-next-table{min-width:877px;table-layout:fixed}

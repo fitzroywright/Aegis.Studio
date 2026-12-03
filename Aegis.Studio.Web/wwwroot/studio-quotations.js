@@ -1,0 +1,305 @@
+(() => {
+    const route='/api/frontdesk/quotations';
+    const ui=window.StudioCommercialUI;
+    const statusOptions=['Draft','Issued','AwaitingAcceptance','Accepted','Declined','Expired','Superseded','Cancelled','ConvertedToBooking'];
+    const label=status=>status.replace(/([a-z])([A-Z])/g,'$1 $2');
+    const date=value=>value?new Date(value).toLocaleDateString(undefined,{timeZone:'America/Jamaica'}):'—';
+    const time=value=>value?new Date(value).toLocaleString(undefined,{timeZone:'America/Jamaica'}):'';
+    const format=(amount,currency)=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format(amount);
+    let screen, refreshTimer;
+    async function render({clientId='',quoteId=''}={}){
+        const token=screen={clientId,selected:quoteId,filter:'',sort:'expires',direction:1};
+        const allowed=await ui.permissions();
+        if(screen!==token)return;
+        const current=()=>screen===token&&document.body.dataset.studioView==='frontdesk'&&Boolean(document.querySelector('[data-quotation-grid]'));
+        const workspaceNames=new Map(frontDeskWorkspaces.map(w=>[w.id,w.name]));
+        genericView.innerHTML=`<section class="fd-reception fd-unified-work studio-quotation-screen" data-quotation-grid aria-label="Quotations">
+            <div class="fd-service-desk">
+                <section class="fd-appointment-list">
+                    <header class="fd-grid-toolbar"><div class="fd-new-actions">
+                        ${ui.xButton('Back to Front Desk','quote-back')}${allowed.includes('studio.quotations.create')?ui.xButton('＋ New Quote','quote-create'):''}
+                    </div><label>Quotation status<select data-status aria-label="Quotation status"><option value="">All Quotations</option>
+                    ${statusOptions.filter(s=>s!=='Superseded').map(s=>`<option value="${s}">${label(s)}</option>`).join('')}<option value="ExpiringSoon">Expiring Soon</option></select></label></header>
+                    <div class="fd-appointment-scroll" data-list><p role="status">Loading quotations…</p></div>
+                    <div class="fd-pagination" data-count></div>
+                </section>
+                <aside class="fd-detail" data-detail aria-label="Quotation details"></aside>
+            </div><p role="alert" data-error></p></section>`;
+        const host=genericView.querySelector('[data-quotation-grid]');
+        const detail=host.querySelector('[data-detail]');
+        const list=host.querySelector('[data-list]');
+        const error=host.querySelector('[data-error]');
+        const back=()=>{clearInterval(refreshTimer);screen=null;return showFrontDesk();};
+        host.querySelector('[data-quote-back]').onclick=()=>void back();
+        host.querySelector('[data-quote-create]')?.addEventListener('click',()=>editor({clientId,done:async saved=>{
+            token.selected=saved.id;await load();await showDetail();
+        }}).catch(e=>error.textContent=e.message));
+        host.querySelector('[data-status]').onchange=event=>{token.filter=event.target.value;paintRows();};
+        const columns=[
+            ['reference','Quotation','text',q=>q.reference],['customer','Customer','text',q=>q.customer.name],
+            ['description','Description','text',q=>q.content.title],['location','Location','text',q=>q.content.location||workspaceNames.get(q.content.workspaceId)||''],
+            ['issued','Issued','date',q=>q.issuedAt||''],['expires','Expires','date',q=>q.content.expiresAt],
+            ['total','Total','currency',q=>q.pricing.total],['status','Status','status',q=>q.status],
+            ['employee','Employee','text',q=>q.content.assignedEmployee||q.createdBy]
+        ];
+        let quotes=[];
+        const filters={};
+        list.innerHTML=`<table class="fd-next-table fd-compact-table"><thead><tr>${columns.map(([key,name,type])=>
+            `<th aria-sort="none"><button class="link-button" type="button" data-sort="${key}">${name}</button>
+            ${type==='text'?`<input type="search" data-filter="${key}" aria-label="Filter ${name}">`:''}</th>`).join('')}</tr></thead><tbody></tbody></table>`;
+        list.querySelectorAll('[data-filter]').forEach(input=>input.oninput=()=>{filters[input.dataset.filter]=input.value.toLowerCase().trim();paintRows();});
+        list.querySelectorAll('[data-sort]').forEach(button=>button.onclick=()=>{
+            const sort=button.dataset.sort;
+            token.direction=sort===token.sort?-token.direction:1;
+            token.sort=sort;paintRows();
+        });
+        function paintRows(){
+            const filtered=quotes.filter(q=>(!token.filter||(token.filter==='ExpiringSoon'?
+                ['Issued','AwaitingAcceptance'].includes(q.status)&&Date.parse(q.content.expiresAt)-Date.now()<=7*86400000:
+                token.filter===q.status))&&columns.every(([key,,,read])=>!filters[key]||String(read(q)).toLowerCase().includes(filters[key])));
+            const value=columns.find(([key])=>key===token.sort)[3];
+            filtered.sort((a,b)=>token.direction*(typeof value(a)==='number'?value(a)-value(b):String(value(a)).localeCompare(String(value(b)))));
+            list.querySelectorAll('[data-sort]').forEach(button=>button.closest('th').setAttribute('aria-sort',
+                button.dataset.sort===token.sort?(token.direction===1?'ascending':'descending'):'none'));
+            list.querySelector('tbody').innerHTML=filtered.length?filtered.map(q=>`<tr data-quote="${q.id}" tabindex="0" aria-selected="${token.selected===q.id}">${columns.map(([, ,kind,read])=>{
+                const cell=read(q);
+                return `<td>${kind==='status'?`<span class="studio-status-pill">${esc(label(cell))}</span>`:esc(kind==='date'?date(cell):kind==='currency'?format(cell,q.pricing.currency):cell)}</td>`;
+            }).join('')}</tr>`).join(''):'<tr><td colspan="9">No matching quotations.</td></tr>';
+            host.querySelector('[data-count]').textContent=filtered.length+' quotations';
+            list.querySelectorAll('[data-quote]').forEach(row=>{
+                row.onclick=()=>{token.selected=row.dataset.quote;paintRows();void showDetail();};
+                row.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();row.click();}};
+            });
+        }
+        async function load(){
+            try{
+                const rows=await json(route+(clientId?'?clientId='+encodeURIComponent(clientId):''));
+                if(!current())return;
+                quotes=rows;
+                paintRows();
+            }catch(e){if(current())error.textContent=e.message;}
+        }
+        let detailRevision=0;
+        async function showDetail(id=token.selected){
+            if(!id){detail.textContent='Select a quotation.';return;}
+            const revision=++detailRevision;
+            try{
+                const record=await json(`${route}/${id}`);
+                if(!current()||revision!==detailRevision)return;
+                const {quote:q,revisions,communications}=record;
+                const c=q.content;
+                const can=k=>allowed.includes('studio.quotations.'+k);
+                const status=q.status;
+                const actions=[];
+                const add=(key,text,condition)=>{if(q.current&&condition)actions.push([key,text]);};
+                add('edit','Edit Draft',status==='Draft'&&can('edit'));
+                add('approve','Approve discount',status==='Draft'&&q.requiredAuthority!=='Cashier'&&!q.approvedBy&&allowed.includes('studio.discounts.approve'));
+                add('issue','Issue',['Draft'].includes(status)&&can('send'));
+                add('send','Send Quotation',['Draft','Issued'].includes(status)&&can('send'));
+                add('resend','Resend Quotation',status==='AwaitingAcceptance'&&can('send'));
+                add('revise','Revise Quotation',!['Draft','ConvertedToBooking','Cancelled'].includes(status)&&can('revise'));
+                add('accept','Record Acceptance',['Issued','AwaitingAcceptance'].includes(status)&&can('accept'));
+                add('decline','Record Decline',['Issued','AwaitingAcceptance'].includes(status)&&can('accept'));
+                add('convert','Convert to Booking',status==='Accepted'&&can('convert'));
+                add('cancel','Cancel Quotation',['Draft','Issued','AwaitingAcceptance','Accepted'].includes(status)&&can('cancel'));
+                detail.innerHTML=`<section class="job-section"><header><h2>${esc(q.reference)} · ${esc(c.title)}</h2><span class="studio-status-pill">${esc(label(status))}</span></header>
+                    <p><strong>${esc(q.nextAction)}</strong></p>
+                    <p>${esc([q.customer.name,q.customer.email,q.customer.phone].filter(Boolean).join(' · '))}</p>
+                    <p>Valid through ${date(c.expiresAt)} · ${esc(c.assignedEmployee||q.createdBy)}</p>
+                    ${c.appointmentDate||c.startsAt||c.location?`<p>Proposed appointment ${esc(time(c.startsAt)||c.appointmentDate||'')} ${esc(c.location||'')}</p>`:''}
+                    <div class="fd-new-actions"><a class="action" href="${route}/${q.id}/pdf" target="_blank" rel="noopener">${status==='Draft'?'Preview PDF':'View PDF'}</a>
+                    ${actions.map(([key,text])=>`<button class="action" type="button" data-quote-action="${key}">${text}</button>`).join('')}</div>
+                    <p role="alert"></p>
+                    ${ui.table(['Item','Qty','Unit price','Discount','Total'],c.lines.map((line,i)=>[esc(line.description),q.pricing.lines[i].quantity,
+                        format(q.pricing.lines[i].unitPrice,q.pricing.currency),format(q.pricing.lines[i].discount,q.pricing.currency),
+                        format(q.pricing.lines[i].total,q.pricing.currency)]))}
+                    ${ui.priceSummary(q.pricing)}
+                    <p><strong>Total ${format(q.pricing.total,q.pricing.currency)}</strong> · Deposit ${format(c.deposit,q.pricing.currency)}</p>
+                    ${c.terms?`<details><summary>Terms and conditions</summary><p>${esc(c.terms)}</p></details>`:''}
+                    ${c.customerNotes?`<p>${esc(c.customerNotes)}</p>`:''}${c.internalNotes?`<p>Internal notes · ${esc(c.internalNotes)}</p>`:''}
+                    <details><summary>Revision history</summary>${revisions.map(r=>`<p><button type="button" class="link-button" data-revision="${r.id}">Revision ${r.revision} · ${label(r.status)}</button></p>`).join('')}</details>
+                    <details><summary>Communication history</summary>${communications.length?communications.map(message=>`<p>${esc(time(message.at))} · ${esc(message.status)}${message.error?' · '+esc(message.error):''}</p>`).join(''):'<p>No quotation notifications.</p>'}
+                    ${q.decisionAt?`<p>${esc(time(q.decisionAt))} · ${esc(q.decisionMethod)} · ${esc(q.decisionContext)}</p>`:''}</details></section>`;
+                detail.querySelectorAll('[data-revision]').forEach(button=>button.onclick=()=>void showDetail(button.dataset.revision));
+                detail.querySelectorAll('[data-quote-action]').forEach(button=>button.onclick=async()=>{
+                    button.disabled=true;
+                    try{
+                        const key=button.dataset.quoteAction;
+                        if(key==='edit'||key==='revise')await editor({quote:q,revise:key==='revise',done:async saved=>{
+                            token.selected=saved.id;await load();await showDetail();
+                        }});
+                        else{
+                            const changed=await act(q,key);
+                            if(changed){token.selected=changed.id;await load();await showDetail();}
+                        }
+                    }catch(e){detail.querySelector('[role=alert]').textContent=e.message;}
+                    finally{button.disabled=false;}
+                });
+            }catch(e){if(current())detail.textContent=e.message;}
+        }
+        await load();await showDetail();
+        clearInterval(refreshTimer);
+        refreshTimer=setInterval(async()=>{
+            if(!current()){clearInterval(refreshTimer);return;}
+            const selected=quotes.find(q=>q.id===token.selected);
+            const before=selected?.editVersion+':'+selected?.status;
+            await load();
+            const next=quotes.find(q=>q.id===token.selected);
+            if(next&&next.editVersion+':'+next.status!==before)await showDetail();
+        },15000);
+    }
+
+    async function act(q,key){
+        let fields='';
+        if(['accept','decline'].includes(key))fields=ui.input('Customer decision reference','context','','text','required maxlength="500" autofocus');
+        if(key==='convert')fields=ui.input('Appointment date','date',q.content.appointmentDate??'','date','required')+
+            ui.input('Revised start time, if needed','startsAt','','datetime-local')+ui.input('Revised end time, if needed','endsAt','','datetime-local');
+        if(!fields)fields=`<p>${esc(q.reference)} · ${esc(q.content.title)}</p>`;
+        const answer=await studioDialogDecision(label(key),fields,label(key));
+        if(!answer)return null;
+        const utc=v=>v?new Date(v+'-05:00').toISOString():null;
+        return ui.write(`${route}/${q.id}/${key==='approve'?'approve':'actions/'+key}`,{
+            editVersion:q.editVersion,context:answer.context||null,date:answer.date||null,
+            startsAt:utc(answer.startsAt),endsAt:utc(answer.endsAt)
+        });
+    }
+
+    async function editor({quote=null,clientId='',revise=false,done}={}){
+        const [allowed,items,templates,resources,employees]=await Promise.all([ui.permissions(),json('/api/pos/catalog'),json(route+'/templates'),
+            json('/api/schedule/resources').catch(()=>[]),json('/api/studio-employees').catch(()=>[])]);
+        const custom=allowed.includes('studio.pricing.override');
+        const canDiscount=allowed.includes('studio.discounts.apply');
+        const me=await json('/api/auth/me');
+        const createClient=(me.user||me).isAdministrator===true||Boolean((await json('/api/crm/capabilities').catch(()=>({}))).permissions?.includes('studio.crm.create'));
+        const rules=canDiscount?await json('/api/finance/discount-options'):[];
+        const c=quote?.content??{};
+        const customers=[...frontDeskClients];
+        if(c.clientId&&!customers.some(x=>x.id===c.clientId))customers.push({id:c.clientId,displayName:quote.customer.name});
+        const local=value=>{
+            if(!value)return '';
+            return new Date(Date.parse(value)-5*3600000).toISOString().slice(0,16);
+        };
+        const content=ui.select('Workspace','workspace',ui.choices(frontDeskWorkspaces,'name'),c.workspaceId,'required')+
+            ui.select('Customer','client',[['','Choose a customer'],...ui.choices(customers,'displayName'),...(createClient?[['new','＋ New customer']]:[])],c.clientId||clientId,'required')+
+            `<fieldset data-new-customer hidden><legend>New customer</legend>${ui.input('Name','customerName')}${ui.input('Email','customerEmail','','email')}${ui.input('Telephone','customerPhone','','tel')}</fieldset>`+
+            ui.input('Quotation title','title',c.title,'text','required maxlength="160"')+
+            ui.select('Quotation template','template',templates.map(t=>[t.id,t.name]),c.templateId)+
+            ui.input('Expiry date and time','expires',local(c.expiresAt),'datetime-local','required')+
+            ui.input('Required deposit','deposit',c.deposit??0,'number','required min="0" step=".01"')+
+            ui.input('Currency','currency',c.currency||'JMD','text','required minlength="3" maxlength="3"')+
+            ui.select('Assigned employee','assigned',[['','Quotation creator'],...employees.filter(e=>e.isActive&&e.isAssignable)
+                .map(e=>[e.userName,e.displayName])],c.assignedEmployee)+
+            ui.input('Proposed date','appointmentDate',c.appointmentDate,'date')+
+            ui.input('Start (Studio time)','startsAt',local(c.startsAt),'datetime-local')+ui.input('End (Studio time)','endsAt',local(c.endsAt),'datetime-local')+
+            ui.input('Location','location',c.location)+
+            ui.multi('Proposed resources','resources',ui.choices(resources,'name'),c.resources??[])+
+            `<fieldset class="commercial-bundle"><legend>Items and services</legend><div data-items></div>${ui.xButton('＋ Add item','add-line')}</fieldset>`+
+            (canDiscount?`<details class="commercial-bundle"><summary>Discount</summary>${ui.select('Promotion or rule','rule',[['','None'],...ui.choices(rules,'name')],c.discounts?.find(d=>d.ruleId)?.ruleId)}
+                ${ui.input('Coupon code','coupon',c.discounts?.find(d=>d.couponCode)?.couponCode)}
+                ${ui.select('Discretionary type','kind',[['','None'],...ui.enumValues('Percentage','FixedAmount')],c.discounts?.find(d=>d.kind&&!d.lineId)?.kind)}
+                ${ui.input('Discount value','discountValue',c.discounts?.find(d=>d.kind&&!d.lineId)?.value,'number','min="0" step=".01"')}
+                ${ui.input('Discount reason','discountReason',c.discounts?.find(d=>d.kind&&!d.lineId)?.reason)}</details>`:'')+
+            ui.textarea('Terms and conditions','terms',c.terms)+ui.textarea('Customer notes','customerNotes',c.customerNotes)+
+            ui.textarea('Internal notes','internalNotes',c.internalNotes);
+        const dialog=await ui.edit(revise?'Revise Quotation':quote?'Edit Draft':'New Quote',content,async f=>{
+            let customer=f.client.value;
+            if(customer==='new'){
+                if(!f.customerName.value.trim())throw new Error('Enter the customer name.');
+                const saved=await ui.write('/api/crm/clients',{displayName:f.customerName.value,email:f.customerEmail.value||null,
+                    phone:f.customerPhone.value||null,primaryWorkspaceId:f.workspace.value});
+                customer=saved.id;
+                f.client.add(new Option(f.customerName.value,customer,true,true));
+                f.client.onchange();
+            }
+            const lines=[...dialog.querySelectorAll('[data-quote-line]')].map(row=>({
+                lineKey:row.dataset.key,catalogItemId:row.querySelector('[data-product]').value||null,description:row.querySelector('[data-description]').value,
+                quantity:Number(row.querySelector('[data-quantity]').value),customUnitPrice:row.querySelector('[data-price]')?.value?
+                    Number(row.querySelector('[data-price]').value):null
+            }));
+            const utc=input=>input.value?new Date(input.value+'-05:00').toISOString():null;
+            const lineDiscounts=[...dialog.querySelectorAll('[data-quote-line]')].filter(row=>row.querySelector('[data-line-kind]')?.value).map(row=>({
+                lineId:row.dataset.key,kind:row.querySelector('[data-line-kind]').value,value:Number(row.querySelector('[data-line-value]').value),
+                reason:row.querySelector('[data-line-reason]').value
+            }));
+            const discounts=canDiscount?[...lineDiscounts,
+                ...(f.rule.value?[{ruleId:f.rule.value}]:[]),...(f.coupon.value?[{couponCode:f.coupon.value}]:[]),
+                ...(f.kind.value?[{kind:f.kind.value,value:Number(f.discountValue.value),reason:f.discountReason.value}]:[])
+            ]:(c.discounts??[]);
+            const payload={clientId:customer,workspaceId:f.workspace.value,title:f.title.value,
+                lines,expiresAt:utc(f.expires),deposit:Number(f.deposit.value),currency:f.currency.value.toUpperCase(),
+                appointmentDate:ui.value(f.appointmentDate),startsAt:utc(f.startsAt),endsAt:utc(f.endsAt),location:ui.value(f.location),resources:ui.selected(f.resources),
+                assignedEmployee:ui.value(f.assigned),terms:ui.value(f.terms),customerNotes:ui.value(f.customerNotes),
+                internalNotes:ui.value(f.internalNotes),discounts,templateId:f.template.value||null};
+            const result=await (quote?ui.write(`${route}/${quote.id}${revise?'/revise':''}`,{content:payload,version:quote.editVersion},revise?'POST':'PUT'):
+                ui.write(route,payload));
+            await done?.(result);
+        });
+        const form=dialog.querySelector('form'),f=form.elements;
+        const rows=dialog.querySelector('[data-items]');
+        function addLine(line={}){
+            const row=document.createElement('div');
+            row.dataset.quoteLine='';
+            row.dataset.key=line.lineKey||crypto.randomUUID();
+            const lineDiscount=c.discounts?.find(discount=>discount.lineId===row.dataset.key);
+            const unavailable=!!line.catalogItemId&&!items.some(p=>p.id===line.catalogItemId);
+            row.innerHTML=`<label>Item<select data-product ${custom?'':'required'}><option value="">${custom?'Custom item':'Choose an item'}</option>
+                ${unavailable?`<option value="${line.catalogItemId}" selected>${esc(line.description)} (unavailable)</option>`:''}
+                ${items.map(p=>`<option value="${p.id}" ${line.catalogItemId===p.id?'selected':''}>${esc(p.name)}${p.customerPrice==null?'':' · '+money(p.customerPrice)}</option>`).join('')}</select></label>
+                <label>Description<input data-description value="${esc(line.description||'')}" maxlength="500"></label>
+                <label>Quantity<input data-quantity type="number" min="1" max="100000" step="1" value="${line.quantity||1}" required></label>
+                ${custom?`<label>Custom unit price<input data-price type="number" min="0" step=".01" value="${line.customUnitPrice??''}"></label>`:''}
+                ${canDiscount?`<details><summary>Line discount</summary><label>Type<select data-line-kind><option value="">None</option>
+                    <option value="Percentage" ${lineDiscount?.kind==='Percentage'?'selected':''}>Percentage</option>
+                    <option value="FixedAmount" ${lineDiscount?.kind==='FixedAmount'?'selected':''}>Fixed amount</option>
+                    </select></label><label>Value<input data-line-value type="number" min="0" step=".01" value="${lineDiscount?.value??''}"></label>
+                    <label>Reason<input data-line-reason maxlength="500" value="${esc(lineDiscount?.reason||'')}"></label></details>`:''}
+                ${ui.xButton('Remove item','remove-line')}`;
+            rows.append(row);
+            row.querySelector('[data-remove-line]').onclick=()=>{row.remove();if(!rows.children.length)addLine();};
+        }
+        for(const line of c.lines??[{}])addLine(line);
+        dialog.querySelector('[data-add-line]').onclick=()=>addLine();
+        f.client.onchange=()=>{dialog.querySelector('[data-new-customer]').hidden=f.client.value!=='new';};
+        f.template.onchange=()=>{
+            const t=templates.find(item=>item.id===f.template.value);
+            if(!t)return;
+            f.terms.value=t.terms||'';
+            f.deposit.value=t.defaultDeposit;
+            f.expires.value=local(new Date(Date.now()+t.validDays*86400000));
+        };
+        if(!quote)f.template.onchange();
+        else{f.client.disabled=true;f.workspace.disabled=true;}
+        return dialog;
+    }
+
+    async function renderTemplates(){
+        const live=StudioPage.begin('quotation-templates');
+        commercialPage('Quotation Templates','<p role="status">Loading templates…</p>');
+        let templates=await json('/api/admin/quotation-templates');
+        function paint(){
+            if(!live())return;
+            commercialPage('Quotation Templates',ui.table(['Name','Header','Expiry','Deposit',''],templates.map(t=>
+                [esc(t.name),esc(t.heading),t.validDays+' days',money(t.defaultDeposit),
+                `<button type="button" class="action" data-template-id="${t.id}">${t.id.startsWith('00000000')?'Copy':'Edit'}</button>`]))+
+                ui.xButton('＋ New template','new-template'));
+            genericView.querySelector('[data-new-template]').onclick=()=>open({...templates[0],name:''});
+            genericView.querySelectorAll('[data-template-id]').forEach(b=>b.onclick=()=>open(templates.find(t=>t.id===b.dataset.templateId)));
+        }
+        function open(t){
+            ui.edit('Quotation template',ui.input('Name','name',t.name,'text','required')+ui.input('Header','heading',t.heading,'text','required')+
+                ui.input('Logo asset path','logo',t.logoUrl)+ui.textarea('Footer','footer',t.footer)+ui.textarea('Default terms','terms',t.terms)+
+                ui.input('Default expiry days','days',t.validDays,'number','required min="1" max="365"')+
+                ui.input('Default deposit','deposit',t.defaultDeposit,'number','required min="0" step=".01"')+
+                ui.textarea('Acceptance instructions','instructions',t.instructions)+ui.input('Email subject','subject',t.emailSubject,'text','required')+
+                ui.textarea('Email body','body',t.emailBody,'required'),async f=>{
+                await ui.write('/api/admin/quotation-templates',{id:t.id,name:f.name.value,heading:f.heading.value,logoUrl:ui.value(f.logo),
+                    footer:ui.value(f.footer),terms:ui.value(f.terms),validDays:Number(f.days.value),defaultDeposit:Number(f.deposit.value),
+                    instructions:ui.value(f.instructions),emailSubject:f.subject.value,emailBody:f.body.value});
+                templates=await json('/api/admin/quotation-templates');paint();
+            });
+        }
+        paint();
+    }
+    window.addEventListener('studio-view-changed',()=>{screen=null;clearInterval(refreshTimer);});
+    window.StudioQuotations={render,editor,renderTemplates,isOpen:()=>!!screen&&Boolean(document.querySelector('[data-quotation-grid]'))};
+})();

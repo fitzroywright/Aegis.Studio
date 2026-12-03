@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Finance;
 using Aegis.Studio.Web.Workflow;
 using Aegis.Studio.Web.Media;
 using Aegis.Studio.Web.FrontDesk;
@@ -298,10 +299,7 @@ publicBookingCatalog.EnsureSchema();
 StudioOperationsEnhancements.EnsureSchema(
     app.Services.GetRequiredService<StudioDatabase>(),
     app.Services.GetRequiredService<WorkspaceStore>());
-WorkDayStore workDayStore=app.Services.GetRequiredService<WorkDayStore>();
-workDayStore.EnsureSchema();
-int workDayLocationRetentionDays=Math.Clamp(app.Configuration.GetValue<int?>("WorkDay:LocationRetentionDays")??30,1,3650);
-if (!externalIntegrationsIsolated) workDayStore.ApplyLocationRetention(TimeSpan.FromDays(workDayLocationRetentionDays));
+
 
 app.Use(async(context,next)=>
 {
@@ -382,14 +380,20 @@ app.MapStudioProduction();
 app.MapWorkspaceAccess();
 app.MapStudioEmployeeDirectory();
 app.MapStudioDemoData();
-new WorkspaceJobStore(app.Services.GetRequiredService<StudioDatabase>()).EnsureSchema();
 StudioVersionSchema.EnsureCreated(app.Services.GetRequiredService<StudioDatabase>());
+new WorkspaceJobStore(app.Services.GetRequiredService<StudioDatabase>()).EnsureSchema();
 app.MapWorkspaceJobs();
 app.MapMediaProduction();
+WorkDayStore workDayStore=app.Services.GetRequiredService<WorkDayStore>();
+workDayStore.EnsureSchema();
+int workDayLocationRetentionDays=Math.Clamp(app.Configuration.GetValue<int?>("WorkDay:LocationRetentionDays")??30,1,3650);
+if (!externalIntegrationsIsolated) workDayStore.ApplyLocationRetention(TimeSpan.FromDays(workDayLocationRetentionDays));
 app.MapMediaBulkSelection();
 app.MapProductionItems();
 app.MapProductionOrders();
 app.MapCommercialProduction();
+app.MapStudioPricing();
+app.MapFinancialReports();
 app.MapJobWorkflowGraphs();
 app.MapFrontDeskPosLaunch();
 app.MapJobLifecycle();
@@ -410,6 +414,7 @@ Aegis.Studio.Web.Intake.IntakeRosterStore.Map(app);
 Aegis.Studio.Web.SessionPlanning.PlanTemplateEndpoints.MapPlanTemplates(app);
 Aegis.Studio.Web.Intake.SubjectMessages.Map(app);
 app.MapStudioQuotes();
+app.MapStudioQuotations();
 Aegis.Studio.Web.Crm.CrmEndpoints.MapStudioCrm(app);
 Aegis.Studio.Web.Crm.CrmAutomationEndpoints.MapStudioCrmAutomations(app);
 app.MapStudioNextActions();
@@ -727,16 +732,16 @@ app.MapGet("/api/jobs/{jobId:guid}/pos/sales", (Guid jobId, ClaimsPrincipal user
     if (!access.HasPermission(user, jobId, "ViewPosTransactions")) return Results.Forbid();
     return Results.Ok(pos.GetForJob(jobId));
 });
-app.MapPost("/api/jobs/{jobId:guid}/pos/sales", (Guid jobId, CreateStudioSaleRequest request, ClaimsPrincipal user, HttpContext context, StudioStore studio, StudioPosStore pos, JobAccessService access) =>
+app.MapPost("/api/jobs/{jobId:guid}/pos/sales", (Guid jobId, CreateStudioSaleRequest request, ClaimsPrincipal user, HttpContext context, StudioStore studio, StudioPosStore pos, JobAccessService access, StudioDatabase db) =>
 {
     if (studio.GetJob(jobId) is null) return Results.NotFound();
     if (!access.HasPermission(user, jobId, "UsePos")) return Results.Forbid();
-    return CreatePosSale(jobId, request, context, studio, pos);
+    return CreatePosSale(jobId, request, context, studio, pos, db);
 });
-app.MapPost("/api/pos/sales", (CreateStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos) =>
-    CreatePosSale(null, request, context, studio, pos)).RequireAuthorization();
+app.MapPost("/api/pos/sales", (CreateStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos, StudioDatabase db) =>
+    CreatePosSale(null, request, context, studio, pos, db)).RequireAuthorization();
 
-static IResult CreatePosSale(Guid? jobId, CreateStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos)
+static IResult CreatePosSale(Guid? jobId, CreateStudioSaleRequest request, HttpContext context, StudioStore studio, StudioPosStore pos, StudioDatabase db)
 {
     if (context.Items[typeof(PosLaunch)] is not PosLaunch launch || launch.JobId != jobId)
         return Results.Forbid();
@@ -746,14 +751,15 @@ static IResult CreatePosSale(Guid? jobId, CreateStudioSaleRequest request, HttpC
         return Results.BadRequest(new { error = "At least one valid sale line is required." });
     if (jobId is null && request.ClientRequestId is null)
         return Results.BadRequest(new { error = "A checkout request ID is required." });
-    try
+    return PricingEndpoints.Run(() =>
     {
         var user = context.User;
-        Sale sale = pos.Create(jobId, request, studio, user.Identity?.Name ?? "Studio",
-            user.IsInRole("Administrator") || user.IsInRole("Operations Manager"), launch.Token);
+        Sale sale = pos.Create(jobId, request, studio, launch.Actor,
+            FinancialPermissions.Has(db, user, FinancialPermissions.OverridePricing) ||
+                user.IsInRole(StudioRoleNames.OperationsManager), launch.Token,
+            FinancialPermissions.Has(db, user, FinancialPermissions.ApplyDiscounts));
         return Results.Created($"/api/pos/sales/{sale.Id}", sale);
-    }
-    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+    });
 }
 app.MapGet("/api/pos/sales/{saleId:guid}", (Guid saleId, StudioPosStore pos) => pos.Get(saleId) is Sale sale ? Results.Ok(sale) : Results.NotFound());
 app.MapPost("/api/pos/sales/{saleId:guid}/complete",

@@ -81,3 +81,7 @@ node --test tests/ui/workday-web.test.cjs
 ~~~
 
 Then verify live with test accounts: drop and multi-select files, upload a mixed batch, retry a connection interruption, reload the gallery, switch assignments, refresh Studio acknowledgment, sign out, and confirm another photographer cannot view the first account's thumbnails. Verify keyboard controls and desktop/mobile layouts. These checks do not run automatically by adding this section.
+
+### Quotation links
+
+Set `STUDIO_QUOTATION_API_ORIGIN` to the configured Studio HTTPS API origin. Set Studio's `PublicSite__BaseUrl` to this reference site's HTTPS origin. Studio sends a link under `/quotation/` with a token in its URL fragment. The reference site passes the token to Studio in an Authorization header for viewing, PDF download, acceptance or decline. All quotation responses use `Cache-Control: no-store`. Resending a quotation replaces its earlier link.

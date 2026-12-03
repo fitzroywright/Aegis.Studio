@@ -39,7 +39,13 @@ public static class RegisterEndpoints
                 });
             }));
         group.MapPost("/open", (OpenRegisterRequest request, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
-            Operate(user, db, actor => Results.Ok(accounting.OpenRegister(request.TerminalId, actor, request.OpeningFloat))));
+            Operate(user, db, actor =>
+            {
+                var terminal = accounting.GetTerminals().FirstOrDefault(t => AccountingStore.Same(t.TerminalId, request.TerminalId));
+                if (terminal?.WorkspaceId is Guid workspace && !new WorkspaceAccessService(db).HasPermission(user, workspace, "View"))
+                    return Results.Forbid();
+                return Results.Ok(accounting.OpenRegister(request.TerminalId, actor, request.OpeningFloat));
+            }));
         group.MapGet("/open/{terminalId}", (string terminalId, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
             Operate(user, db, actor =>
             {

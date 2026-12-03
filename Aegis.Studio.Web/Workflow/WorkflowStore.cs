@@ -337,6 +337,15 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
                     if(!Exists(c,tx,"select exists(select 1 from studio_booking_override_requests r join studio_workflow_overrides o on o.id=r.id where r.job_id=$1 and r.status='Approved' and o.kind='Deposit' and o.original_requirement >= $2)",job,requiredDeposit))
                         throw new ArgumentException("The required deposit is not satisfied. Request an Operations Manager override and obtain its approval before confirming.");
                 }
+                Sql(c, tx, """
+                    insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc)
+                    select r.id,r.job_id,'Charge',(r.payload#>>'{priceSnapshot,priceMinor}')::numeric/100,
+                        'Confirmed published booking price', $2, now()
+                    from studio_frontdesk_requests r where r.job_id=$1
+                        and r.payload#>>'{priceSnapshot,priceMinor}' is not null
+                        and not exists(select 1 from studio_financial_events e where e.job_id=$1 and e.kind='Charge')
+                    on conflict(id) do nothing
+                    """, job, actor);
                 Sql(c,tx,"update studio_frontdesk_requests set status='Confirmed' where job_id=$1",job);EnsureDraft(c,tx,job);stateAction=true;break;
             case "record-upload-batch":
                 if(!manage)throw new UnauthorizedAccessException();

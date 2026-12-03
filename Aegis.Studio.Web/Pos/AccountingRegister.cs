@@ -22,7 +22,8 @@ public sealed partial class AccountingStore
             alter table studio_register_sessions add column if not exists variance_note text;
             create table if not exists studio_register_terminals(
                 terminal_id text primary key, enabled boolean not null);
-            insert into studio_register_terminals values ('StudioWeb',true) on conflict do nothing;
+            alter table studio_register_terminals add column if not exists workspace_id uuid;
+            insert into studio_register_terminals(terminal_id,enabled) values ('StudioWeb',true) on conflict do nothing;
             create table if not exists studio_register_entries(
                 id uuid primary key, session_id uuid references studio_register_sessions(id), source_id uuid not null,
                 job_id uuid, kind text not null, tender integer, amount numeric(18,2) not null, actor text not null,
@@ -233,10 +234,10 @@ public sealed partial class AccountingStore
     public IReadOnlyList<RegisterConfiguration> GetTerminals()
     {
         using var c = database.OpenConnection();
-        using var q = Command(c, null, "select terminal_id,enabled from studio_register_terminals order by terminal_id");
+        using var q = Command(c, null, "select terminal_id,enabled,workspace_id from studio_register_terminals order by terminal_id");
         using var r = q.ExecuteReader();
         List<RegisterConfiguration> result = [];
-        while (r.Read()) result.Add(new(r.GetString(0), r.GetBoolean(1)));
+        while (r.Read()) result.Add(new(r.GetString(0), r.GetBoolean(1), r.IsDBNull(2) ? null : r.GetGuid(2)));
         return result;
     }
 
@@ -247,12 +248,30 @@ public sealed partial class AccountingStore
         using var tx = c.BeginTransaction();
         LockRegister(c, tx);
         using var open = Command(c, tx, "select exists(select 1 from studio_register_sessions where terminal_id=$1 and closed_at_utc is null)", terminal);
-        if (!settings.Enabled && (bool)open.ExecuteScalar()!) throw new InvalidOperationException("Close this register before disabling it.");
+        using var current = Command(c, tx, "select workspace_id from studio_register_terminals where terminal_id=$1", terminal);
+        var existingWorkspace = current.ExecuteScalar() as Guid?;
+        var workspaceId = settings.ClearWorkspace ? null : settings.WorkspaceId ?? existingWorkspace;
+        if ((bool)open.ExecuteScalar()! && (!settings.Enabled || workspaceId != existingWorkspace))
+            throw new InvalidOperationException("Close this register before disabling it or changing its location.");
+        if (workspaceId is Guid workspace)
+        {
+            using var check = Command(c, tx, "select exists(select 1 from studio_workspaces where id=$1 and is_enabled)", workspace);
+            if (check.ExecuteScalar() is not true) throw new ArgumentException("Select an enabled workspace for the register.");
+        }
         Execute(c, tx, """
-            insert into studio_register_terminals values($1,$2)
-            on conflict(terminal_id) do update set enabled=excluded.enabled
-            """, terminal, settings.Enabled);
+            insert into studio_register_terminals(terminal_id,enabled,workspace_id) values($1,$2,$3::uuid)
+            on conflict(terminal_id) do update set enabled=excluded.enabled,workspace_id=excluded.workspace_id
+            """, terminal, settings.Enabled, workspaceId);
         tx.Commit();
+    }
+
+    internal static Guid? ActiveWorkspace(NpgsqlConnection c, NpgsqlTransaction? tx, string actor)
+    {
+        using var q = Command(c, tx, """
+            select t.workspace_id from studio_register_sessions s join studio_register_terminals t on t.terminal_id=s.terminal_id
+            where s.closed_at_utc is null and lower(s.cashier_user_id)=lower($1) order by s.opened_at_utc desc limit 1
+            """, actor);
+        return q.ExecuteScalar() as Guid?;
     }
 
     public IReadOnlyList<RegisterEntry> History(Guid sessionId, string actor, bool manager)
@@ -287,7 +306,7 @@ public sealed partial class AccountingStore
         return ReadEntries(q);
     }
 
-    internal static IReadOnlyList<RegisterEntry> ReadEntries(NpgsqlConnection c, NpgsqlTransaction? tx, string filter, params object[] args)
+    internal static IReadOnlyList<RegisterEntry> ReadEntries(NpgsqlConnection c, NpgsqlTransaction? tx, string filter, params object?[] args)
     {
         using var q = Command(c, tx, $"""
             select id,session_id,source_id,job_id,kind,tender,amount,actor,reason,reference,posted_at_utc
@@ -566,7 +585,7 @@ public sealed partial class AccountingStore
         return q.ExecuteScalar() is string json ? JsonSerializer.Deserialize<ReconciliationSnapshot>(json) : null;
     }
 
-    private static ReconciliationSnapshot Snapshot(NpgsqlConnection c, NpgsqlTransaction tx, RegisterSession session,
+    internal static ReconciliationSnapshot Snapshot(NpgsqlConnection c, NpgsqlTransaction tx, RegisterSession session,
         DateTimeOffset end, decimal? counted)
     {
         var entries = ReadEntries(c, tx, "session_id=$1", session.Id);
@@ -578,7 +597,8 @@ public sealed partial class AccountingStore
             expected, counted, counted - expected, tenders)
         {
             Deposits = Sum(entries, "Deposit") + Sum(entries, "DepositReversal"), Settlements = Sum(entries, "Settlement"),
-            SettlementRefunds = -Sum(entries, "SettlementRefund"), CashIn = Sum(entries, "CashIn"), CashOut = -Sum(entries, "CashOut")
+            SettlementRefunds = -Sum(entries, "SettlementRefund"), CashIn = Sum(entries, "CashIn"), CashOut = -Sum(entries, "CashOut"),
+            Financials = Finance.FinancialReports.RegisterTotals(c, tx, session.Id, null)
         };
     }
 
@@ -599,7 +619,8 @@ public sealed partial class AccountingStore
         var refunds = -Sum(entries, "SaleRefund");
         var variances = ListRegisters(date).Where(s => s.ClosedAtUtc is DateTimeOffset closed && BusinessDate(closed) == date).ToArray();
         return new(date, gross, refunds, gross - refunds, Sum(entries, "Deposit") + Sum(entries, "DepositReversal"), Sum(entries, "Settlement"),
-            -Sum(entries, "SettlementRefund"), PaymentMethods(entries), variances, ReadDailyClose(c, null, date));
+            -Sum(entries, "SettlementRefund"), PaymentMethods(entries), variances, ReadDailyClose(c, null, date),
+            Finance.FinancialReports.RegisterTotals(c, null, null, date));
     }
 
     public RegisterDailyClose SignDay(DateOnly date, string actor, string note)

@@ -104,7 +104,9 @@ public sealed partial class AccountingStore
         }
         foreach (TenderReconciliation tender in reconciliation.Tenders)
             AddAccount($"Tender:{tender.Kind}", tender.NetAmount, true);
-        AddAccount("Revenue:Sales", reconciliation.NetSales, false);
+        decimal salesTax = reconciliation.Financials is {} financials ? financials.TaxCollected - financials.TaxReversed : 0m;
+        AddAccount("Revenue:Sales", reconciliation.NetSales - salesTax, false);
+        AddAccount("Liability:SalesTax", salesTax, false);
         AddAccount("Liability:Deposits", reconciliation.Deposits, false);
         AddAccount("Asset:Receivables", reconciliation.Settlements - reconciliation.SettlementRefunds, false);
         AddAccount("Tender:Cash", reconciliation.CashIn - reconciliation.CashOut, true);

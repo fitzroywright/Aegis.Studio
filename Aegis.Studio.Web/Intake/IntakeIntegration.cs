@@ -97,7 +97,9 @@ public sealed class WebsiteIntakeStore(StudioDatabase database,WorkspaceStore wo
                     var requirements=quote.GetProperty("resourceRequirements").EnumerateObject().ToDictionary(x=>x.Name,x=>x.Value.GetInt32(),StringComparer.OrdinalIgnoreCase);
                     price=new BookingPriceSnapshot(Text(quote,"sessionTypeId"),Text(quote,"sessionType"),quote.GetProperty("catalogRevision").GetInt64(),quote.GetProperty("priceMinor").GetInt64(),quote.GetProperty("depositMinor").GetInt64(),Text(quote,"currency"),requirements,
                         quote.TryGetProperty("setupBufferMinutes",out var setup)?setup.GetInt32():0,
-                        quote.TryGetProperty("cleanupBufferMinutes",out var cleanup)?cleanup.GetInt32():0);
+                        quote.TryGetProperty("cleanupBufferMinutes",out var cleanup)?cleanup.GetInt32():0,
+                        quote.TryGetProperty("tax",out var tax) && tax.ValueKind==JsonValueKind.Object
+                            ? tax.Deserialize<Aegis.Studio.Web.Bookings.PublicBookingTax>(JsonSerializerOptions.Web) : null);
                     requiredDeposit=price.DepositMinor/100m;
                 }
                 string bookingSource=Text(p,"source") switch{"Web site"=>"Web site","Workday Mobile"=>"Workday Mobile",_=>"API"};

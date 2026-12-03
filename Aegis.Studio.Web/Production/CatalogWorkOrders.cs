@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Aegis.Studio.Domain.Pricing;
+using Aegis.Studio.Web.Finance;
 using Aegis.Studio.Web.Pos;
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
@@ -96,9 +98,44 @@ public static class CatalogWorkOrders
     }
     public static void ConfirmAgreements(NpgsqlConnection c, NpgsqlTransaction tx, Guid job)
     {
-        Execute(c, tx, """
-            update studio_job_catalog_agreements a set confirmed_unit_price=coalesce((select l.unit_price from studio_pos_sale_lines l where l.id=a.sale_line_id),round(p.unit_price*(1+p.tax_rate/100),2)),definition=to_jsonb(p),confirmed_at=now()
-            from studio_pos_catalog p where a.job_id=$1 and a.catalog_item_id=p.id and a.confirmed_at is null and a.workflow_selected
+        var configuration = PricingConfigurationStore.Get(c, tx);
+        using var jobQuery = Command(c, tx, "select workspace_id from studio_jobs where id=$1", job);
+        var workspace = jobQuery.ExecuteScalar() as Guid?;
+        using var catalogueQuery = Command(c, tx, """
+            select id,code,name,category,unit_price,is_active,sort_order,updated_at_utc,description,estimated_cost,tax_rate,
+                options::text,requires_production,work_order_template_id,bundle::text,price_list_key,thumbnail_url,
+                tax_category_id,tax_inclusive,discount_eligible from studio_pos_catalog
+            """);
+        var catalogue = new Dictionary<Guid, PosCatalogItem>();
+        using (var reader = catalogueQuery.ExecuteReader())
+            while (reader.Read())
+            {
+                var product = PosCatalogStore.Read(reader);
+                catalogue.Add(product.Id, product);
+            }
+        using var q = Command(c, tx, """
+            select a.id,a.catalog_item_id,a.quantity,l.unit_price
+            from studio_job_catalog_agreements a left join studio_pos_sale_lines l on l.id=a.sale_line_id
+            where a.job_id=$1 and a.confirmed_at is null and a.workflow_selected for update of a
             """, job);
+        List<(Guid Id, Guid Product, int Quantity, decimal? PostedPrice)> agreements = [];
+        using (var reader = q.ExecuteReader())
+            while (reader.Read())
+                agreements.Add((reader.GetGuid(0), reader.GetGuid(1), reader.GetInt32(2), reader.IsDBNull(3) ? null : reader.GetDecimal(3)));
+        var now = DateTimeOffset.UtcNow;
+        foreach (var agreement in agreements)
+        {
+            var item = catalogue[agreement.Product];
+            var price = agreement.PostedPrice;
+            var snapshot = price.HasValue ? null : PricingEngine.Calculate(
+                [StudioPricing.CatalogueLine(configuration, catalogue, item, agreement.Id, null, agreement.Quantity, StudioPricing.BusinessDate(now), workspace)],
+                [], "JMD", 2, now);
+            price ??= decimal.Round(snapshot!.Total / agreement.Quantity, 2, MidpointRounding.AwayFromZero);
+            Execute(c, tx, """
+                update studio_job_catalog_agreements set confirmed_unit_price=$2,definition=to_jsonb(p),
+                    confirmed_at=now(),pricing_snapshot=$3::jsonb from studio_pos_catalog p
+                where studio_job_catalog_agreements.id=$1 and p.id=studio_job_catalog_agreements.catalog_item_id
+                """, agreement.Id, price, snapshot is null ? null : JsonSerializer.Serialize(snapshot, PricingConfigurationStore.Json));
+        }
     }
 }

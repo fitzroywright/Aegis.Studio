@@ -76,7 +76,9 @@ public static class SensitiveRouteAuthorization
     }
 
     private static bool IsAdministratorOnly(string path)
-        => administratorOnlyPrefixes.Any(value =>
+        => !path.Equals("/api/admin/taxes-discounts", StringComparison.OrdinalIgnoreCase)
+           && !path.StartsWith("/api/admin/taxes-discounts/", StringComparison.OrdinalIgnoreCase)
+           && administratorOnlyPrefixes.Any(value =>
             path.Equals(value, StringComparison.OrdinalIgnoreCase)
             || path.StartsWith(value.EndsWith('/') ? value : value + "/", StringComparison.OrdinalIgnoreCase));
 
@@ -146,7 +148,8 @@ public static class SensitiveRouteAuthorization
 
     public static string? RequiredPosPermission(string method, string? operation)
     {
-        if (HttpMethods.IsGet(method) && string.IsNullOrWhiteSpace(operation)) return "ViewPosTransactions";
+        if (HttpMethods.IsGet(method) && (string.IsNullOrWhiteSpace(operation) ||
+            string.Equals(operation, "receipt", StringComparison.OrdinalIgnoreCase))) return "ViewPosTransactions";
         if (HttpMethods.IsPost(method) && string.Equals(operation, "complete", StringComparison.OrdinalIgnoreCase)) return "UsePos";
         if (HttpMethods.IsPost(method) && string.Equals(operation, "refunds", StringComparison.OrdinalIgnoreCase)) return "UsePos";
         if (HttpMethods.IsPost(method) && string.Equals(operation, "void", StringComparison.OrdinalIgnoreCase)) return "RefundVoidPos";

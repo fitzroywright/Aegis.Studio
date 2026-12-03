@@ -170,6 +170,7 @@ public sealed class WorkflowMonitorWorker(IServiceScopeFactory scopes,ILogger<Wo
                 if (operation is null) continue;
                 using var c=db.OpenConnection();using var tx=c.BeginTransaction();
                 if(!(bool)WorkflowStore.Scalar(c,tx,"select pg_try_advisory_xact_lock(hashtextextended('studio-workflow-monitor',0))")!){tx.Rollback();continue;}
+                Aegis.Studio.Web.FrontDesk.StudioQuoteStore.ExpireCommercial(c,tx);
                 // Unknown historical clocks do not trigger alerts; scheduled clocks use upcoming session deadlines.
                 var rows=new List<(Guid Job,string Key,string Stage)>();
                 using(var q=WorkflowStore.Command(c,tx,"""

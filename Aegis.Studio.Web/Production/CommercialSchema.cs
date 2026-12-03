@@ -38,6 +38,7 @@ public static class CommercialSchema
           id uuid primary key,job_id uuid not null references studio_jobs(id),catalog_item_id uuid not null references studio_pos_catalog(id),
           quantity integer not null, specifications text null,confirmed_unit_price numeric(18,2) null,definition jsonb null,
           confirmed_at timestamptz null,sale_line_id uuid null references studio_pos_sale_lines(id));
+        alter table studio_job_catalog_agreements add column if not exists pricing_snapshot jsonb;
         alter table studio_job_catalog_agreements add column if not exists workflow_selected boolean not null default true;
         alter table studio_catalog_line_snapshots add column if not exists agreement_id uuid null references studio_job_catalog_agreements(id);
         create table if not exists studio_catalog_work_orders(

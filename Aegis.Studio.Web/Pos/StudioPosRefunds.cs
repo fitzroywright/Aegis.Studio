@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Aegis.Pos.Core;
+using Aegis.Studio.Domain.Pricing;
+using Aegis.Studio.Web.Finance;
 using Aegis.Studio.Web.Production;
 using Npgsql;
 using static Aegis.Studio.Web.Production.CommercialTemplateStore;
@@ -16,13 +18,14 @@ public sealed partial class StudioPosStore
     public RegisterRefund RequestRefund(Guid saleId, RefundStudioSaleRequest request, string actor)
     {
         using var saleLock = new PosOperationLock(database, $"POS:{saleId:D}");
-        var sale = Get(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
+        var persisted = GetSnapshot(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
+        var sale = Rehydrate(persisted);
         request = request with { Reason = AccountingStore.RequiredText(request.Reason, "Refund reason", 500) };
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         AccountingStore.LockRegister(c, tx);
         var result = SaveRefundRequest(c, tx, saleId, "Sale", actor, request,
-            id => sale.RecordRefund(BuildRefund(saleId, id, request)));
+            id => sale.RecordRefund(BuildRefund(sale, persisted.Pricing, id, request, out _)));
         tx.Commit();
         return result;
     }
@@ -140,10 +143,14 @@ public sealed partial class StudioPosStore
     {
         var persisted = GetSnapshot(request.SourceId) ?? throw new KeyNotFoundException("Sale was not found.");
         var sale = Rehydrate(persisted);
-        var refund = BuildRefund(sale.Id, request.Id, request.Request);
+        var refund = BuildRefund(sale, persisted.Pricing, request.Id, request.Request, out var reversals);
         sale.RecordRefund(refund);
         var jobId = GetJobId(sale);
         Save(sale, persisted.FinancialEventPosted, persisted.ClientRequestId, existingConnection: c, existingTransaction: tx);
+        foreach (var (lineId, components) in reversals)
+            Execute(c, tx, """
+                update studio_pos_refund_lines set pricing_reversal=$3::jsonb where refund_id=$1 and sale_line_id=$2
+                """, refund.Id, lineId, JsonSerializer.Serialize(components, PricingConfigurationStore.Json));
         foreach (var tender in refund.Tenders)
             AccountingStore.PostEntry(c, tx, tender.Id, register.Id, refund.Id, jobId,
                 persisted.AppliesToBalance ? "SettlementRefund" : "SaleRefund",
@@ -188,21 +195,69 @@ public sealed partial class StudioPosStore
             throw new InvalidOperationException("This amount exceeds the remaining refundable payment.");
     }
 
-    private static Refund BuildRefund(Guid saleId, Guid id, RefundStudioSaleRequest request)
+    private static Refund BuildRefund(Sale sale, PriceSnapshot? pricing, Guid id, RefundStudioSaleRequest request,
+        out Dictionary<Guid, IReadOnlyList<ComponentPrice>> reversals)
     {
         if (request.Lines is not { Count: > 0 } || request.Tenders is not { Count: > 0 })
             throw new ArgumentException("Choose at least one refund line and tender.");
-        if (request.Lines.Select(x => x.SaleLineId).Distinct().Count() != request.Lines.Count)
-            throw new ArgumentException("Submit only one refund quantity per sale line.");
         if (request.Tenders.Any(x => !Enum.IsDefined(x.Kind)))
             throw new ArgumentException("Choose a valid refund payment method.");
-        var lines = request.Lines.Select(x => new RefundLine(x.SaleLineId, x.UnitPrice, x.Quantity)).ToArray();
+        var lines = CalculateRefundLines(sale, pricing, request.Lines, out reversals);
         var tenders = request.Tenders.Select(x =>
         {
             AccountingStore.ValidateAmount(x.Amount);
             return Tender.Create(x.Kind, x.Amount, x.Reference);
         }).ToArray();
-        return new Refund(id, saleId, lines, tenders, request.Reason, DateTimeOffset.UtcNow);
+        return new Refund(id, sale.Id, lines, tenders, request.Reason, DateTimeOffset.UtcNow);
+    }
+
+    public RefundPreview PreviewRefund(Guid saleId, IReadOnlyList<RefundStudioSaleLineRequest> requested)
+    {
+        var persisted = GetSnapshot(saleId) ?? throw new KeyNotFoundException("Sale was not found.");
+        var sale = Rehydrate(persisted);
+        if(sale.Status != SaleStatus.Completed) throw new InvalidOperationException("Only completed sales can be refunded.");
+        var lines = CalculateRefundLines(sale, persisted.Pricing, requested, out var reversals);
+        var total = lines.Sum(l => l.Total);
+        var remaining = total;
+        var tenders = new List<StudioTenderRequest>();
+        foreach (var group in sale.Tenders.GroupBy(t => t.Kind).OrderBy(g => g.Key))
+        {
+            var alreadyRefunded = sale.Refunds.SelectMany(r => r.Tenders).Where(t => t.Kind == group.Key).Sum(t => t.Amount);
+            var amount = Math.Min(remaining, group.Sum(t => t.Amount) - alreadyRefunded);
+            if (amount <= 0) continue;
+            tenders.Add(new(group.Key, amount, null));
+            remaining -= amount;
+        }
+        if (remaining != 0) throw new InvalidOperationException("Refund exceeds available tenders.");
+        return new(lines, tenders, total, reversals.Values.SelectMany(r => r).Sum(r => r.TaxAmount),
+            reversals.Values.SelectMany(r => r).Sum(r => r.Discount));
+    }
+
+    private static List<RefundLine> CalculateRefundLines(Sale sale, PriceSnapshot? pricing, IReadOnlyList<RefundStudioSaleLineRequest> requestedLines,
+        out Dictionary<Guid, IReadOnlyList<ComponentPrice>> reversals)
+    {
+        if (requestedLines.Select(x => x.SaleLineId).Distinct().Count() != requestedLines.Count)
+            throw new ArgumentException("Submit only one refund quantity per sale line.");
+        reversals = new();
+        var lines = new List<RefundLine>();
+        foreach (var requested in requestedLines)
+        {
+            var original = sale.Lines.SingleOrDefault(line => line.Id == requested.SaleLineId)
+                ?? throw new ArgumentException("A refunded line does not exist on the original sale.");
+            var previous = sale.Refunds.SelectMany(refund => refund.Lines)
+                .Where(x => x.SaleLineId == original.Id).Sum(x => x.Quantity);
+            if (requested.Quantity <= 0 || requested.Quantity > original.Quantity - previous)
+                throw new ArgumentException("Refund quantity exceeds the remaining refundable quantity.");
+            var line = new RefundLine(original.Id, original.UnitPrice, requested.Quantity);
+            if (pricing?.Lines.SingleOrDefault(x => x.LineId == original.Id) is { } priced)
+            {
+                var reversal = PricingEngine.Reverse(priced, previous, requested.Quantity, pricing.Precision);
+                reversals.Add(original.Id, reversal);
+                line = line with { RecordedTotal = reversal.Sum(x => x.Total) };
+            }
+            lines.Add(line);
+        }
+        return lines;
     }
 
     private static RegisterRefund? ReadRefund(NpgsqlConnection c, NpgsqlTransaction? tx, Guid id)
@@ -225,3 +280,5 @@ public sealed partial class StudioPosStore
             values($1,$2,$3,$4,$5,$6,$7,clock_timestamp())
             """, id, job, kind, amount, note, string.Join(" + ", tenders.Select(t => t.Kind).Distinct()), actor);
 }
+
+public sealed record RefundPreview(IReadOnlyList<RefundLine> Lines, IReadOnlyList<StudioTenderRequest> Tenders, decimal Total, decimal Tax, decimal Discount);

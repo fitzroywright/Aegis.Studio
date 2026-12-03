@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Studio quotation</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/quotation.js" type="module"></script>
+</head>
+<body>
+  <main class="booking-flow">
+    <h1>Studio quotation</h1>
+    <p role="status">Loading your quotation…</p>
+    <section id="quote" hidden>
+      <h2></h2>
+      <p id="summary"></p>
+      <ul id="lines"></ul>
+      <dl id="amounts"></dl>
+      <div id="notes"></div>
+      <section id="response">
+        <label><input type="checkbox" id="reviewed"> I have reviewed this quotation and its terms</label>
+        <div><button type="button" data-decision="accept">Accept quotation</button>
+        <button type="button" data-decision="decline">Decline</button></div>
+      </section>
+      <button type="button" id="pdf">Download PDF</button>
+    </section>
+  </main>
+</body>
+</html>

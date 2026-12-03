@@ -47,7 +47,11 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
         StudioPermissions.ManageSecurity,
         StudioPermissions.DeleteMedia
     };
-    static GlobalOperationalRoleStore() { SupportedPermissions.UnionWith(Aegis.Studio.Web.Crm.CrmPermissions.All); }
+    static GlobalOperationalRoleStore()
+    {
+        SupportedPermissions.UnionWith(Aegis.Studio.Web.Crm.CrmPermissions.All);
+        SupportedPermissions.UnionWith(Aegis.Studio.Web.Finance.FinancialPermissions.All);
+    }
 
     private static readonly Guid UserRoleId = Guid.Parse("f40f8c48-233b-49f4-a1d3-5ba85d6fc002");
     private static readonly Guid FrontDeskRoleId = Guid.Parse("f40f8c48-233b-49f4-a1d3-5ba85d6fc001");

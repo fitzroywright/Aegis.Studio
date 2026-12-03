@@ -129,7 +129,15 @@ export class IntakeStore {
       if(!Array.isArray(x.locations)||!x.locations.length||x.locations.some(v=>!codes.has(v))||new Set(x.locations).size!==x.locations.length)fail(400,'invalid_catalog','Choose one or more supported Studio locations.',{[`sessionTypes.${i}.locations`]:'Use configured location codes.'});
       const requirements=x.resourceRequirements||{};
       if(!requirements||typeof requirements!=='object'||Array.isArray(requirements)||Object.entries(requirements).some(([k,v])=>!/^[A-Za-z0-9._-]{1,80}$/.test(k)||!Number.isInteger(v)||v<0||v>20))fail(400,'invalid_catalog','Resource requirements must map resource types to integer counts.');
-      return {id:x.id,name:x.name.trim(),description:String(x.description||'').trim().slice(0,1000),durationMinutes:x.durationMinutes,setupBufferMinutes:x.setupBufferMinutes,cleanupBufferMinutes:x.cleanupBufferMinutes,priceMinor:x.priceMinor,depositMinor:x.depositMinor,currency:'JMD',locations:[...x.locations],resourceRequirements:requirements,active:x.active!==false,...(x.promotion!=null?{promotion:normalizePromotion(x.promotion,x,this.db,fail)}:{})};
+      let tax;
+      if(x.tax!=null){
+        const {netMinor,taxMinor,recorded}=x.tax;
+        if(!Number.isSafeInteger(netMinor)||netMinor<0||!Number.isSafeInteger(taxMinor)||taxMinor<0||
+           netMinor+taxMinor!==x.priceMinor||typeof recorded!=='boolean'||x.promotion?.priceMinor!=null)
+          fail(400,'invalid_catalog','Published tax and net amounts must reconcile to the session price.');
+        tax={netMinor,taxMinor,recorded};
+      }
+      return {id:x.id,name:x.name.trim(),description:String(x.description||'').trim().slice(0,1000),durationMinutes:x.durationMinutes,setupBufferMinutes:x.setupBufferMinutes,cleanupBufferMinutes:x.cleanupBufferMinutes,priceMinor:x.priceMinor,depositMinor:x.depositMinor,currency:'JMD',locations:[...x.locations],resourceRequirements:requirements,active:x.active!==false,...(tax?{tax}:{}),...(x.promotion!=null?{promotion:normalizePromotion(x.promotion,x,this.db,fail)}:{})};
     });
     const revision=current.revision+1,publishedAt=this.now().toISOString();
     const contents={sessionTypes,...(input.locations!=null?{locations}:{}),
@@ -247,7 +255,7 @@ export class IntakeStore {
           if(input.expectedPriceMinor!==priceMinor)
             fail(409,'booking_price_changed','The session price changed. Review the current price and submit again.');
         }
-        p.sessionType=session.name;p.catalogRevision=catalog.revision;p.pricingSnapshot={sessionTypeId:session.id,sessionType:session.name,catalogRevision:catalog.revision,priceMinor,depositMinor:session.depositMinor,currency:session.currency,resourceRequirements:session.resourceRequirements,setupBufferMinutes:session.setupBufferMinutes,cleanupBufferMinutes:session.cleanupBufferMinutes};
+        p.sessionType=session.name;p.catalogRevision=catalog.revision;p.pricingSnapshot={sessionTypeId:session.id,sessionType:session.name,catalogRevision:catalog.revision,priceMinor,depositMinor:session.depositMinor,currency:session.currency,resourceRequirements:session.resourceRequirements,setupBufferMinutes:session.setupBufferMinutes,cleanupBufferMinutes:session.cleanupBufferMinutes,...(session.tax?{tax:session.tax}:{})};
       }
       if ((p.startsAt || p.endsAt) && (!/T.*(?:Z|[+-]\d\d:\d\d)$/.test(p.startsAt) || !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(p.endsAt) || !Number.isFinite(Date.parse(p.startsAt)) || !(Date.parse(p.endsAt) > Date.parse(p.startsAt)))) fail(400,'invalid_schedule','Use ISO timestamps with offsets and end after start.');
       // Reject financial claims rather than accidentally treating them as verification.

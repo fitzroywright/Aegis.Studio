@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer as createHttpServer } from 'node:http';
 import sharp from 'sharp';
 import { createServer, sign } from './server.mjs';
 import { IntakeStore } from './intake-store.mjs';
@@ -268,4 +269,43 @@ test('client proofs can be provisioned but not redeemed without verified sign-in
  assert.equal((await fetch(origin+'/api/v1/client-link-proofs/redeem',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({code:proof.code})})).status,401);
  const status=await(await fetch(api+'/admin/client-link-proofs/'+proof.id,{headers})).json();
  assert.equal(status.status,'Pending');assert.equal('code' in status,false);
+});
+
+test('quotation bridge scopes bearer tokens to the three Studio quotation endpoints', async t => {
+  const calls = [];
+  const upstream = createHttpServer((request, response) => {
+    calls.push({ path: request.url, auth: request.headers.authorization, cookie: request.headers.cookie });
+    if (request.url.endsWith('/pdf')) {
+      response.writeHead(200, { 'Content-Type': 'application/pdf' });
+      response.end('%PDF-test');
+    } else {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ reference: 'Q-000101', total: 120 }));
+    }
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => upstream.close(resolve)));
+  const origin = await fixture(t, { STUDIO_QUOTATION_API_ORIGIN: `http://127.0.0.1:${upstream.address().port}` });
+  const page = await fetch(origin + '/quotation/');
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal((await fetch(origin + '/api/customer-quotation')).status, 404);
+
+  const headers = { Authorization: 'Bearer ' + 'A'.repeat(64), Cookie: 'private=ignored' };
+  const quote = await fetch(origin + '/api/customer-quotation', { headers });
+  assert.equal(quote.headers.get('cache-control'), 'no-store');
+  assert.equal((await quote.json()).reference, 'Q-000101');
+  assert.equal(calls[0].cookie, undefined);
+  assert.equal(calls[0].auth, headers.Authorization);
+
+  const rejected = await fetch(origin + '/api/customer-quotation/decision', { method: 'POST', headers });
+  assert.equal(rejected.status, 403);
+  const decision = await fetch(origin + '/api/customer-quotation/decision', {
+    method: 'POST', headers: { ...headers, Origin: origin }, body: '{"decision":"accept"}'
+  });
+  assert.equal(decision.status, 200);
+  const pdf = await fetch(origin + '/api/customer-quotation/pdf', { headers });
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  assert.equal(await pdf.text(), '%PDF-test');
+  assert.deepEqual(calls.map(call => call.path), ['/api/public/v1/quotations', '/api/public/v1/quotations/decision', '/api/public/v1/quotations/pdf']);
 });

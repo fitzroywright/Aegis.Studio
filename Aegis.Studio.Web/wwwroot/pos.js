@@ -199,16 +199,23 @@ function renderPosHistory(sales) {
 async function showPosReceipt(saleId, justCompleted = false, currentDialog = null) {
     const receipt = await json(`/api/pos/sales/${saleId}/receipt`);
     if (currentDialog && !currentDialog.open) return;
+    const priced=new Map((receipt.pricing?.lines||[]).map(line=>[line.lineId,line]));
     const markup = `
         <div class="receipt-sheet">
             <div class="receipt-header"><h2>BRYAN'S STUDIO</h2><div>${esc(receipt.receiptNumber)}</div><div>${new Date(receipt.createdAtUtc).toLocaleString()}</div></div>
             <div class="receipt-meta">Client: ${esc(receipt.clientName)}${receipt.jobId?`<br>Job: ${esc(receipt.jobTitle)}`:''}</div>
-            <table class="receipt-lines"><tbody>${receipt.lines.map(line => `<tr><td>${line.quantity} × ${esc(line.description)}</td><td>${money(line.total)}</td></tr>`).join('')}</tbody></table>
+            <table class="receipt-lines"><tbody>${receipt.lines.map(line => {
+                const detail=priced.get(line.saleLineId);
+                const discounts=detail?.discounts.map(d=>`<small>${esc(d.input.description||'Discount')} −${money(d.amount)}</small>`).join('<br>')||'';
+                return `<tr><td>${line.quantity} × ${esc(line.description)}<br><small>${money(detail?.unitPrice??line.unitPrice)} each</small>
+                    ${discounts?'<br>'+discounts:''}${detail?`<br><small>Net ${money(detail.net)} · Tax ${money(detail.tax)}</small>`:''}</td><td>${money(line.total)}</td></tr>`;
+            }).join('')}</tbody></table>
+            ${window.StudioCommercialUI.priceSummary(receipt.pricing,{paid:receipt.paid,balance:receipt.balance})}
             <div class="receipt-total">TOTAL ${money(receipt.total)}</div>
             <div class="receipt-tenders">${receipt.tenders.map(tender => `${esc(tender.kind)}: ${money(tender.amount)}${tender.reference ? ' · ' + esc(tender.reference) : ''}`).join('<br>')}</div>
             <div class="receipt-footer">Cashier: ${esc(receipt.cashierUserId)}<br>Thank you.</div>
         </div>
-        <div class="dialog-actions"><button type="button" data-receipt-close>Close</button><button type="button" class="primary" data-receipt-print>Print Receipt</button></div>`;
+        <div class="dialog-actions"><button type="button" data-receipt-close>Close</button><button type="button" hidden class="action" data-receipt-email>Email Receipt</button><button type="button" class="primary" data-receipt-print>Print Receipt</button></div><p role="status" data-receipt-status></p>`;
     const previous = document.getElementById('posReceiptDialog');
     if (previous && previous !== currentDialog) previous.close();
     const title = 'Receipt ' + receipt.receiptNumber;
@@ -220,6 +227,17 @@ async function showPosReceipt(saleId, justCompleted = false, currentDialog = nul
     dialog.querySelector('.studio-dialog-body').innerHTML = markup;
     dialog.querySelector('[data-receipt-close]').onclick = () => dialog.close();
     dialog.querySelector('[data-receipt-print]').onclick = () => window.print();
+    if(receipt.jobId)window.StudioCommercialUI.permissions().then(permissions=>{
+        const email=dialog.querySelector('[data-receipt-email]');
+        if(!email||!permissions.includes('studio.crm.communications.send'))return;
+        email.hidden=false;
+        email.onclick=async()=>{
+            email.disabled=true;
+            const status=dialog.querySelector('[data-receipt-status]');
+            try{await StudioCommercialUI.write(`/api/finance/receipts/${saleId}/email`,{});status.textContent='Receipt email queued.';}
+            catch(error){status.textContent=error.message;email.disabled=false;}
+        };
+    }).catch(()=>{});
     if (justCompleted) dialog.dataset.justCompleted = 'true';
 }
 
@@ -234,40 +252,61 @@ async function refundPosSale(saleId) {
             refundedByLine.set(line.saleLineId, (refundedByLine.get(line.saleLineId) || 0) + line.quantity);
         }
     }
-    const lines = sale.lines.map(line => ({
-        saleLineId: line.id,
-        unitPrice: line.unitPrice,
-        quantity: Math.max(0, line.quantity - (refundedByLine.get(line.id) || 0))
-    })).filter(line => line.quantity > 0);
-    const amount = lines.reduce((sum, line) => sum + Math.round(line.unitPrice*(1-(line.discountPercent||0)/100)*100)/100 * line.quantity, 0);
-    if (!lines.length || amount <= 0) {
-        throw Error('This sale is already fully refunded.');
+    const lines=sale.lines.map(line=>({saleLineId:line.id,description:line.description,
+        quantity:Math.max(0,line.quantity-(refundedByLine.get(line.id)||0))})).filter(line=>line.quantity>0);
+    if(!lines.length)throw Error('This sale is already fully refunded.');
+    const rows=lines.map(line=>`<tr><td>${esc(line.description)}</td><td><input data-quantity="${line.saleLineId}" type="number"
+        min="0" max="${line.quantity}" step="1" required value="${line.quantity}" aria-label="Refund quantity for ${esc(line.description)}"></td>
+        <td data-refund-amount="${line.saleLineId}">—</td></tr>`).join('');
+    const dialog=studioDialog('Request Refund',`<form class="commercial-form">
+        <div class="studio-dialog-table"><table class="pos-grid"><thead><tr><th>Item</th><th>Refund quantity</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <output data-refund-summary aria-live="polite"></output>
+        <label>Refund reason<textarea name="reason" maxlength="500" required rows="2" autofocus></textarea></label>
+        <p role="alert"></p><footer><button class="primary" type="submit" disabled>Request Refund</button></footer></form>`);
+    const form=dialog.querySelector('form'),button=form.querySelector('[type=submit]'),alert=form.querySelector('[role=alert]');
+    let preview=null,selection=[],revision=0;
+    async function update(){
+        const version=++revision;
+        button.disabled=true;
+        selection=[...form.querySelectorAll('[data-quantity]')].filter(el=>el.validity.valid&&Number(el.value)>0)
+            .map(el=>({saleLineId:el.dataset.quantity,quantity:Number(el.value),unitPrice:0}));
+        preview=null;
+        const summary=form.querySelector('[data-refund-summary]');
+        summary.textContent=selection.length?'Calculating…':'Select quantities to refund.';
+        if(!selection.length)return;
+        try{
+            const priced=await StudioCommercialUI.write(`/api/finance/refund-preview/${saleId}`,selection);
+            if(!dialog.open||version!==revision)return;
+            preview=priced;
+            form.querySelectorAll('[data-refund-amount]').forEach(cell=>{
+                const line=priced.lines.find(l=>l.saleLineId===cell.dataset.refundAmount);
+                cell.textContent=line?money(line.total):'—';
+            });
+            summary.textContent=`Refund ${money(priced.total)} · Tax reversal ${money(priced.tax)} · Discount reversal ${money(priced.discount)}`;
+            alert.textContent='';
+            button.disabled=priced.total<=0;
+        }catch(error){if(version===revision){summary.textContent='';alert.textContent=error.message;}}
     }
-
-    const remaining = new Map();
-    for (const tender of sale.tenders) remaining.set(tender.kind, (remaining.get(tender.kind) || 0) + Math.round(tender.amount * 100));
-    for (const refund of sale.refunds || []) {
-        for (const tender of refund.tenders) remaining.set(tender.kind, remaining.get(tender.kind) - Math.round(tender.amount * 100));
-    }
-    const tenders = [...remaining].filter(([,minor]) => minor > 0).map(([kind,minor]) => ({
-        kind, amount:minor / 100, reference:'Refund of ' + sale.id
-    }));
-    const rows = lines.map(line => {
-        const item = sale.lines.find(candidate => candidate.id === line.saleLineId);
-        const unit = Math.round(line.unitPrice*(1-(item.discountPercent||0)/100)*100)/100;
-        return `<tr><td>${esc(item.description||item.code)}</td><td>${line.quantity}</td><td>${money(unit*line.quantity)}</td></tr>`;
-    }).join('');
-    const decision = await studioDialogDecision('Request Refund',`
-        <div class="studio-dialog-table"><table class="pos-grid"><thead><tr><th>Item</th><th>Qty</th><th>Refund</th></tr></thead><tbody>${rows}</tbody></table></div>
-        <dl class="studio-dialog-amounts"><div><dt>Amount requested</dt><dd>${money(amount)}</dd></div></dl>
-        <label>Refund reason<textarea name="reason" required rows="2" autofocus></textarea></label>
-    `,'Request Refund');
-    if (!decision?.reason.trim()) return;
-    const request = {operationId:crypto.randomUUID(),lines,tenders,reason:decision.reason.trim()};
-    posRefundAttempts.set(saleId,request);
-    await json(`/api/pos/sales/${saleId}/refunds`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});posRefundAttempts.delete(saleId);
-    if(window.posCompleted)posCompleted();
-    genericView.innerHTML='<h2>Refund request submitted</h2>';
+    form.querySelectorAll('[data-quantity]').forEach(input=>input.onchange=()=>void update());
+    form.onsubmit=async event=>{
+        event.preventDefault();
+        if(!preview||button.disabled)return;
+        button.disabled=true;
+        const request={operationId:crypto.randomUUID(),lines:selection,tenders:preview.tenders,reason:form.elements.reason.value.trim()};
+        posRefundAttempts.set(saleId,request);
+        try{
+            await StudioCommercialUI.write(`/api/pos/sales/${saleId}/refunds`,request);
+            posRefundAttempts.delete(saleId);
+            dialog.close();
+            if(window.posCompleted)posCompleted();
+            genericView.innerHTML='<h2>Refund request submitted</h2>';
+        }catch(error){
+            if(error.status>=400&&error.status<500)posRefundAttempts.delete(saleId);
+            alert.textContent=error.message;
+            button.disabled=false;
+        }
+    };
+    await update();
 }
 
 async function voidPosSale(saleId) {

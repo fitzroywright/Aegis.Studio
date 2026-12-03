@@ -1,4 +1,4 @@
-let commercialItems=[], commercialTemplates=[];
+let commercialItems=[], commercialTemplates=[], commercialTaxCategories=[];
 function commercialPage(title,body,tools='',summary='',attention='') {
     conversationView.classList.add('hidden');genericView.classList.remove('hidden');
     const sharedTitle=['Products and Services','Opening Hours','Job Templates','Work Order Templates','Workflow Automation'].includes(title);
@@ -36,8 +36,8 @@ async function showCommercialCatalog(options={}){
     async function loadProducts(){
         products.innerHTML='<p role="status">Loading catalog...</p>';
         try{
-            const [items,templates]=await Promise.all([json('/api/admin/pos/catalog/'),json('/api/admin/commercial/templates/WorkOrder')]);if(!live())return;
-            commercialItems=items;commercialTemplates=templates;paintSummary();
+            const [items,templates,configuration]=await Promise.all([json('/api/admin/pos/catalog/'),json('/api/admin/commercial/templates/WorkOrder'),json('/api/admin/taxes-discounts')]);if(!live())return;
+            commercialItems=items;commercialTemplates=templates;commercialTaxCategories=configuration.tax.categories;paintSummary();
             const categories=[...new Set(items.map(item=>item.category).filter(Boolean))].sort();
             products.innerHTML=`<div class="catalog-product-workspace"><div class="commercial-grid"><table class="pos-grid"><thead><tr><th><label class="catalog-column-filter catalog-product-search"><span>Product</span><input class="commercial-search" type="search" placeholder="Search products…" aria-label="Search products"></label></th><th><label class="catalog-column-filter catalog-select-only"><select data-product-category aria-label="Filter product category"><option value="">All categories</option>${categories.map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('')}</select></label></th><th>Price · JMD</th><th><label class="catalog-column-filter catalog-select-only"><select data-product-status aria-label="Filter product status"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label></th></tr></thead><tbody>${items.map(p=>`<tr data-item="${esc(p.id)}" tabindex="0"><td><strong>${esc(p.name)}</strong><small>${esc(p.code)} · ${esc(p.description||'')}</small></td><td>${esc(p.category)}</td><td>${money(p.unitPrice)}</td><td><span class="catalog-product-status">${p.isActive?'Active':'Inactive'}</span></td></tr>`).join('')}</tbody></table><p class="booking-empty" data-products-empty hidden>No products match your filters.</p></div><section class="catalog-product-editor" data-product-editor aria-label="Selected product details"></section></div><footer class="booking-grid-footer"><span data-products-footer-count>${items.length} products</span></footer>`;
             placeTabs();
@@ -87,7 +87,11 @@ function showCommercialOpeningHours(){return showCommercialCatalog({page:'hours'
 function editCommercialItem(item,host=null){
     const p=item||{code:'',name:'',category:'Photography',unitPrice:0,estimatedCost:0,taxRate:0,isActive:true,options:{},bundle:[]};
     const options=Object.entries(p.options||{}).map(([key,values])=>`${key}: ${values.join(', ')}`).join('\n');
-    const markup=`<form class="commercial-form commercial-product-form"><label class="catalog-product-name">Name<input name="name" value="${esc(p.name)}" required></label><label class="catalog-product-category">Category<input name="category" value="${esc(p.category)}" list="commercialCategories"><datalist id="commercialCategories">${['Photography','Production','Prints','Frames','Canvas','Albums','Digital','Packages'].map(x=>`<option>${x}</option>`).join('')}</datalist></label><label class="catalog-product-description">Description<textarea name="description">${esc(p.description||'')}</textarea></label><label class="catalog-product-price">Selling price before tax (JMD)<input name="price" type="number" min="0" step=".01" value="${p.unitPrice}" required></label><label class="catalog-product-cost">Estimated production cost (JMD)<input name="cost" type="number" min="0" step=".01" value="${p.estimatedCost||0}" required></label><label class="catalog-product-tax">Tax %<input name="tax" type="number" min="0" max="100" step=".01" value="${p.taxRate||0}"></label><label>Product image URL<input name="thumbnailUrl" type="url" maxlength="2000" placeholder="https://…" value="${esc(p.thumbnailUrl||'')}"></label><label>Options (one per line, e.g. Size: 8×10, 5×7)<textarea name="options">${esc(options)}</textarea></label><label class="catalog-product-switch catalog-product-active"><input name="active" type="checkbox" role="switch" ${p.isActive?'checked':''}> Active</label><label class="catalog-product-switch catalog-product-production"><input name="production" type="checkbox" role="switch" ${p.requiresProduction?'checked':''}> Requires production</label><label>Work Order Template<select name="template"><option value="">None</option>${commercialTemplates.filter(t=>t.active||t.id===p.workOrderTemplateId).map(t=>`<option value="${t.id}" ${t.id===p.workOrderTemplateId?'selected':''}>${esc(t.definition.name)} · v${t.version}</option>`).join('')}</select></label><details class="commercial-bundle commercial-bundle-disclosure"><summary>Package components</summary><div class="commercial-bundle-items">${commercialItems.filter(x=>x.id!==p.id&&x.isActive&&!(x.bundle||[]).length).map(x=>`<label>${esc(x.name)}<input type="number" min="0" max="10000" data-part="${x.id}" value="${(p.bundle||[]).find(b=>b.catalogItemId===x.id)?.quantity||0}"></label>`).join('')}</div></details><footer><button type="button" class="action" data-product-add>＋ Add product</button><p role="alert"></p><button type="button" class="action" data-product-cancel>Cancel</button><button class="primary">Save changes</button></footer></form>`;
+    const markup=`<form class="commercial-form commercial-product-form"><label class="catalog-product-name">Name<input name="name" value="${esc(p.name)}" required></label><label class="catalog-product-category">Category<input name="category" value="${esc(p.category)}" list="commercialCategories"><datalist id="commercialCategories">${['Photography','Production','Prints','Frames','Canvas','Albums','Digital','Packages'].map(x=>`<option>${x}</option>`).join('')}</datalist></label><label class="catalog-product-description">Description<textarea name="description">${esc(p.description||'')}</textarea></label><label class="catalog-product-price">Catalogue price (JMD)<input name="price" type="number" min="0" step=".01" value="${p.unitPrice}" required></label><label class="catalog-product-cost">Estimated production cost (JMD)<input name="cost" type="number" min="0" step=".01" value="${p.estimatedCost||0}" required></label><label class="catalog-product-tax">Tax category<select name="taxCategory">${StudioCommercialUI.choices(commercialTaxCategories,'name').reduce((html,[id,name])=>html+`<option value="${id}" ${id===p.taxCategoryId?'selected':''}>${esc(name)}</option>`,'<option value="">Organization default</option>')}</select></label>
+        ${StudioCommercialUI.select('Tax pricing','taxInclusive',[['','Organization default'],['true','Tax inclusive'],['false','Tax exclusive']],p.taxInclusive??'')}
+        ${StudioCommercialUI.check('Eligible for discounts','discountEligible',p.discountEligible!==false)}
+        ${p.taxRate?StudioCommercialUI.input('Legacy tax percentage','tax',p.taxRate,'number','min="0" max="100" step=".01"'):'<input type="hidden" name="tax" value="0">'}
+        <fieldset class="commercial-bundle"><legend>Price preview</legend><div data-product-price-preview aria-live="polite"></div></fieldset><label>Product image URL<input name="thumbnailUrl" type="url" maxlength="2000" placeholder="https://…" value="${esc(p.thumbnailUrl||'')}"></label><label>Options (one per line, e.g. Size: 8×10, 5×7)<textarea name="options">${esc(options)}</textarea></label><label class="catalog-product-switch catalog-product-active"><input name="active" type="checkbox" role="switch" ${p.isActive?'checked':''}> Active</label><label class="catalog-product-switch catalog-product-production"><input name="production" type="checkbox" role="switch" ${p.requiresProduction?'checked':''}> Requires production</label><label>Work Order Template<select name="template"><option value="">None</option>${commercialTemplates.filter(t=>t.active||t.id===p.workOrderTemplateId).map(t=>`<option value="${t.id}" ${t.id===p.workOrderTemplateId?'selected':''}>${esc(t.definition.name)} · v${t.version}</option>`).join('')}</select></label><details class="commercial-bundle commercial-bundle-disclosure"><summary>Package components</summary><div class="commercial-bundle-items">${commercialItems.filter(x=>x.id!==p.id&&x.isActive&&!(x.bundle||[]).length).map(x=>`<label>${esc(x.name)}<input type="number" min="0" max="10000" data-part="${x.id}" value="${(p.bundle||[]).find(b=>b.catalogItemId===x.id)?.quantity||0}"></label>`).join('')}</div></details><footer><button type="button" class="action" data-product-add>＋ Add product</button><p role="alert"></p><button type="button" class="action" data-product-cancel>Cancel</button><button class="primary">Save changes</button></footer></form>`;
     const d=host||studioDialog(item?'Edit catalog item':'New catalog item',markup);
     if(host)host.innerHTML=markup;
     if(host){
@@ -96,11 +100,52 @@ function editCommercialItem(item,host=null){
         cancel.onclick=event=>{event.preventDefault();const selected=host.closest('[data-catalog-panel]')?.querySelector('[data-item][aria-selected="true"]')?.dataset.item;const original=commercialItems.find(item=>item.id===selected);if(original)editCommercialItem(original,host);else if(p.id)editCommercialItem(p,host);else {host.innerHTML='<p class="catalog-empty-editor">Select a product to edit, or choose Add product.</p>';}};
     }else{d.querySelector('[data-product-add]').hidden=true;d.querySelector('[data-product-cancel]').onclick=()=>d.close();}
 
-    d.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{
-        const opts={};for(const line of f.elements.options.value.split('\n').filter(Boolean)){const [name,...values]=line.split(':');if(!values.length)throw Error('Give each option a name followed by a colon and its choices.');opts[name.trim()]=values.join(':').split(',').map(x=>x.trim()).filter(Boolean);}
-        const bundle=[...f.querySelectorAll('[data-part]')].filter(x=>Number(x.value)>0).map(x=>({catalogItemId:x.dataset.part,quantity:Number(x.value)}));
-        await json(p.id?`/api/admin/pos/catalog/${p.id}`:'/api/admin/pos/catalog/',{method:p.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:p.code||('PROD-'+crypto.randomUUID().replace(/-/g,'').slice(0,12).toUpperCase()),name:f.elements.name.value,category:f.elements.category.value,description:f.elements.description.value,unitPrice:Number(f.elements.price.value),estimatedCost:Number(f.elements.cost.value),taxRate:Number(f.elements.tax.value),isActive:f.elements.active.checked,requiresProduction:f.elements.production.checked,workOrderTemplateId:f.elements.template.value||null,options:opts,bundle,thumbnailUrl:f.elements.thumbnailUrl.value.trim()})});if(!host)d.close();await showCommercialCatalog({tab:'products'});
-    }catch(error){f.querySelector('[role=alert]').textContent=error.message;}};
+    const form=d.querySelector('form');
+    const fields=form.elements;
+    const bundle=()=>[...form.querySelectorAll('[data-part]')].filter(input=>Number(input.value)>0)
+        .map(input=>({catalogItemId:input.dataset.part,quantity:Number(input.value)}));
+    const pricing=()=>({name:fields.name.value,category:fields.category.value,unitPrice:Number(fields.price.value),
+        taxRate:Number(fields.tax.value),taxCategoryId:fields.taxCategory.value||null,
+        taxInclusive:fields.taxInclusive.value===''?null:fields.taxInclusive.value==='true',
+        discountEligible:fields.discountEligible.checked,bundle:bundle()});
+    let previewId=0,timer;
+    function refresh(){
+        clearTimeout(timer);
+        const id=++previewId;
+        const target=form.querySelector('[data-product-price-preview]');
+        target.textContent='Calculating…';
+        timer=setTimeout(async()=>{
+            try{
+                const result=await StudioCommercialUI.write('/api/admin/pos/catalog/preview',pricing());
+                if(form.isConnected&&id===previewId)target.innerHTML=StudioCommercialUI.priceSummary(result)+
+                    `<strong>Customer total ${money(result.total)}</strong>`;
+            }catch(error){if(form.isConnected&&id===previewId)target.textContent=error.message;}
+        },180);
+    }
+    form.addEventListener('change',event=>{if(event.target.matches('[name=price],[name=tax],[name=taxCategory],[name=taxInclusive],[data-part]'))refresh();});
+    refresh();
+    form.onsubmit=async event=>{
+        event.preventDefault();
+        const button=form.querySelector('button.primary');
+        button.disabled=true;
+        try{
+            const opts={};
+            for(const line of fields.options.value.split('\n').filter(Boolean)){
+                const [name,...values]=line.split(':');
+                if(!values.length)throw Error('Give each option a name followed by a colon and its choices.');
+                opts[name.trim()]=values.join(':').split(',').map(x=>x.trim()).filter(Boolean);
+            }
+            await StudioCommercialUI.write(p.id?`/api/admin/pos/catalog/${p.id}`:'/api/admin/pos/catalog/',{
+                ...pricing(),code:p.code||('PROD-'+crypto.randomUUID().replace(/-/g,'').slice(0,12).toUpperCase()),
+                description:fields.description.value,estimatedCost:Number(fields.cost.value),isActive:fields.active.checked,
+                requiresProduction:fields.production.checked,workOrderTemplateId:fields.template.value||null,
+                options:opts,thumbnailUrl:fields.thumbnailUrl.value.trim()
+            },p.id?'PUT':'POST');
+            if(!host)d.close();
+            await showCommercialCatalog({tab:'products'});
+        }catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}
+    };
+
 }
 let productionBoardController=null;
 let productionBoardSnapshot=null;

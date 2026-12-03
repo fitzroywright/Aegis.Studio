@@ -62,6 +62,7 @@
     align-items: center;
     gap: 9px;
 }
+.pos-new-sale-line-row small { display: block; color: var(--theme-muted); }
 .pos-new-sale-stepper {
     display: inline-flex;
     align-items: center;
@@ -100,12 +101,13 @@
 .pos-walk-in-history { padding: 0 12px 12px; }
 
 @media (max-width: 640px) {
+    .pos-new-sale { --studio-dialog-max-height: 84dvh; }
     .pos-new-sale-columns { grid-template-columns: minmax(0, 1fr); }
     .pos-new-sale-columns > section + section {
         border-inline-start: 0;
         border-top: 1px solid var(--theme-border);
         padding: 12px 0 0;
     }
-    .pos-new-sale-items,
+    .pos-new-sale-items { max-height: 8rem; }
     .pos-new-sale-cart { max-height: 12rem; }
 }

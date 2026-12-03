@@ -112,6 +112,7 @@ public static class DemoDataEndpoints
         bool presentationExpanded = DemoPresentationData.Seed(connection, transaction, login);
         bool fullStudioExpanded = DemoFullStudioData.Seed(connection, transaction, login, storage, report);
         DemoIntegratedWorkflow.Seed(connection,transaction,login,storage,report);
+        DemoCommercialData.Seed(connection,transaction,login);
         DemoJobWorkflowGraphs.Seed(connection,transaction,login);
         SeedWorkspaceCovers(connection,transaction,report);
         report?.Invoke(new(96, "Committing rich demo", 0, 0, "Saving historical workflow and media data."));

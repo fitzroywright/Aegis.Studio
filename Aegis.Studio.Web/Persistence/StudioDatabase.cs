@@ -349,6 +349,7 @@ public sealed class StudioDatabase
 
         await using NpgsqlCommand command = dataSource.CreateCommand(sql + Aegis.Studio.Web.SessionPlanning.PlanTemplateSchema.Sql);
         await command.ExecuteNonQueryAsync(cancellationToken);
+        Finance.PricingConfigurationStore.Migrate(this);
     }
 }
 

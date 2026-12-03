@@ -3,10 +3,12 @@
         {view:'opening-hours',icon:'i-calendar',label:'Opening Hours'},
         {view:'staff-roles',icon:'i-people',label:'Staff and Roles'},
         {view:'catalog',icon:'i-pos',label:'Products and Services'},
+        {view:'taxes-discounts',icon:'i-pos',label:'Taxes and Discounts',permissions:['studio.tax.manage','studio.discounts.manage','studio.promotions.manage']},
         {view:'workspace-management',icon:'i-grid',label:'Workspaces',staff:true},
         {view:'job-templates',icon:'i-jobs',label:'Job Templates',parent:'templates',href:'/admin/job-templates'},
         {view:'work-order-templates',icon:'i-jobs',label:'Work Order Templates',parent:'templates',href:'/admin/work-order-templates'},
         {view:'session-plan-templates',icon:'i-calendar',label:'Session Plan Templates',parent:'templates'},
+        {view:'quotation-templates',icon:'i-jobs',label:'Quotation Templates',parent:'templates'},
         {view:'workflow-automation',icon:'i-grid',label:'Workflow Automation',href:'/admin/workflow-automation'},
         {view:'register-settings',icon:'i-pos',label:'Register Settings',registerSettings:true},
         {view:'intake-diagnostics',icon:'i-info',label:'Intake and Email Diagnostics',diagnostics:true},
@@ -30,9 +32,11 @@
             if(entry.parent==='templates'){if(!templates.parentElement)body.append(templates);templateItems.append(button);}else body.append(button);
             buttons.set(entry.view,button);
         }
-        const authorize=payload=>{
+        const authorize=async payload=>{
             const admin=(payload?.user||payload)?.isAdministrator===true,pending=window.StudioAccess?.pending();
-            for(const entry of entries)buttons.get(entry.view).hidden=pending?entry.view!=='about':!admin&&!entry.staff;
+            const permissions=pending||admin?[]:(await window.StudioCommercialUI?.permissions().catch(()=>[]))??[];
+            for(const entry of entries)buttons.get(entry.view).hidden=pending?entry.view!=='about':
+                !admin&&!entry.staff&&!entry.permissions?.some(permission=>permissions.includes(permission));
             templates.hidden=!entries.some(entry=>entry.parent==='templates'&&!buttons.get(entry.view).hidden);
             separator.hidden=buttons.get('about').hidden||!entries.some(entry=>entry.view!=='about'&&!buttons.get(entry.view).hidden);
             if(templates.hidden)templates.open=false;

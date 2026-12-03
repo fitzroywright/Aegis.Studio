@@ -7,11 +7,11 @@ async function setup(t,{admin=true,pending=false}={}){
  const dom=new JSDOM('<style>'+menuCss+'</style><div id="host"></div>',{runScripts:'outside-only',pretendToBeVisual:true});t.after(()=>dom.window.close());const w=dom.window,navigation=[];
  w.studioSignedInUserReady=Promise.resolve({isAdministrator:admin});w.StudioAccess={pending:()=>pending};w.studioNavigate=(view,options)=>navigation.push({view,options});w.eval(source);const host=w.document.getElementById('host');w.StudioAdmin.mountMenu(host);await settle();return {w,host,navigation,menu:host.querySelector('.studio-admin-menu'),group:host.querySelector('.studio-admin-submenu')};
 }
-test('Admin Templates contains exactly three template destinations; automation is a separate entry',async t=>{
+test('Admin Templates contains the four template destinations; automation is a separate entry',async t=>{
  const {host,group,navigation}=await setup(t);
- assert.deepEqual([...host.querySelector('.studio-admin-popover').children].map(node=>node.tagName==='HR'?'Separator':node.tagName==='DETAILS'?node.querySelector('summary span').textContent:node.textContent),['Opening Hours','Staff and Roles','Products and Services','Workspaces','Templates','Workflow Automation','Separator','About']);
+ assert.deepEqual([...host.querySelector('.studio-admin-popover').children].map(node=>node.tagName==='HR'?'Separator':node.tagName==='DETAILS'?node.querySelector('summary span').textContent:node.textContent),['Opening Hours','Staff and Roles','Products and Services','Taxes and Discounts','Workspaces','Templates','Workflow Automation','Register Settings','Intake and Email Diagnostics','Separator','About']);
  assert.equal(host.querySelector('hr').hidden,false);assert.equal(group.querySelector('summary span').textContent,'Templates');
- assert.deepEqual([...group.querySelectorAll('[data-studio-admin-view]')].map(b=>b.textContent),['Job Templates','Work Order Templates','Session Plan Templates']);
+ assert.deepEqual([...group.querySelectorAll('[data-studio-admin-view]')].map(b=>b.textContent),['Job Templates','Work Order Templates','Session Plan Templates','Quotation Templates']);
  assert.equal(host.querySelector('[data-studio-admin-view="workflow-automation"]').closest('.studio-admin-submenu'),null);
  const job=group.querySelector('[data-studio-admin-view="job-templates"]');assert.equal(job.tagName,'A');assert.equal(job.getAttribute('href'),'/admin/job-templates');
  assert.equal(group.querySelector('[data-studio-admin-view="work-order-templates"]').getAttribute('href'),'/admin/work-order-templates');

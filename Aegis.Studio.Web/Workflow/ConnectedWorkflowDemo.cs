@@ -93,6 +93,16 @@ internal static class ConnectedWorkflowDemo
             }));
             Exec(c,tx,"truncate table "+names+" restart identity");
         }
+        if (tables.Contains("studio_pricing_configuration"))
+        {
+            using var resetPricing = new NpgsqlCommand("""
+                insert into studio_pricing_configuration(singleton,revision,configuration,updated_by)
+                values(true,0,$1::jsonb,'factory-reset')
+                """, c, tx);
+            resetPricing.Parameters.AddWithValue(System.Text.Json.JsonSerializer.Serialize(Finance.PricingConfiguration.Default,
+                Finance.PricingConfigurationStore.Json));
+            resetPricing.ExecuteNonQuery();
+        }
         Exec(c,tx,@"delete from studio_workspaces
             where system_key is distinct from 'unassigned'");
         using(var check=new NpgsqlCommand(@"select count(*) from studio_workspaces

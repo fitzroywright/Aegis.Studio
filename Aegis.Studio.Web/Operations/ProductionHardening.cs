@@ -216,6 +216,9 @@ public static class ProductionRequestPolicy
         if (path.StartsWith("/api/public/v1/", StringComparison.OrdinalIgnoreCase)) return new RateLimitPolicy("public-v1", request.Method=="GET"?300:30, TimeSpan.FromMinutes(1));
         if (request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase) && path.Equals("/api/bookings", StringComparison.OrdinalIgnoreCase)) return new RateLimitPolicy("public-booking", 20, TimeSpan.FromMinutes(1));
         if (request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase) && path.Contains("/payment-confirmations", StringComparison.OrdinalIgnoreCase)) return new RateLimitPolicy("payment-confirmation", 30, TimeSpan.FromMinutes(1));
+        if (path.Equals("/api/public/v1/quotations", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/api/public/v1/quotations/", StringComparison.OrdinalIgnoreCase))
+            return new RateLimitPolicy("public-quotation", 120, TimeSpan.FromMinutes(1));
         if (path.StartsWith("/public/galleries/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/g/", StringComparison.OrdinalIgnoreCase)) return new RateLimitPolicy("public-gallery", 300, TimeSpan.FromMinutes(1));
         return null;
     }

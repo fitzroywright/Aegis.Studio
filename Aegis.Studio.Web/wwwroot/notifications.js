@@ -8,7 +8,7 @@ async function showNotifications() {
     let items=[],filter='all',category='',term='',selected=null,busy=false,error='';
     const group=item=>/message|mention|reply|conversation|announcement/i.test(item.eventType)?'Messages':/payment|refund|invoice/i.test(item.eventType)?'Payments':/schedule|shoot|booking/i.test(item.eventType)?'Bookings & schedule':/assign|job|task|workflow/i.test(item.eventType)?'Jobs & tasks':'Other';
     const date=item=>{const value=new Date(item.createdAtUtc);return Number.isFinite(+value)?value.toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):'Date unavailable';};
-    const related=item=>item?.referenceId&&['Job','Workspace'].includes(item.referenceType)?item.referenceType:/message|mention|reply|conversation/i.test(item?.eventType||'')?'Messages':null;
+    const related=item=>item?.referenceId&&item.referenceType==='ClientQuote'?'Quotation':item?.referenceId&&['Job','Workspace'].includes(item.referenceType)?item.referenceType:/message|mention|reply|conversation/i.test(item?.eventType||'')?'Messages':null;
     function paint(selectionOnly=false){
         if(!live())return;
         const unread=items.filter(n=>!n.isRead).length;
@@ -30,7 +30,10 @@ async function showNotifications() {
         StudioPage.queryAll(genericView,'[data-n-id]').forEach(b=>b.onclick=()=>{selected=b.dataset.nId;paint(true);});
         StudioPage.query(genericView,'[data-n-read]')?.addEventListener('click',()=>markRead([item]));
         StudioPage.query(genericView,'[data-n-all]').onclick=()=>markRead(items.filter(n=>!n.isRead));
-        StudioPage.query(genericView,'[data-n-open]')?.addEventListener('click',async()=>{try{await markRead(item.isRead?[]:[item]);if(!live())return;if(related(item)==='Job')await openWorkspaceJob(item.referenceId);else if(related(item)==='Workspace')await selectWorkspace(item.referenceId);else await window.studioNavigate('messages');}catch(e){error=e.message;paint();}});
+        StudioPage.query(genericView,'[data-n-open]')?.addEventListener('click',async()=>{try{await markRead(item.isRead?[]:[item]);if(!live())return;if(related(item)==='Job')await openWorkspaceJob(item.referenceId);else if(related(item)==='Workspace')await selectWorkspace(item.referenceId);else if(related(item)==='Quotation'){
+            await window.studioNavigate('frontdesk');
+            await window.StudioQuotations.render({quoteId:item.referenceId});
+        }else await window.studioNavigate('messages');}catch(e){error=e.message;paint();}});
     }
     async function markRead(list){
         if(busy||!list.length)return;

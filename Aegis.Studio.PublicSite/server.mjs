@@ -48,6 +48,11 @@ export function createServer(env = process.env) {
       return env.NODE_ENV!=='production'&&['localhost','127.0.0.1','[::1]'].includes(host)?host:null;
     }catch{return null;}
   }
+  const quotationApi = env.STUDIO_QUOTATION_API_ORIGIN ? new URL(env.STUDIO_QUOTATION_API_ORIGIN) : null;
+  if (quotationApi && (quotationApi.pathname !== '/' || quotationApi.username || quotationApi.password ||
+      quotationApi.search || quotationApi.hash || (quotationApi.protocol !== 'https:' &&
+      (env.NODE_ENV === 'production' || !['localhost','127.0.0.1','[::1]'].includes(quotationApi.hostname)))))
+    throw new Error('STUDIO_QUOTATION_API_ORIGIN must be an HTTPS origin.');
   const intake=createIntakeApi(env,readBody,json);
   const clientAuth=new ClientAuthentication(env,intake.store);
   // Never enable authenticated client viewing in production without protected previews.
@@ -69,8 +74,42 @@ export function createServer(env = process.env) {
       if (req.method === 'GET' && url.pathname === '/' && host===apiHostname) {
         json(res,200,{service:'Bryan\'s Studio API',status:'available'});return;
       }
+      if (req.method === 'GET' && url.pathname === '/quotation/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+        res.end(await readFile(new URL('quotation.html', ROOT))); return;
+      }
+      const quotationSuffix = new Map([
+        ['GET /api/customer-quotation', ''], ['GET /api/customer-quotation/pdf', '/pdf'],
+        ['POST /api/customer-quotation/decision', '/decision']
+      ]).get(req.method + ' ' + url.pathname);
+      if (quotationSuffix !== undefined) {
+        if (!quotationApi) { json(res, 503, { message: 'Quotation service is unavailable.' }); return; }
+        const authorization = String(req.headers.authorization || '');
+        if (!/^Bearer [0-9a-f]{64}$/i.test(authorization)) { json(res, 404, { message: 'Quotation link is unavailable.' }); return; }
+        let body;
+        if (req.method === 'POST') {
+          requireSameOrigin(req, url);
+          body = await readBody(req, 1024);
+        }
+        const upstream = await fetch(new URL('/api/public/v1/quotations' + quotationSuffix, quotationApi),
+          { method: req.method, headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+            body, redirect: 'error', signal: AbortSignal.timeout(8000) });
+        const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+          'Content-Type': upstream.ok && quotationSuffix === '/pdf' ? 'application/pdf' : 'application/json' };
+        if (upstream.ok && quotationSuffix === '/pdf') {
+          headers['Content-Disposition'] = 'attachment; filename="Studio-Quotation.pdf"';
+          res.writeHead(200, headers);
+          await pipeline(upstream.body, res);
+        } else {
+          let value;
+          try { value = await upstream.json(); } catch { value = {}; }
+          if (!upstream.ok) { json(res, upstream.status, { message: value.error || 'Quotation link is unavailable.' }); return; }
+          json(res, upstream.status, value, headers);
+        }
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(await readFile(new URL('index.html', ROOT))); return; }
-      if (req.method === 'GET' && ['/styles.css', '/app.js', '/roster-editor.js', '/booking-session-card.js', '/workday-web.js'].includes(url.pathname)) {
+      if (req.method === 'GET' && ['/styles.css', '/app.js', '/roster-editor.js', '/booking-session-card.js', '/workday-web.js', '/quotation.js'].includes(url.pathname)) {
         const type = url.pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=300' }); res.end(await readFile(new URL(url.pathname.slice(1), ROOT))); return;
       }

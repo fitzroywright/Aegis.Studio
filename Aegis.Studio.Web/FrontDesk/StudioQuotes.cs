@@ -10,10 +10,10 @@ namespace Aegis.Studio.Web.FrontDesk;
 
 public sealed record ClientQuoteRequest(Guid ClientId,Guid WorkspaceId,string Title,DateOnly EventDate,string? Instructions,InvoiceRequest Estimate,decimal RequiredDeposit);
 public sealed record QuoteAcceptance(string Reference);
-public sealed class StudioQuoteStore(StudioDatabase db)
+public sealed partial class StudioQuoteStore(StudioDatabase db)
 {
     private static readonly JsonSerializerOptions JsonOptions=new(JsonSerializerDefaults.Web);
-    public void Migrate(){using var c=db.OpenConnection();using var tx=c.BeginTransaction();MediaProductionStore.Execute(c,tx,"create table if not exists studio_client_quotes(id uuid primary key,client_id uuid not null references studio_clients(id),payload jsonb not null,total numeric(18,2) not null,status text not null default 'Draft',notification_id uuid null,acceptance_reference text null,request_id uuid null references studio_frontdesk_requests(id),created_by text not null,created_at_utc timestamptz not null default now())");tx.Commit();}
+    public void Migrate(){using var c=db.OpenConnection();using var tx=c.BeginTransaction();MediaProductionStore.Execute(c,tx,"create table if not exists studio_client_quotes(id uuid primary key,client_id uuid not null references studio_clients(id),payload jsonb not null,total numeric(18,2) not null,status text not null default 'Draft',notification_id uuid null,acceptance_reference text null,request_id uuid null references studio_frontdesk_requests(id),created_by text not null,created_at_utc timestamptz not null default now())");MigrateQuotationWorkflow(c,tx);tx.Commit();}
     public JsonElement List(Guid client){using var c=db.OpenConnection();using var cmd=new NpgsqlCommand("select coalesce(jsonb_agg(jsonb_build_object('id',q.id,'request',q.payload,'total',q.total,'status',q.status,'deliveryStatus',n.status,'deliveryError',n.last_error,'acceptanceReference',q.acceptance_reference,'requestId',q.request_id) order by q.created_at_utc desc),'[]'::jsonb)::text from studio_client_quotes q left join studio_notifications n on n.id=q.notification_id where q.client_id=$1",c);cmd.Parameters.AddWithValue(client);return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);}
     public Guid Create(ClientQuoteRequest request,string user)
     {
@@ -28,7 +28,7 @@ public sealed class StudioQuoteStore(StudioDatabase db)
     public void Send(Guid id,string user)
     {
         using var c=db.OpenConnection();using var tx=c.BeginTransaction();
-        using var cmd=new NpgsqlCommand("select q.payload::text,q.total,q.status,c.email,c.display_name from studio_client_quotes q join studio_clients c on c.id=q.client_id where q.id=$1 for update of q",c,tx);cmd.Parameters.AddWithValue(id);
+        using var cmd=new NpgsqlCommand("select q.payload::text,q.total,q.status,c.email,c.display_name from studio_client_quotes q join studio_clients c on c.id=q.client_id where q.id=$1 and q.commercial_document is null for update of q",c,tx);cmd.Parameters.AddWithValue(id);
         ClientQuoteRequest request;decimal total;string email,name;
         using(var r=cmd.ExecuteReader()){if(!r.Read())throw new KeyNotFoundException();if(r.GetString(2)!="Draft")throw new ArgumentException("This quote has already been queued or accepted.");request=JsonSerializer.Deserialize<ClientQuoteRequest>(r.GetString(0),JsonOptions)!;total=r.GetDecimal(1);email=r.IsDBNull(3)?"":r.GetString(3);name=r.GetString(4);}
         if(!System.Net.Mail.MailAddress.TryCreate(email,out _))throw new ArgumentException("Client needs a valid email address before sending a quote.");
@@ -39,11 +39,11 @@ public sealed class StudioQuoteStore(StudioDatabase db)
     public void Accept(Guid id,string reference)
     {
         if(string.IsNullOrWhiteSpace(reference)||reference.Length>500)throw new ArgumentException("Record the client's acceptance reference (email, call or signed document).");
-        using var c=db.OpenConnection();using var tx=c.BeginTransaction();if(MediaProductionStore.Execute(c,tx,"update studio_client_quotes set status='Accepted',acceptance_reference=$2 where id=$1 and status in ('Draft','Queued')",id,reference.Trim())!=1)throw new ArgumentException("Quote is missing, already accepted or converted.");tx.Commit();
+        using var c=db.OpenConnection();using var tx=c.BeginTransaction();if(MediaProductionStore.Execute(c,tx,"update studio_client_quotes set status='Accepted',acceptance_reference=$2 where id=$1 and commercial_document is null and status in ('Draft','Queued')",id,reference.Trim())!=1)throw new ArgumentException("Quote is missing, already accepted or converted.");tx.Commit();
     }
     public Guid ConvertToBooking(Guid id,string user)
     {
-        using var c=db.OpenConnection();using var tx=c.BeginTransaction();using var cmd=new NpgsqlCommand("select q.payload::text,q.status,q.request_id,c.display_name,c.email from studio_client_quotes q join studio_clients c on c.id=q.client_id where q.id=$1 for update of q",c,tx);cmd.Parameters.AddWithValue(id);
+        using var c=db.OpenConnection();using var tx=c.BeginTransaction();using var cmd=new NpgsqlCommand("select q.payload::text,q.status,q.request_id,c.display_name,c.email from studio_client_quotes q join studio_clients c on c.id=q.client_id where q.id=$1 and q.commercial_document is null for update of q",c,tx);cmd.Parameters.AddWithValue(id);
         ClientQuoteRequest quote;string name,email;using(var r=cmd.ExecuteReader()){if(!r.Read())throw new KeyNotFoundException();if(!r.IsDBNull(2))return r.GetGuid(2);if(r.GetString(1)!="Accepted")throw new ArgumentException("Record acceptance before converting the quote.");quote=JsonSerializer.Deserialize<ClientQuoteRequest>(r.GetString(0),JsonOptions)!;name=r.GetString(3);email=r.IsDBNull(4)?"":r.GetString(4);}
         if(MediaProductionStore.Scalar(c,tx,"select id from studio_workspaces where id=$1 and is_enabled for share",quote.WorkspaceId) is null)throw new ArgumentException("Workspace is archived.");
         var request=new PendingBookingRequest(quote.WorkspaceId,name,email,quote.Title,quote.EventDate,quote.RequiredDeposit,"JMD",quote.Instructions,ClientId:quote.ClientId);FrontDeskRequestRules.Validate(request);
@@ -59,8 +59,8 @@ public static class StudioQuoteEndpoints
         new StudioQuoteStore(app.Services.GetRequiredService<StudioDatabase>()).Migrate();var group=app.MapGroup("/api/frontdesk/quotes").RequireAuthorization();
         group.MapGet("",(Guid clientId,ClaimsPrincipal user,StudioDatabase db)=>Run(user,db,()=>Results.Ok(ListScoped(db,user,clientId))));
         group.MapPost("",(ClientQuoteRequest request,ClaimsPrincipal user,StudioDatabase db)=>Run(user,db,()=>CreateScoped(db,user,request)));
-        group.MapPost("/{id:guid}/send",(Guid id,ClaimsPrincipal user,StudioDatabase db)=>Run(user,db,()=>{DemandQuote(db,user,id,true);new StudioQuoteStore(db).Send(id,Name(user));return Results.NoContent();}));
-        group.MapPost("/{id:guid}/accept",(Guid id,QuoteAcceptance request,ClaimsPrincipal user,StudioDatabase db)=>Run(user,db,()=>{DemandQuote(db,user,id);new StudioQuoteStore(db).Accept(id,request.Reference);return Results.NoContent();}));
+        group.MapPost("/{id:guid}/send",(Guid id,ClaimsPrincipal user,StudioDatabase db)=>Run(user,db,()=>{if(!Finance.FinancialPermissions.Has(db,user,Finance.FinancialPermissions.SendQuotes))return Results.Forbid();DemandQuote(db,user,id,true);new StudioQuoteStore(db).Send(id,Name(user));return Results.NoContent();}));
+        group.MapPost("/{id:guid}/accept",(Guid id,QuoteAcceptance request,ClaimsPrincipal user,StudioDatabase db)=>Run(user,db,()=>{if(!Finance.FinancialPermissions.Has(db,user,Finance.FinancialPermissions.AcceptQuotes))return Results.Forbid();DemandQuote(db,user,id);new StudioQuoteStore(db).Accept(id,request.Reference);return Results.NoContent();}));
         group.MapPost("/{id:guid}/convert",(Guid id,ClaimsPrincipal user,StudioDatabase db)=>Run(user,db,()=>ConvertScoped(db,user,id)));
     }
     private static JsonElement ListScoped(StudioDatabase db,ClaimsPrincipal user,Guid client)
@@ -72,10 +72,13 @@ public static class StudioQuoteEndpoints
     private static IResult CreateScoped(StudioDatabase db,ClaimsPrincipal user,ClientQuoteRequest request)
     {
         var access=new CrmAccess(db,user);access.Client(request.ClientId,CrmPermissions.Financials);access.Workspace(request.WorkspaceId);
+        if (!Finance.FinancialPermissions.Has(db,user,Finance.FinancialPermissions.CreateQuotes) ||
+            !Finance.FinancialPermissions.Has(db,user,Finance.FinancialPermissions.OverridePricing)) return Results.Forbid();
         return Results.Ok(new{id=new StudioQuoteStore(db).Create(request,Name(user))});
     }
     private static IResult ConvertScoped(StudioDatabase db,ClaimsPrincipal user,Guid id)
     {
+        if(!Finance.FinancialPermissions.Has(db,user,Finance.FinancialPermissions.ConvertQuotes))return Results.Forbid();
         DemandQuote(db,user,id);return Results.Ok(new{requestId=new StudioQuoteStore(db).ConvertToBooking(id,Name(user))});
     }
     private static void DemandQuote(StudioDatabase db,ClaimsPrincipal user,Guid id,bool send=false)

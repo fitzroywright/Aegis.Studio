@@ -2,6 +2,7 @@ using Aegis.Studio.Web.Email;
 using Aegis.Pos.Core;
 using Aegis.Studio.Web.Pos;
 using Aegis.Studio.Domain.Bookings;
+using Aegis.Studio.Domain.Pricing;
 using System.Security.Claims;
 using System.Text.Json;
 using Aegis.Studio.Web.Operations;
@@ -13,8 +14,8 @@ using Aegis.Studio.Web.Intake;
 
 namespace Aegis.Studio.Web.FrontDesk;
 
-public sealed record BookingPriceSnapshot(string SessionTypeId,string SessionType,long CatalogRevision,long PriceMinor,long DepositMinor,string Currency,IReadOnlyDictionary<string,int> ResourceRequirements,int SetupBufferMinutes=0,int CleanupBufferMinutes=0);
-public sealed record PendingBookingRequest(Guid WorkspaceId,string ClientName,string ClientEmail,string Title,DateOnly EventDate,decimal RequiredDeposit,string Currency,string? Notes,Guid? ConversationId=null,Guid? ClientId=null,string? ExternalBookingId=null,DateTimeOffset? StartsAtUtc=null,DateTimeOffset? EndsAtUtc=null,string? Location=null,string? ClientPhone=null,string? Destination=null,string BookingSource="FrontDesk",Guid? JobTemplateId=null,Guid[]? SelectedServiceIds=null,BookingPriceSnapshot? PriceSnapshot=null,string? Source=null);
+public sealed record BookingPriceSnapshot(string SessionTypeId,string SessionType,long CatalogRevision,long PriceMinor,long DepositMinor,string Currency,IReadOnlyDictionary<string,int> ResourceRequirements,int SetupBufferMinutes=0,int CleanupBufferMinutes=0,Aegis.Studio.Web.Bookings.PublicBookingTax? Tax=null);
+public sealed record PendingBookingRequest(Guid WorkspaceId,string ClientName,string ClientEmail,string Title,DateOnly EventDate,decimal RequiredDeposit,string Currency,string? Notes,Guid? ConversationId=null,Guid? ClientId=null,string? ExternalBookingId=null,DateTimeOffset? StartsAtUtc=null,DateTimeOffset? EndsAtUtc=null,string? Location=null,string? ClientPhone=null,string? Destination=null,string BookingSource="FrontDesk",Guid? JobTemplateId=null,Guid[]? SelectedServiceIds=null,BookingPriceSnapshot? PriceSnapshot=null,string? Source=null,Guid? QuotationId=null,string? QuotationReference=null,PriceSnapshot? AgreedPricing=null,QuotationLine[]? AgreedLines=null,Guid[]? ProposedResourceIds=null);
 public sealed record VerifiedDepositRequest(decimal Amount,string Currency,string Provider,string Reference,DateOnly? DepositDate=null,string? Notes=null,string? Purpose=null);
 public sealed record FrontDeskRequest(Guid Id,PendingBookingRequest Request,string Status,Guid? JobId,decimal RecordedDeposit,DateTimeOffset CreatedAtUtc,string? IntakeReference=null);
 
@@ -33,6 +34,9 @@ public static class FrontDeskRequestRules
         if(request.StartsAtUtc.HasValue != request.EndsAtUtc.HasValue || (request.StartsAtUtc.HasValue && request.EndsAtUtc<=request.StartsAtUtc))throw new ArgumentException("Choose a valid booking time range.");
         if(request.RequiredDeposit<0 || request.RequiredDeposit>999999999 || decimal.Round(request.RequiredDeposit,2)!=request.RequiredDeposit)throw new ArgumentException("Required deposit metadata must be nonnegative.");
         if(!string.Equals(request.Currency.Trim(),"JMD",StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("The current Studio deposit ledger supports JMD only.");
+        if (request.PriceSnapshot is { Tax: { } tax } snapshot && (tax.NetMinor < 0 || tax.TaxMinor < 0 ||
+            (decimal)tax.NetMinor + tax.TaxMinor != snapshot.PriceMinor))
+            throw new ArgumentException("Published booking tax does not reconcile to the price.");
         if(request.PriceSnapshot is { } price && (string.IsNullOrWhiteSpace(price.SessionTypeId)||price.SessionTypeId.Length>100||string.IsNullOrWhiteSpace(price.SessionType)||price.SessionType.Length>160||price.CatalogRevision<1||price.PriceMinor<0||price.PriceMinor>99_999_999_900||price.DepositMinor<0||price.DepositMinor>price.PriceMinor||price.Currency!="JMD"||request.RequiredDeposit!=price.DepositMinor/100m||price.SetupBufferMinutes is <0 or >480||price.CleanupBufferMinutes is <0 or >480||price.ResourceRequirements is null||price.ResourceRequirements.Any(x=>string.IsNullOrWhiteSpace(x.Key)||x.Value is <0 or >20)))throw new ArgumentException("The published session price snapshot is invalid.");
     }
     public static void ValidateMoney(decimal amount,string currency)
@@ -105,9 +109,7 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
             duplicate.Parameters.AddWithValue(request.ConversationId.Value.ToString("D"));
             if((bool)duplicate.ExecuteScalar()!)throw new ArgumentException("A pending booking request already exists for this enquiry.");
         }
-        Guid id=Guid.NewGuid();
-        Guid job=CreatePendingJob(connection,tx,request,user);
-        Execute(connection,tx,"insert into studio_frontdesk_requests(id,workspace_id,payload,created_by,job_id) values($1,$2,$3::jsonb,$4,$5)",id,request.WorkspaceId,JsonSerializer.Serialize(request,JsonOptions),user,job);
+        var (id, _) = InsertPending(connection, tx, request, user);
         tx.Commit();return GetAll().Single(x=>x.Id==id);
     }
     public bool HasPendingConversation(Guid conversationId)
@@ -211,6 +213,13 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
                 (payment.Purpose == "partial" && payment.Amount >= outstanding))
                 throw new ArgumentException("The payment does not match the outstanding booking balance.");
         }
+        else if (current.Request.AgreedPricing is { } agreed)
+        {
+            var outstanding = agreed.Total - current.RecordedDeposit;
+            if (payment.Amount > outstanding || (payment.Purpose == "full" && payment.Amount != outstanding) ||
+                (payment.Purpose == "partial" && payment.Amount >= outstanding))
+                throw new ArgumentException("The payment does not match the outstanding agreed quotation balance.");
+        }
         else if (payment.Purpose == "full") throw new ArgumentException("Confirm the quoted total before taking full payment.");
         Guid depositId=Guid.NewGuid();
         AccountingStore.PostEntry(connection,tx,depositId,session?.Id,depositId,current.JobId,kind,tender,
@@ -226,6 +235,19 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         Execute(connection,tx,"update studio_frontdesk_requests set status='AwaitingConfirmation' where id=$1",id);
         tx.Commit();return GetAll().Single(x=>x.Id==id);
     }
+    internal static (Guid Booking, Guid Job) InsertPending(NpgsqlConnection c, NpgsqlTransaction tx, PendingBookingRequest request, string actor)
+    {
+        FrontDeskRequestRules.Validate(request);
+        using var workspace = new NpgsqlCommand("select id from studio_workspaces where id=$1 and is_enabled for share", c, tx);
+        workspace.Parameters.AddWithValue(request.WorkspaceId);
+        if (workspace.ExecuteScalar() is null) throw new ArgumentException("Choose an enabled workspace.");
+        var job = CreatePendingJob(c, tx, request, actor);
+        var id = Guid.NewGuid();
+        Execute(c, tx, "insert into studio_frontdesk_requests(id,workspace_id,payload,created_by,job_id) values($1,$2,$3::jsonb,$4,$5)",
+            id, request.WorkspaceId, JsonSerializer.Serialize(request, JsonOptions), actor, job);
+        return (id, job);
+    }
+
     internal static Guid CreatePendingJob(NpgsqlConnection c,NpgsqlTransaction tx,PendingBookingRequest r,string user,bool createClient=true)
     {
         Guid conversation=r.ConversationId??Guid.NewGuid();

@@ -46,6 +46,7 @@ window.StudioBookingSessionCard = (() => {
       price.append(element('strong',standard));
     }
     const depositText = session.depositMinor ? `Deposit ${money(session.depositMinor,session.currency)}` : 'No deposit required';
+    if (session.tax?.recorded) price.append(element('span', 'Includes tax ' + money(session.tax.taxMinor, session.currency)));
     price.append(element('span',depositText));
     body.append(price);
     if (promo.samples?.length) {

@@ -145,6 +145,15 @@ async function openFrontDeskNewSale(jobId=''){
             <section aria-label="Cart">
                 <h3>Cart</h3>
                 <div class="pos-new-sale-cart" data-cart></div>
+                <details data-commercial-discounts hidden>
+                    <summary>Discounts and promotions</summary>
+                    <label>Promotion<select name="promotion"><option value="">None</option></select></label>
+                    <label>Coupon code<input name="coupon" maxlength="60" autocomplete="off"></label>
+                    <label>Transaction discount<select name="discountKind"><option value="">None</option><option value="Percentage">Percentage</option><option value="FixedAmount">Fixed amount</option></select></label>
+                    <label>Discount value<input name="discountValue" type="number" min="0" step=".01"></label>
+                    <label>Discount reason<input name="discountReason" maxlength="500"></label>
+                </details>
+                <div data-sale-breakdown></div>
                 <div class="pos-new-sale-total"><strong>Total</strong><output aria-live="polite" data-total></output></div>
                 <label>Payment method<select name="payment"><option>Cash</option><option>Card</option><option value="BankTransfer">Bank transfer</option><option>Other</option></select></label>
                 <label data-payment-reference hidden>Payment reference<input name="reference" maxlength="200"></label>
@@ -181,12 +190,68 @@ async function openFrontDeskNewSale(jobId=''){
     let catalog=[], agreements=[], assets=[], lines=[], pendingJob=false, jobRevision=0, busy=false, attempt=null;
     const showError=message=>{alert.hidden=!message;alert.textContent=message;};
     const requiresJob=item=>item.requiresProduction||item.bundle?.some(part=>catalog.find(entry=>entry.id===part.catalogItemId)?.requiresProduction);
-    const priceFor=item=>agreements.find(entry=>entry.confirmed&&entry.catalogItemId===item.id)?.unitPrice
-        ?? Math.round(Math.round(item.unitPrice*100)*(10000+Math.round((item.taxRate||0)*100))/10000)/100;
-    const linePrice=line=>line.agreement?.unitPrice??priceFor(line.item);
-    const saleTotal=()=>lines.reduce((sum,line)=>sum+Math.round(linePrice(line)*100)*line.quantity,0)/100;
-    const canComplete=()=>!busy&&(attempt||(!pendingJob&&lines.length>0&&saleTotal()>0&&
+    const discountControls=form.querySelector('[data-commercial-discounts]');
+    const breakdown=form.querySelector('[data-sale-breakdown]');
+    let preview=null, previewSequence=0, previewTimer, approvalTimer;
+    const priceFor=item=>item.customerPrice;
+    const saleLines=()=>lines.map(line=>({
+        lineKey:line.key, catalogItemId:line.item.id, description:line.item.name,
+        unitPrice:line.agreement?.unitPrice??line.item.unitPrice, quantity:line.quantity,
+        agreementId:line.agreement?.id,sourceAssetId:line.asset,
+        specifications:line.agreement?.specifications??(Object.entries(line.options||{}).map(([name,value])=>`${name}: ${value}`).join(' · ')||null)
+    }));
+    const discounts=()=>{
+        const result=[];
+        const {promotion,coupon,discountKind,discountValue,discountReason}=form.elements;
+        if(promotion.value)result.push({ruleId:promotion.value});
+        if(coupon.value.trim())result.push({couponCode:coupon.value.trim()});
+        if(discountKind.value&&Number(discountValue.value)>0)
+            result.push({kind:discountKind.value,value:Number(discountValue.value),reason:discountReason.value});
+        for(const line of lines)if(line.discountKind&&line.discountValue>0)
+            result.push({lineId:line.key,kind:line.discountKind,value:line.discountValue,reason:line.discountReason});
+        return result;
+    };
+    const canComplete=()=>!busy&&(attempt ? !attempt.waitingApproval : (!pendingJob&&preview&&
         (job.value||!lines.some(line=>requiresJob(line.item)))));
+    const paintPrices=()=>{
+        const snapshot=preview?.snapshot;
+        const priced=new Map(snapshot?.lines.map(line=>[line.lineId,line]));
+        cart.querySelectorAll('[data-line-price]').forEach(node=>{
+            const line=priced.get(node.dataset.linePrice);
+            node.textContent=line?money(line.total):'—';
+        });
+        cart.querySelectorAll('[data-line-tax]').forEach(node=>{
+            const line=priced.get(node.dataset.lineTax);
+            node.textContent=line ? [...new Set(line.components.map(c=>StudioCommercialUI.taxLabel(c.tax)))].join(', ') : '';
+            if(line)node.textContent+=` · ${money(line.unitPrice)} each`+(line.discount?` · −${money(line.discount)}`:'');
+        });
+        breakdown.innerHTML=snapshot?StudioCommercialUI.priceSummary(snapshot,{paid:0,balance:snapshot.total}):'';
+        total.textContent=snapshot?money(snapshot.total):lines.length?'—':money(0);
+        submit.disabled=!canComplete();
+        if(!busy&&!attempt)submit.textContent=preview?.authority&&preview.authority!=='Cashier'?'Request authorization':'Complete Sale';
+    };
+    const refreshPreview=()=>{
+        if(attempt)return;
+        clearTimeout(previewTimer);
+        const sequence=++previewSequence;
+        preview=null;
+        paintPrices();
+        if(!lines.length||pendingJob||(!job.value&&lines.some(line=>requiresJob(line.item))))return;
+        total.textContent='Calculating…';
+        previewTimer=setTimeout(async()=>{
+            try{
+                const value=await json('/api/finance/sale-preview',{method:'POST',headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({jobId:job.value||null,sale:{lines:saleLines(),discounts:discounts()}})});
+                if(sequence!==previewSequence||!dialog.open)return;
+                preview=value;
+                showError('');
+            }catch(error){
+                if(sequence!==previewSequence||!dialog.open)return;
+                showError(error.message);
+            }
+            paintPrices();
+        },150);
+    };
     const renderItems=()=>{
         const term=search.value.trim().toLowerCase();
         const shown=catalog.filter(item=>[item.name,item.code,item.category].join(' ').toLowerCase().includes(term));
@@ -195,7 +260,7 @@ async function openFrontDeskNewSale(jobId=''){
                 ${item.thumbnailUrl?`<img src="${esc(item.thumbnailUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}
                 <span><b>${esc(item.name)}</b>${requiresJob(item)&&!job.value?'<small>Requires a job for production</small>':''}</span>
             </span>
-            <strong>${money(priceFor(item))}</strong><span aria-hidden="true">＋</span>
+            <strong>${priceFor(item)==null?'—':money(priceFor(item))}</strong><span aria-hidden="true">＋</span>
         </button>`).join('')||'<p class="muted">No matching items.</p>';
     };
     items.addEventListener('error',event=>{if(event.target.matches('img'))event.target.remove();},true);
@@ -205,12 +270,18 @@ async function openFrontDeskNewSale(jobId=''){
             const production=requiresJob(line.item);
             return `<div class="pos-new-sale-line">
                 <div class="pos-new-sale-line-row">
-                    <span>${esc(line.item.name)}</span>
+                    <span>${esc(line.item.name)}<small data-line-tax="${line.key}"></small></span>
                     <span class="pos-new-sale-stepper">${line.agreement?
                         `<span>× ${line.quantity}</span><button type="button" data-qty="${index}" data-delta="-${line.quantity}" aria-label="Remove ${esc(line.item.name)}">×</button>`:
                         `<button type="button" data-qty="${index}" data-delta="-1" aria-label="Decrease ${esc(line.item.name)} quantity">−</button><span>${line.quantity}</span><button type="button" data-qty="${index}" data-delta="1" aria-label="Increase ${esc(line.item.name)} quantity">＋</button>`}</span>
-                    <span>${money(linePrice(line)*line.quantity)}</span>
+                    <span data-line-price="${line.key}">—</span>
                 </div>
+                 ${!discountControls.hidden&&!line.agreement&&line.item.discountEligible? `<details class="pos-new-sale-options" ${line.discountOpen?'open':''} data-line-discount="${index}">
+                    <summary>Line discount</summary>
+                    <label>Type<select data-line="${index}" data-discount-field="discountKind"><option value="">None</option>${['Percentage','FixedAmount'].map(k=>`<option ${k===line.discountKind?'selected':''} value="${k}">${k==='Percentage'?'Percentage':'Fixed amount'}</option>`).join('')}</select></label>
+                    <label>Value<input data-line="${index}" data-discount-field="discountValue" type="number" min="0" step=".01" value="${line.discountValue||''}"></label>
+                    <label>Reason<input data-line="${index}" data-discount-field="discountReason" maxlength="500" value="${esc(line.discountReason||'')}"></label>
+                </details>`:''}
                 ${line.agreement?.specifications?`<small>${esc(line.agreement.specifications)}</small>`:''}
                 ${(!line.agreement&&options.length)||production?`<details class="pos-new-sale-options" ${line.expanded?'open':''} data-options="${index}">
                     <summary>Item options</summary>
@@ -219,7 +290,7 @@ async function openFrontDeskNewSale(jobId=''){
                 </details>`:''}
             </div>`;
         }).join('')||'<p class="muted">Cart is empty.</p>';
-        total.textContent=money(saleTotal());
+        refreshPreview();
         agreedItems.hidden=!agreements.some(entry=>entry.confirmed&&!lines.some(line=>line.agreement?.id===entry.id));
         submit.disabled=!canComplete();
     };
@@ -269,7 +340,7 @@ async function openFrontDeskNewSale(jobId=''){
         if(!item||busy||attempt)return;
         const existingLine=lines.find(line=>line.item.id===id&&!line.agreement);
         if(existingLine)existingLine.quantity++;
-        else lines.push({item,quantity:1,options:Object.fromEntries(Object.entries(item.options||{}).map(([name,values])=>[name,values[0]])),expanded:Boolean(Object.keys(item.options||{}).length)});
+        else lines.push({item,key:crypto.randomUUID(),quantity:1,options:Object.fromEntries(Object.entries(item.options||{}).map(([name,values])=>[name,values[0]])),expanded:Boolean(Object.keys(item.options||{}).length)});
         showError('');
         if(requiresJob(item)&&!job.value){
             job.closest('details').open=true;
@@ -290,6 +361,8 @@ async function openFrontDeskNewSale(jobId=''){
             cart.querySelector('[data-qty]')||search).focus();
     };
     cart.addEventListener('toggle',event=>{
+        if(event.target.matches('[data-line-discount]')&&lines[event.target.dataset.lineDiscount])
+            lines[event.target.dataset.lineDiscount].discountOpen=event.target.open;
         if(event.target.matches('[data-options]')&&lines[event.target.dataset.options])
             lines[event.target.dataset.options].expanded=event.target.open;
     },true);
@@ -297,23 +370,32 @@ async function openFrontDeskNewSale(jobId=''){
         const input=event.target;
         const line=lines[input.dataset.line];
         if(!line)return;
-        if(input.hasAttribute('data-asset'))line.asset=input.value||null;
+        if(input.dataset.discountField){
+            const field=input.dataset.discountField;
+            line[field]=field==='discountValue'?Number(input.value):input.value;
+            refreshPreview();
+        }
+        else if(input.hasAttribute('data-asset'))line.asset=input.value||null;
         else line.options[Object.keys(line.item.options)[input.dataset.option]]=input.value;
     };
     agreedItems.onclick=()=>{
         for(const agreement of agreements.filter(entry=>entry.confirmed)){
             if(lines.some(line=>line.agreement?.id===agreement.id))continue;
-            lines.push({agreement,item:catalog.find(item=>item.id===agreement.catalogItemId),quantity:agreement.quantity});
+            lines.push({agreement,key:crypto.randomUUID(),item:catalog.find(item=>item.id===agreement.catalogItemId),quantity:agreement.quantity});
         }
         renderCart();
     };
+    discountControls.addEventListener('change',refreshPreview);
     search.oninput=renderItems;
     search.onkeydown=event=>{if(event.key==='Enter')event.preventDefault();};
     job.onchange=()=>{showError('');void loadJob();};
     payment.onchange=()=>{reference.closest('label').hidden=payment.value==='Cash';};
     const warnBeforeLeaving=event=>{if(busy||attempt)event.preventDefault();};
     window.addEventListener('beforeunload',warnBeforeLeaving);
-    dialog.addEventListener('close',()=>window.removeEventListener('beforeunload',warnBeforeLeaving),{once:true});
+    dialog.addEventListener('close',()=>{
+        clearTimeout(approvalTimer);clearTimeout(previewTimer);
+        window.removeEventListener('beforeunload',warnBeforeLeaving);
+    },{once:true});
     const dismiss=()=>{if(!busy)dialog.close();};
     cancel.onclick=close.onclick=dismiss;
     dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
@@ -321,14 +403,10 @@ async function openFrontDeskNewSale(jobId=''){
         event.preventDefault();
         if(!canComplete())return;
         const selected=job.value||null;
-        const amount=saleTotal();
+        const amount=preview?.snapshot.total;
         attempt??={
-            clientRequestId:crypto.randomUUID(),jobId:selected,
-            lines:lines.map(line=>({
-                catalogItemId:line.item.id, description:line.item.name, unitPrice:linePrice(line), quantity:line.quantity,
-                agreementId:line.agreement?.id,sourceAssetId:line.asset,
-                specifications:line.agreement?.specifications??(Object.entries(line.options||{}).map(([name,value])=>`${name}: ${value}`).join(' · ')||null)
-            })),
+            clientRequestId:crypto.randomUUID(),jobId:selected,lines:saleLines(),discounts:discounts(),
+            needsApproval:preview.authority!=='Cashier',
             amount, tender:{kind:payment.value,amount,reference:payment.value==='Cash'?null:reference.value.trim()||null}
         };
         busy=true;
@@ -339,10 +417,35 @@ async function openFrontDeskNewSale(jobId=''){
             attempt.launch??=await authorizeFrontDeskPos('NewSale',{jobId:attempt.jobId});
             const headers={'Content-Type':'application/json','X-Studio-Pos-Launch':attempt.launch.token};
             attempt.sale??=await json(attempt.jobId?`/api/jobs/${attempt.jobId}/pos/sales`:'/api/pos/sales',{
-                method:'POST',headers,body:JSON.stringify({lines:attempt.lines,clientRequestId:attempt.clientRequestId,expectedTotal:attempt.amount})
+                method:'POST',headers,body:JSON.stringify({lines:attempt.lines,clientRequestId:attempt.clientRequestId,expectedTotal:attempt.amount,discounts:attempt.discounts})
             });
+            if(attempt.needsApproval){
+                const approval=await json(`/api/finance/discount-approvals/${attempt.sale.id}`);
+                if(!approval.approvedBy){
+                    attempt.waitingApproval=true;
+                    busy=false;cancel.disabled=close.disabled=false;
+                    submit.textContent='Awaiting authorization';
+                    showError('Ask an authorized employee to open Discount Approvals and review this sale.');
+                    const poll=async()=>{
+                        if(!dialog.open||!attempt?.waitingApproval)return;
+                        try{
+                            const record=await json(`/api/finance/discount-approvals/${attempt.sale.id}`);
+                            if(record.approvedBy){
+                                attempt.waitingApproval=false;
+                                showError('');
+                                submit.textContent='Complete Sale';
+                                submit.disabled=false;
+                                return;
+                            }
+                        }catch(error){showError(error.message);}
+                        approvalTimer=setTimeout(poll,3500);
+                    };
+                    approvalTimer=setTimeout(poll,3500);
+                    return;
+                }
+            }
             const sale=await json(`/api/pos/sales/${attempt.sale.id}/complete`,{
-                method:'POST',headers,body:JSON.stringify({tenders:[attempt.tender]})
+                method:'POST',headers,body:JSON.stringify({tenders:attempt.amount===0?[]:[attempt.tender]})
             });
             busy=false;
             attempt=null;
@@ -357,7 +460,7 @@ async function openFrontDeskNewSale(jobId=''){
                 catch(error){body.querySelector('[role=alert]').textContent=error.message;receiptButton.disabled=false;}
             };
             receiptButton.click();
-            void sendSaleToDeviceAgent(sale);
+            if(sale.tenders.length)void sendSaleToDeviceAgent(sale);
             if(selected)void refreshFrontDeskAfterPos();
         }catch(error){
             const canEdit=!attempt.launch||(!attempt.sale&&error.status>=400&&error.status<500);
@@ -376,7 +479,16 @@ async function openFrontDeskNewSale(jobId=''){
         }
     };
     renderCart();
-    try{await loadCatalog();if(dialog.open&&job.value)await loadJob();}
+    try{
+        const [permissions]=await Promise.all([StudioCommercialUI.permissions(),loadCatalog()]);
+        if(permissions.includes('studio.discounts.apply')){
+            discountControls.hidden=false;
+            const options=await json('/api/finance/discount-options');
+            form.elements.promotion.append(...options.map(option=>new Option(option.name,option.id)));
+            renderCart();
+        }
+        if(dialog.open&&job.value)await loadJob();
+    }
     catch(error){if(dialog.open){items.textContent='';showError(error.message);}}
     return dialog;
 }

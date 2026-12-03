@@ -12,6 +12,107 @@
     }
   ],
   "paths": {
+    "/quotations": {
+      "get": {
+        "operationId": "getQuotationFromLink",
+        "security": [
+          {
+            "QuotationLink": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Customer-facing quotation revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerQuotation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Quotation link is invalid, withdrawn, or expired"
+          }
+        }
+      }
+    },
+    "/quotations/pdf": {
+      "get": {
+        "operationId": "downloadQuotationPdf",
+        "security": [
+          {
+            "QuotationLink": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Quotation PDF",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Quotation link is invalid, withdrawn, or expired"
+          }
+        }
+      }
+    },
+    "/quotations/decision": {
+      "post": {
+        "operationId": "recordQuotationDecision",
+        "security": [
+          {
+            "QuotationLink": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "decision"
+                ],
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "accept",
+                      "decline"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Customer-facing quotation revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerQuotation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Quotation link is invalid, withdrawn, or expired"
+          },
+          "409": {
+            "description": "The revision cannot accept this decision"
+          }
+        }
+      }
+    },
     "/bookings": {
       "post": {
         "operationId": "createBooking",
@@ -906,6 +1007,11 @@
   },
   "components": {
     "securitySchemes": {
+      "QuotationLink": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Scoped, expiring token delivered in the quotation link"
+      },
       "IntegrationSignature": {
         "type": "apiKey",
         "in": "header",
@@ -919,6 +1025,120 @@
       }
     },
     "schemas": {
+      "CustomerQuotation": {
+        "type": "object",
+        "required": [
+          "reference",
+          "revision",
+          "status",
+          "currency",
+          "total",
+          "lines"
+        ],
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "customer": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "terms": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "original": {
+            "type": "number"
+          },
+          "discount": {
+            "type": "number"
+          },
+          "net": {
+            "type": "number"
+          },
+          "tax": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "deposit": {
+            "type": "number"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "description": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer"
+                },
+                "unitPrice": {
+                  "type": "number"
+                },
+                "discount": {
+                  "type": "number"
+                },
+                "net": {
+                  "type": "number"
+                },
+                "tax": {
+                  "type": "number"
+                },
+                "total": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "taxes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "treatment": {
+                  "type": "string"
+                },
+                "rateName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rate": {
+                  "type": "number"
+                },
+                "net": {
+                  "type": "number"
+                },
+                "tax": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
       "BookingRequest": {
         "type": "object",
         "required": [
