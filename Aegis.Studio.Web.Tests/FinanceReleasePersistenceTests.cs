@@ -19,7 +19,7 @@ public sealed class FinanceReleasePersistenceTests
             create temp table studio_account_invoice_jobs(invoice_id uuid,job_id uuid);
             create temp table studio_finance_authorizations(id uuid,job_id uuid,client_id uuid,client_name text,scope text,authorized_amount numeric,revoked_at_utc timestamptz,approved_at_utc timestamptz);
             insert into studio_jobs values('11111111-1111-1111-1111-111111111111',null,'Client');
-            insert into studio_financial_events values('11111111-1111-1111-1111-111111111111','Charge',1000),('11111111-1111-1111-1111-111111111111','Payment',250);
+            insert into studio_financial_events values('11111111-1111-1111-1111-111111111111','Charge',1000),('11111111-1111-1111-1111-111111111111','PaymentConfirmation',250);
             """, c);
         schema.ExecuteNonQuery();
         var job = Guid.Parse("11111111-1111-1111-1111-111111111111");

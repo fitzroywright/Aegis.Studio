@@ -152,6 +152,14 @@ public sealed class WebsiteIntakeStore(StudioDatabase database,WorkspaceStore wo
         }
         var old=WorkflowStore.Scalar(c,tx,"select fingerprint from studio_external_payment_events where source=$1 and event_id=$2",source,id) as string;
         if(old is not null){if(old!=hash)throw new ArgumentException("Payment event identity conflict.");return;}
+        if (kind == "Deposit")
+        {
+            WorkflowStore.Scalar(c, tx, "select id from studio_jobs where id=$1 for update", jobId);
+            var summary = JobPaymentSummary.Read(c, tx, jobId);
+            var outstanding = summary.Balance ?? summary.DepositOutstanding ?? 0m;
+            if (summary.Status is "Cancelled" or "Archived" || amount / 100m > outstanding)
+                throw new ArgumentException("Verified deposit exceeds the remaining recorded booking obligation.");
+        }
         WorkflowStore.Sql(c,tx,"insert into studio_external_payment_events values($1,$2,$3,$4,$5::jsonb,now())",source,id,hash,jobId,e.GetRawText());
         if (AccountingStore.Same(provider, "Cash")) throw new ArgumentException("Record cash at a studio register.");
         var eventId = Guid.NewGuid();

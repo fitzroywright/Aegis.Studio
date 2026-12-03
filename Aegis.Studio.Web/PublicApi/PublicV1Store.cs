@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Aegis.Studio.Web.Finance;
 using Aegis.Studio.Web.FrontDesk;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
@@ -91,6 +92,31 @@ public sealed class PublicV1Store(StudioDatabase database)
               join studio_asset_versions v on v.job_id=p.job_id and v.id=$3
               where p.id=$1 and p.job_id=$2 and exists(select 1 from jsonb_array_elements(s.manifest) x where (x->>'versionId')::uuid=v.id))
             """, publication, job, version);
+    internal static void AuthorizeReferenceDownload(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid publication, Guid client, Guid? version, string integration)
+    {
+        var publishedJob = WorkflowStore.Scalar(connection, transaction, """
+            select j.id from studio_gallery_exports e
+            join studio_workflow_publications p on p.id=e.publication_id and p.job_id=e.job_id
+            join studio_jobs j on j.id=p.job_id and j.client_id=e.client_id
+            where e.publication_id=$1 and e.client_id=$2 and e.state='Published'
+            for share of j
+            """, publication, client);
+
+        if (publishedJob is not Guid job || Publication(connection, transaction, job) != publication ||
+            version is Guid requested && !ContainsVersion(connection, transaction, publication, job, requested))
+            throw new PublicApiException(404, "gallery_unavailable", "The published photograph is unavailable.");
+
+        if (!FinanceReleaseStore.Decision(connection, transaction, job).Authorized)
+            throw new PublicApiException(403, "payment_required", "Final delivery requires settlement or Finance authorization.");
+
+        if (version is Guid approved)
+            WorkflowStore.Sql(connection, transaction, """
+                insert into studio_operational_audit(id,job_id,action,user_name,detail,created_at_utc)
+                values($1,$2,'ClientFinalDownloadAuthorized',$3,$4,now())
+                """, Guid.NewGuid(), job, integration, $"Published version {approved:D}");
+    }
+
     public static PublicSelectionSubmissionV1 SubmitSelections(NpgsqlConnection c, NpgsqlTransaction tx, Guid publication, string key)
     {
         string? prior = WorkflowStore.Scalar(c, tx, "select response::text from studio_public_v1_selection_submissions where publication_id=$1 and idempotency_key=$2", publication, key) as string;

@@ -264,6 +264,8 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
             throw new InvalidOperationException("This job is no longer eligible for payments.");
         var due = summary?.Balance ?? current.Request.AgreedPricing?.Total - current.RecordedDeposit
             ?? current.Request.PriceSnapshot?.PriceMinor / 100m - current.RecordedDeposit;
+        if (external && due is null)
+            due = Math.Max(0, current.Request.RequiredDeposit - current.RecordedDeposit);
         var total = payments.Sum(entry => entry.Payment.Amount);
         if (total > 999999999 || due.HasValue && total > due.Value ||
             (payments.Any(entry => entry.Payment.Purpose == "full") && total != due) ||

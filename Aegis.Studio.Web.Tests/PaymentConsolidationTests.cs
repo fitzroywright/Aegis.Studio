@@ -1,14 +1,64 @@
 using Aegis.Pos.Core;
+using Aegis.Studio.Web.Bookings;
+using Aegis.Studio.Web.Scheduling;
 using Aegis.Studio.Web.FrontDesk;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Pos;
 using Microsoft.Extensions.Configuration;
+using Npgsql;
 using Xunit;
 
 namespace Aegis.Studio.Web.Tests;
 
 public sealed class PaymentConsolidationTests
 {
+    [StudioPostgresFact]
+    public async Task ExternalBookingConfirmationsSerializeAndReplayWithoutOverpayment()
+    {
+        using var fixture = new IntegratedWorkflowTests.WorkflowContext();
+        new StudioAccountsStore(fixture.Database).EnsureSchema();
+        var bookingId = Guid.NewGuid();
+        using var setup = new NpgsqlCommand("""
+            with booking as (
+                insert into studio_bookings
+                (id,job_id,workspace_id,client_name,client_email,session_type,starts_at_utc,ends_at_utc,source,status,created_at_utc)
+                values($1,$2,$3,'Client','client@example.test','Portrait',now(),now()+interval '1 hour',0,0,now())
+                returning job_id
+            )
+            insert into studio_financial_events(id,job_id,kind,amount,created_at_utc)
+            select gen_random_uuid(),job_id,'Charge',100,now() from booking
+            """, fixture.Connection);
+        setup.Parameters.AddWithValue(bookingId);
+        setup.Parameters.AddWithValue(fixture.Job);
+        setup.Parameters.AddWithValue(fixture.Workspace);
+        setup.ExecuteNonQuery();
+        var bookings = new BookingStore(fixture.Database, new ScheduleStore(fixture.Database, new ConfigurationBuilder().Build()));
+
+        async Task<RecordPaymentConfirmationRequest?> Confirm(string reference)
+        {
+            var request = new RecordPaymentConfirmationRequest(70, "JMD", reference, "TestGateway", "Test", DateTimeOffset.UtcNow);
+            return await Task.Run(() =>
+            {
+                try
+                {
+                    bookings.RecordPayment(bookingId, request);
+                    return request;
+                }
+                catch (InvalidOperationException error) when (error.Message.Contains("exceeds the remaining recorded booking balance"))
+                {
+                    return null;
+                }
+            });
+        }
+
+        var results = await Task.WhenAll(Confirm("external-first"), Confirm("external-second"));
+        var recorded = Assert.Single(results, request => request is not null);
+        bookings.RecordPayment(bookingId, recorded!, out var posted);
+        Assert.False(posted);
+        Assert.Equal(70m, Assert.Single(bookings.GetPayments(bookingId)).Amount);
+        Assert.Equal(30m, Aegis.Studio.Web.Finance.FinanceReleaseStore.Balance(fixture.Connection, null, fixture.Job));
+    }
+
     [StudioPostgresFact]
     public async Task SplitDepositPostsAtomicallyAndReplaysTheReceiptWithoutChangingRegisterCash()
     {

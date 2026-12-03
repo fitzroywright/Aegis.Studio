@@ -72,7 +72,7 @@ Microsoft consumer authority is used for Hotmail, Outlook.com and Live.com accou
 
 - Studio publishes metadata and media via existing /api/v1/galleries routes.
 - When watermark processing is on, media PUT generates a JPEG derivative before confirming upload and publication requires all derivatives.
-- Authenticated client gallery reads under /api/galleries/* require a verified provider subject linked to the exact Studio Client ID. Download route for originals returns 403.
+- Authenticated client gallery reads under /api/galleries/* require a verified provider subject linked to the exact Studio Client ID. Individual original downloads require the configured signed Studio authorization bridge. Unreleased originals return 403.
 - Integration-only original: GET /api/v1/galleries/{publicationId}/media/{versionId}/original using a dedicated gallery:original:read bearer credential.
 - Do not give gallery:original:read to the external website's browser or public JavaScript. Giving any external server originals means that server can distribute them, so provision explicitly.
 - Use private no-store responses; never expose S3 URLs in browser responses.

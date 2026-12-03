@@ -12,6 +12,32 @@
     }
   ],
   "paths": {
+    "/gallery-downloads/{publication}/{client}": {
+      "get": {
+        "operationId": "authorizeReferenceGalleryDownload",
+        "description": "Reference site only. Requires gallery.downloads.authorize. Checks the latest approved publication, its client, the optional asset version and current Studio financial release.",
+        "security": [{ "IntegrationSignature": [] }],
+        "parameters": [
+          { "name": "publication", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "client", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "version", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+          { "name": "X-Studio-Client", "in": "header", "required": true, "schema": { "type": "string" } },
+          { "name": "X-Studio-Timestamp", "in": "header", "required": true, "schema": { "type": "string" } },
+          { "name": "X-Studio-Nonce", "in": "header", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized",
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "authorized": { "type": "boolean", "const": true } }, "required": ["authorized"] } } }
+          },
+          "401": { "description": "Invalid or replayed integration signature" },
+          "403": { "description": "Wrong integration scope or financial release required" },
+          "404": { "description": "Disabled, unavailable or unauthorized publication or asset" },
+          "429": { "description": "Rate limited" },
+          "503": { "description": "Studio temporarily unavailable" }
+        }
+      }
+    },
     "/quotations": {
       "get": {
         "operationId": "getQuotationFromLink",

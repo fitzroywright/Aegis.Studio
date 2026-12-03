@@ -52,6 +52,19 @@ public static class PublicV1Endpoints
         });
         group.MapGet("/bookings/{reference:guid}", async (Guid reference, HttpContext context) =>
             Results.Ok(store.Booking(await security.Integration(context, "bookings.read", []), reference)));
+        group.MapGet("/gallery-downloads/{publication:guid}/{client:guid}", async
+            (Guid publication, Guid client, Guid? version, HttpContext context) =>
+        {
+            if (!app.Configuration.GetValue<bool>("PublicSite:CustomerDownloadsEnabled") ||
+                ExternalIntegrationIsolation.Enabled(app.Configuration))
+                throw new PublicApiException(404, "gallery_unavailable", "Gallery downloads are unavailable.");
+            string integration = await security.Integration(context, "gallery.downloads.authorize", []);
+            using var connection = db.OpenConnection();
+            using var transaction = connection.BeginTransaction(System.Data.IsolationLevel.RepeatableRead);
+            PublicV1Store.AuthorizeReferenceDownload(connection, transaction, publication, client, version, integration);
+            transaction.Commit();
+            return Results.Ok(new { authorized = true });
+        });
         group.MapGet("/galleries/{reference:guid}", (Guid reference, HttpContext context) =>
         {
             RequireGallery(portal, context, reference);
@@ -153,7 +166,7 @@ public static class PublicV1Endpoints
     }
     private static IResult Error(HttpContext context, int status, string code, string message)
         => Results.Json(new PublicV1Error(code, message, context.TraceIdentifier), statusCode: status);
-    private static async Task<byte[]> Body(HttpContext context)
+    internal static async Task<byte[]> Body(HttpContext context)
     {
         if (!context.Request.HasJsonContentType()) throw new PublicApiException(415, "json_required", "Content-Type application/json is required.");
         using var buffer = new MemoryStream();

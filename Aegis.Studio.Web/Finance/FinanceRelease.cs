@@ -47,11 +47,11 @@ public static class FinanceReleaseStore
             )
             select exists(select 1 from invoices where currency<>'JMD'),greatest(0,
               coalesce((select sum(case when lower(kind) in ('charge','adjustment','discount') then amount
-                when lower(kind) in ('payment','deposit','refund','reversal') then -amount else 0 end)
+                when lower(kind) in ('payment','paymentconfirmation','deposit','refund','reversal') then -amount else 0 end)
                 from studio_financial_events where job_id=$1),0),
               coalesce((select sum(total_amount) from invoices),0)-coalesce((select sum(e.amount)
                 from studio_financial_events e join linked_jobs j on j.id=e.job_id
-                where lower(e.kind) in ('payment','deposit','refund','reversal')),0))
+                where lower(e.kind) in ('payment','paymentconfirmation','deposit','refund','reversal')),0))
             """, job);
         using var r=q.ExecuteReader();r.Read();
         if(r.GetBoolean(0))throw new ArgumentException("Resolve the non-JMD invoice before final release.");

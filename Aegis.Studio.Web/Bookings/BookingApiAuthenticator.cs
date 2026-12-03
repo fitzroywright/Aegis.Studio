@@ -78,7 +78,7 @@ public sealed class BookingApiAuthenticator
             return false;
         }
 
-        return TryConsumeNonce(clientId, nonce);
+        return TryConsumeNonce(database, clientId, nonce);
     }
 
     public BookingApiSecurityStatus GetStatus()
@@ -109,7 +109,7 @@ public sealed class BookingApiAuthenticator
 
     private static string SecretNameFor(string clientId) => $"BookingApi:Clients:{clientId}:Secret";
 
-    private bool TryConsumeNonce(string clientId, string nonce)
+    internal static bool TryConsumeNonce(StudioDatabase database, string clientId, string nonce)
     {
         if (string.IsNullOrWhiteSpace(nonce) || nonce.Length > 200)
         {

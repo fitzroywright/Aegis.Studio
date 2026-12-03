@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Aegis.Studio.Web.Persistence;
-using Aegis.Studio.Web.Workflow;
+using Aegis.Studio.Web.Bookings;
 using Common.Secrets;
 
 namespace Aegis.Studio.Web.PublicApi;
@@ -41,8 +41,7 @@ public sealed class PublicV1Security(IConfiguration configuration, ISecretProvid
         if (seconds < DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 300 || seconds > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 300) Deny();
         string? secret = await secrets.GetAsync($"BookingApi:Clients:{client}:Secret", context.RequestAborted);
         if (string.IsNullOrEmpty(secret) || !PublicV1Signing.Verify(secret, PublicV1Signing.Canonical(context.Request.Method, context.Request.Path.Value + context.Request.QueryString.Value, timestamp, nonce, body, context.Request.Headers["Idempotency-Key"].ToString()), signature)) Deny();
-        using var c = database.OpenConnection();
-        if (WorkflowStore.Scalar(c, null, "insert into studio_booking_api_nonces(client_id,nonce,used_at_utc) values($1,$2,now()) on conflict do nothing returning nonce", "v1:" + client, nonce) is null)
+        if (!BookingApiAuthenticator.TryConsumeNonce(database, "v1:" + client, nonce))
             throw new PublicApiException(401, "replayed_signature", "Use a fresh nonce and signature for every attempt, including retries.");
         return client;
     }

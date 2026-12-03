@@ -49,11 +49,39 @@ export function createServer(env = process.env) {
       return env.NODE_ENV!=='production'&&['localhost','127.0.0.1','[::1]'].includes(host)?host:null;
     }catch{return null;}
   }
-  const quotationApi = env.STUDIO_QUOTATION_API_ORIGIN ? new URL(env.STUDIO_QUOTATION_API_ORIGIN) : null;
-  if (quotationApi && (quotationApi.pathname !== '/' || quotationApi.username || quotationApi.password ||
-      quotationApi.search || quotationApi.hash || (quotationApi.protocol !== 'https:' &&
-      (env.NODE_ENV === 'production' || !['localhost','127.0.0.1','[::1]'].includes(quotationApi.hostname)))))
-    throw new Error('STUDIO_QUOTATION_API_ORIGIN must be an HTTPS origin.');
+  function studioOrigin(name) {
+    if (!env[name]) return null;
+    const origin = new URL(env[name]);
+    if (origin.pathname !== '/' || origin.username || origin.password || origin.search || origin.hash ||
+        (origin.protocol !== 'https:' && (origin.protocol !== 'http:' || env.NODE_ENV === 'production' ||
+        !['localhost','127.0.0.1','[::1]'].includes(origin.hostname))))
+      throw new Error(name + ' must be an HTTPS origin.');
+    return origin;
+  }
+  const quotationApi = studioOrigin('STUDIO_QUOTATION_API_ORIGIN');
+  const galleryApi = studioOrigin('STUDIO_GALLERY_API_ORIGIN');
+  const galleryIntegration = env.STUDIO_GALLERY_API_CLIENT || '';
+  const gallerySecret = env.STUDIO_GALLERY_API_SECRET || '';
+  if (galleryApi && (!/^[A-Za-z0-9_-]{1,100}$/.test(galleryIntegration) || gallerySecret.length < 32))
+    throw new Error('Configure a scoped Studio gallery credential with a secret of at least 32 characters.');
+
+  async function authorizeDownload(publication, client, version) {
+    if (!galleryApi) return false;
+    const target = new URL('/api/public/v1/gallery-downloads/' + publication + '/' + client, galleryApi);
+    if (version) target.searchParams.set('version', version);
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const nonce = randomUUID();
+    const signature = sign(gallerySecret, 'GET', target.pathname + target.search, timestamp, nonce, Buffer.alloc(0));
+    const response = await fetch(target, {
+      headers: {'X-Studio-Client':galleryIntegration, 'X-Studio-Timestamp':timestamp,
+        'X-Studio-Nonce':nonce, 'X-Studio-Signature':signature},
+      redirect:'error', signal:AbortSignal.timeout(5000)
+    });
+    if (response.status === 403 || response.status === 404) return false;
+    if (!response.ok) throw new Error('Studio gallery authorization is unavailable.');
+    return (await response.json()).authorized === true;
+  }
+
   const intake=createIntakeApi(env,readBody,json);
   const clientAuth=new ClientAuthentication(env,intake.store);
   // Never enable authenticated client viewing in production without protected previews.
@@ -159,13 +187,33 @@ export function createServer(env = process.env) {
         if(!galleryIsAvailable(gallery)){json(res,404,{message:'Gallery is unavailable.'});return;}
         if(galleryPage&&req.method==='GET'){
           const selected=new Set(intake.store.db.prepare('SELECT id FROM selections WHERE gallery_id=? AND selected=1').all(galleryId).map(x=>x.id));
-          json(res,200,{reference:galleryId,publicationId:galleryId,title:gallery.title,expiresAt:gallery.expiresAt??null,finalDeliveryAvailable:false,
+          const finalDeliveryAvailable=await authorizeDownload(galleryId,user.clientId).catch(()=>false);
+          json(res,200,{reference:galleryId,publicationId:galleryId,title:gallery.title,expiresAt:gallery.expiresAt??null,finalDeliveryAvailable,
             items:gallery.items.map(x=>({...x,selected:selected.has(x.versionId)})),nextCursor:null});return;
         }
         if(galleryItem&&req.method==='GET'){
-          // Original media must never be available using a client session.
-          if(galleryItem[3]==='download'){json(res,403,{message:'Original files require privileged integration authorization.'});return;}
-          if(!gallery.items.some(x=>x.versionId===galleryItem[2])){json(res,404,{message:'Photograph not found.'});return;}
+          const version=galleryItem[2];
+          if(!gallery.items.some(x=>x.versionId===version)){json(res,404,{message:'Photograph not found.'});return;}
+          if(galleryItem[3]==='download'){
+            let authorized;
+            try { authorized=await authorizeDownload(galleryId,user.clientId,version); }
+            catch { json(res,503,{message:'Download authorization is temporarily unavailable. Try again shortly.'});return; }
+            if(!authorized){json(res,403,{message:'This photograph is not available for download.'});return;}
+            const latest=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
+            if(!latest || latest.client_id!==user.clientId || clientAuth.current(req)?.clientId!==user.clientId ||
+                !galleryIsAvailable(JSON.parse(latest.payload))){
+              json(res,404,{message:'Gallery is unavailable.'});return;
+            }
+            const legacy=intake.store.db.prepare('SELECT content,type FROM media WHERE gallery_id=? AND id=?').get(galleryId,version);
+            const original=await intake.mediaStorage.get(galleryId,version,'original')||legacy;
+            if(!original||(!original.stream&&!original.content?.length)){
+              json(res,503,{message:'The original photograph is temporarily unavailable.'});return;
+            }
+            res.writeHead(200,{'Content-Type':original.type,'Cache-Control':'private, no-store',
+              'X-Content-Type-Options':'nosniff','Content-Disposition':'attachment'});
+            if(original.stream)await pipeline(original.stream,res);else res.end(original.content);
+            return;
+          }
           const legacy=intake.store.db.prepare('SELECT content,type FROM gallery_previews WHERE gallery_id=? AND id=?').get(galleryId,galleryItem[2]);
           const preview=await intake.mediaStorage.get(galleryId,galleryItem[2],'preview')||legacy;
           if(!preview||(!preview.stream&&!preview.content?.length)){json(res,503,{message:'Protected preview is not ready.'});return;}

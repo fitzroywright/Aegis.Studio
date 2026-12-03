@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Aegis.Studio.Web.Intake;
+using Aegis.Studio.Web.PublicApi;
+using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Workflow;
 using Common.Storage;
 using Microsoft.Extensions.Configuration;
@@ -18,6 +20,37 @@ public sealed class ReferenceGallerySyncTests
         ["PublicSite:BaseUrl"]="https://reference.example.test/",
         ["PublicSite:IntegrationToken"]="test-only-scoped-key-at-least-32-characters"
     }).Build();
+
+    [StudioPostgresFact]
+    public void DownloadRequiresTheCurrentPublishedVersionClientAndFinancialRelease()
+    {
+        using var f = new GalleryFixture();
+        new StudioAccountsStore(f.Context.Database).EnsureSchema();
+        f.Export("Published");
+        f.Sql("insert into studio_financial_events(id,job_id,kind,amount,created_at_utc) values(gen_random_uuid(),$1,'Charge',1000,now())", f.Context.Job);
+
+        void Authorize(Guid client, Guid? version)
+        {
+            using var connection = f.Context.Database.OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            PublicV1Store.AuthorizeReferenceDownload(connection, transaction, f.Publication, client, version, "reference-test");
+            transaction.Commit();
+        }
+
+        Assert.Equal(404, Assert.Throws<PublicApiException>(() => Authorize(Guid.NewGuid(), f.Version)).Status);
+        Assert.Equal(404, Assert.Throws<PublicApiException>(() => Authorize(f.Client, Guid.NewGuid())).Status);
+        Assert.Equal(403, Assert.Throws<PublicApiException>(() => Authorize(f.Client, f.Version)).Status);
+        f.Sql("insert into studio_financial_events(id,job_id,kind,amount,created_at_utc) values(gen_random_uuid(),$1,'Payment',1000,now())", f.Context.Job);
+
+        Authorize(f.Client, null);
+        Authorize(f.Client, f.Version);
+        Assert.Equal(1L, f.Scalar("select count(*) from studio_operational_audit where action='ClientFinalDownloadAuthorized'"));
+
+        f.Sql("insert into studio_financial_events(id,job_id,kind,amount,created_at_utc) values(gen_random_uuid(),$1,'Refund',-100,now())", f.Context.Job);
+        Assert.Equal(403, Assert.Throws<PublicApiException>(() => Authorize(f.Client, f.Version)).Status);
+        f.Sql("update studio_gallery_exports set state='Revoked' where publication_id=$1", f.Publication);
+        Assert.Equal(404, Assert.Throws<PublicApiException>(() => Authorize(f.Client, f.Version)).Status);
+    }
 
     [StudioPostgresFact]
     public async Task FailedUploadsAndTimeoutsPersistAndResumeWithoutDuplicateReviewConversations()

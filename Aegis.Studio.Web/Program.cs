@@ -713,18 +713,7 @@ app.MapPut("/api/bookings/{id:guid}/status", (Guid id, UpdateBookingStatusReques
 {
     if (store.Get(id) is null) return Results.NotFound(); Booking booking = store.UpdateStatus(id, request.Status); notifications.PublishToAll("BookingChanged", $"Booking status: {booking.SessionType}", $"Booking for {booking.ClientName} is now {booking.Status}.", "Booking", id.ToString("D")); return Results.Ok(booking);
 });
-app.MapPost("/api/bookings/{id:guid}/payment-confirmations", (Guid id, RecordPaymentConfirmationRequest request, HttpContext context, BookingStore store, BookingApiAuthenticator security, NotificationService notifications) =>
-{
-    if (!security.IsAuthorized(context)) return Results.Unauthorized();
-    Booking? booking = store.Get(id); if (booking is null) return Results.NotFound();
-    if (request.Amount <= 0 || string.IsNullOrWhiteSpace(request.Currency) || string.IsNullOrWhiteSpace(request.Reference) || string.IsNullOrWhiteSpace(request.Provider)) return Results.BadRequest(new { error = "Positive amount, currency, payment reference and provider are required." });
-    return RegisterEndpoints.Run(() =>
-    {
-        var payment = store.RecordPayment(id, request);
-        notifications.PublishToAll("PaymentChanged", $"Payment received: {booking.ClientName}", $"{payment.Currency} {payment.Amount:N2} via {payment.Provider}.", "Booking", id.ToString("D"));
-        return Results.Ok(payment);
-    });
-}).AllowAnonymous();
+app.MapPost("/api/bookings/{id:guid}/payment-confirmations", PublicBookingEndpoints.RecordBookingPayment).AllowAnonymous();
 
 app.MapGet("/api/jobs/{jobId:guid}/pos/sales", (Guid jobId, ClaimsPrincipal user, StudioStore studio, StudioPosStore pos, JobAccessService access) =>
 {

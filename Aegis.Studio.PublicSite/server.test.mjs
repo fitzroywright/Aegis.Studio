@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer as createHttpServer } from 'node:http';
+import { createHash, randomBytes } from 'node:crypto';
 import sharp from 'sharp';
 import { createServer, sign } from './server.mjs';
 import { IntakeStore } from './intake-store.mjs';
@@ -208,6 +209,66 @@ test('gallery access expires from first publication without deleting photographs
  assert.equal((await fetch(media+'/original',{headers})).status,404);
  assert.equal((await publish()).status,409);
  assert.equal(db.prepare('select count(*) as count from media where gallery_id=?').get(publication).count,1);
+});
+test('linked customers download only after a fresh signed Studio authorization',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'studio-download-test-'));
+ const dbPath=join(directory,'intake.sqlite'), secret=randomBytes(32).toString('hex');
+ const gallery='11111111-1111-4111-8111-111111111111',client='22222222-2222-4222-8222-222222222222',
+  version='33333333-3333-4333-8333-333333333333';
+ let authorized=false, failAuthorization=false, callCount=0, signatureValid=true;
+ const nonces=new Set();
+ const upstream=createHttpServer((req,res)=>{
+  callCount++;
+  const nonce=req.headers['x-studio-nonce'],timestamp=req.headers['x-studio-timestamp'];
+  signatureValid &&= req.headers['x-studio-client']==='reference-downloads' &&
+    req.headers['x-studio-signature']===sign(secret,'GET',req.url,timestamp,nonce,Buffer.alloc(0)) && !nonces.has(nonce);
+  nonces.add(nonce);
+  if(!signatureValid || !req.url.startsWith('/api/public/v1/gallery-downloads/'+gallery+'/'+client)){
+   res.writeHead(401).end();return;
+  }
+  if(failAuthorization){res.writeHead(503).end();return;}
+  res.writeHead(authorized?200:403,{'Content-Type':'application/json'}).end(JSON.stringify({authorized}));
+ });
+ await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>upstream.close(resolve)));
+ const origin=await fixture(t,{INTAKE_DB_PATH:dbPath,STUDIO_GALLERY_API_ORIGIN:'http://127.0.0.1:'+upstream.address().port,
+  STUDIO_GALLERY_API_CLIENT:'reference-downloads',STUDIO_GALLERY_API_SECRET:secret,
+  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'gallery-publisher',secret,scopes:['gallery:publish']}])});
+ const store=new IntakeStore(dbPath);
+ t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
+ const signedIn=(subject,clientId)=>{
+  const link=store.createClientLinkChallenge(clientId);
+  store.redeemClientLinkChallenge(link.code,'google',subject);
+  const token=randomBytes(32).toString('hex');
+  store.db.prepare('INSERT INTO client_auth_sessions VALUES(?,?,?,?,?,?)')
+   .run(createHash('sha256').update(token).digest('hex'),'google',subject,'Test client',null,Date.now()+60000);
+  return {Cookie:'bryans_client_session='+token};
+ };
+ const owner=signedIn('gallery-owner',client);
+ const other=signedIn('different-customer','44444444-4444-4444-8444-444444444444');
+ const root=origin+'/api/v1/galleries',published=root+'/'+gallery;
+ const headers={Authorization:'Bearer '+secret,'Content-Type':'application/json'};
+ assert.equal((await fetch(root,{method:'POST',headers,body:JSON.stringify({id:gallery,clientId:client,title:'Signed delivery',
+  items:[{versionId:version,fileName:'portrait.jpg'}]})})).status,200);
+ const photo=Buffer.from([255,216,255,217]);
+ assert.equal((await fetch(published+'/media/'+version,{method:'PUT',headers:{...headers,'Content-Type':'image/jpeg'},body:photo})).status,200);
+ assert.equal((await fetch(published+'/publish',{method:'POST',headers,body:'{}'})).status,200);
+ const page=origin+'/api/galleries/'+gallery;
+ const download=page+'/items/'+version+'/download';
+ assert.equal((await fetch(download)).status,401);
+ assert.equal((await fetch(download,{headers:other})).status,404);
+ assert.equal(callCount,0);
+ assert.equal((await fetch(download,{headers:owner})).status,403);
+ authorized=true;
+ assert.equal((await (await fetch(page,{headers:owner})).json()).finalDeliveryAvailable,true);
+ const response=await fetch(download,{headers:owner});
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get('cache-control'),'private, no-store');
+ assert.deepEqual(Buffer.from(await response.arrayBuffer()),photo);
+ failAuthorization=true;
+ assert.equal((await fetch(download,{headers:owner})).status,503);
+ assert.equal((await (await fetch(page,{headers:owner})).json()).finalDeliveryAvailable,false);
+ assert.ok(signatureValid);
 });
 test('production hostnames require an explicit allowlist',()=>{
  assert.throws(()=>createServer({SESSION_SECRET:'test-only-session-secret-at-least-32-chars',

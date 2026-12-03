@@ -2,6 +2,7 @@ using Aegis.Pos.Core;
 using Aegis.Studio.Web.Pos;
 using static Aegis.Studio.Web.Production.CommercialTemplateStore;
 using Aegis.Studio.Domain.Bookings;
+using Aegis.Studio.Web.Finance;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Scheduling;
@@ -103,7 +104,11 @@ public sealed class BookingStore
     }
 
     public ExternalPaymentConfirmation RecordPayment(Guid bookingId, RecordPaymentConfirmationRequest request)
+        => RecordPayment(bookingId, request, out _);
+
+    internal ExternalPaymentConfirmation RecordPayment(Guid bookingId, RecordPaymentConfirmationRequest request, out bool posted)
     {
+        posted = false;
         AccountingStore.ValidateAmount(request.Amount);
         var provider = AccountingStore.RequiredText(request.Provider, "Provider", 100);
         var reference = AccountingStore.RequiredText(request.Reference, "Reference", 200);
@@ -130,6 +135,12 @@ public sealed class BookingStore
             }
         }
 
+        using var job = Command(c, tx, "select status from studio_jobs where id=$1 for update", booking.JobId);
+        if (job.ExecuteScalar() is not string status || status is "Cancelled" or "Archived")
+            throw new InvalidOperationException("This job is no longer eligible for payment.");
+        if (request.Amount > FinanceReleaseStore.Balance(c, tx, booking.JobId))
+            throw new InvalidOperationException("The confirmation exceeds the remaining recorded booking balance.");
+
         var payment = new ExternalPaymentConfirmation(Guid.NewGuid())
         {
             BookingId = bookingId, Amount = request.Amount, Currency = "JMD", Reference = reference, Provider = provider,
@@ -150,6 +161,7 @@ public sealed class BookingStore
         AccountingStore.PostEntry(c, tx, payment.Id, null, payment.Id, booking.JobId, "Settlement",
             AccountingStore.ExternalTender(provider), payment.Amount, actor, note, reference);
         tx.Commit();
+        posted = true;
         return payment;
     }
     public IReadOnlyList<ExternalPaymentConfirmation> GetPayments(Guid bookingId)

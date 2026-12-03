@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text;
 using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.Bookings;
 using Aegis.Studio.Web.PublicApi;
 using Common.Secrets;
 using Microsoft.AspNetCore.Http;
@@ -26,6 +27,57 @@ public sealed class PublicV1SecurityTests
         error=await Assert.ThrowsAsync<PublicApiException>(()=>security.Integration(context,"bookings.read",[]));
         Assert.Equal(403,error.Status);
     }
+    [StudioPostgresFact]
+    public async Task DepositConfirmationRequiresSignedBodyScopeAndMatchingProvider()
+    {
+        using var fixture = new IntegratedWorkflowTests.WorkflowContext();
+        var bookings = new Aegis.Studio.Web.FrontDesk.FrontDeskBookingRequestStore(fixture.Database);
+        var booking = bookings.Create(new(fixture.Workspace, "Pilot Client", "client@example.test", "Portrait",
+            DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)), 50m, "JMD", null), "cashier");
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["BookingApi:Clients:website:V1Scopes:0"] = "payments.confirm",
+            ["BookingApi:Clients:website:VerifiedPaymentProvider"] = "ExampleCardGateway"
+        }).Build();
+        const string original = """{"amount":30,"currency":"JMD","provider":"ExampleCardGateway","reference":"test-reference"}""";
+        const string otherProvider = """{"amount":30,"currency":"JMD","provider":"AnotherGateway","reference":"test-reference"}""";
+        const string excess = """{"amount":30,"currency":"JMD","provider":"ExampleCardGateway","reference":"second-reference"}""";
+
+        async Task<int?> Submit(string body, string? signed)
+        {
+            var context = new DefaultHttpContext
+            {
+                User = new(new ClaimsIdentity([new Claim(ClaimTypes.Name,"administrator"),
+                    new Claim(ClaimTypes.Role,"Administrator")],"cookie"))
+            };
+            var request = context.Request;
+            request.Method = "POST";
+            request.Path = $"/api/public/booking-requests/{booking.Id:D}/payment-confirmations";
+            request.ContentType = "application/json";
+            request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+            if (signed is not null)
+            {
+                var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+                var nonce = Guid.NewGuid().ToString("N");
+                request.Headers["X-Studio-Client"] = "website";
+                request.Headers["X-Studio-Timestamp"] = timestamp;
+                request.Headers["X-Studio-Nonce"] = nonce;
+                request.Headers["X-Studio-Signature"] = PublicV1Signing.Sign("test-secret",
+                    PublicV1Signing.Canonical(request.Method, request.Path, timestamp, nonce, Encoding.UTF8.GetBytes(signed), ""));
+            }
+            var result = await PublicBookingEndpoints.RecordDeposit(booking.Id, context, configuration, new TestSecrets(), fixture.Database);
+            return Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode;
+        }
+
+        Assert.Equal(401, await Submit(original, null));
+        Assert.Equal(401, await Submit(otherProvider, original));
+        Assert.Equal(403, await Submit(otherProvider, otherProvider));
+        Assert.Equal(200, await Submit(original, original));
+        Assert.Equal(200, await Submit(original, original));
+        Assert.Equal(400, await Submit(excess, excess));
+        Assert.Equal(30m, bookings.Get(booking.Id)!.RecordedDeposit);
+    }
+
     [Fact]
     public void WebhookRetriesUseFreshTimestampButStableEventIdentity()
     {
