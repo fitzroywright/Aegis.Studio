@@ -90,7 +90,7 @@ public static class PricingEndpoints
         });
         finance.MapPost("/discount-approvals/{id:guid}/approve", (Guid id, ClaimsPrincipal user, StudioDatabase db,
             StudioPosStore pos, JobAccessService access) => CanApprove(user, db, pos, access, id)
-                ? Run(() => Results.Ok(pos.ApproveDiscount(id, WorkflowStore.Name(user), RegisterEndpoints.CanManage(user, db))))
+                ? Run(() => Results.Ok(pos.ApproveDiscount(id, WorkflowStore.Name(user), RegisterEndpoints.CanManage(user, db), user.IsInRole(StudioRoleNames.Administrator))))
                 : Results.Forbid());
     }
 

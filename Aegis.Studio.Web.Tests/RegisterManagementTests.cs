@@ -47,6 +47,25 @@ public sealed class RegisterManagementTests
     }
 
     [StudioPostgresFact]
+    public void AdministratorCanApproveAndCloseTheirRegisterWithAnAuditRecord()
+    {
+        using var context = new IntegratedWorkflowTests.WorkflowContext();
+        var accounting = context.Accounting;
+        const string actor = "studio.admin";
+        var session = context.OpenRegister("Counter", actor, 100m);
+        accounting.SubmitCount(session.Id, new(96m, "Cash counted"), actor);
+
+        Assert.Throws<ArgumentException>(() => accounting.ApproveVariance(session.Id, actor, "", administrator: true));
+        Assert.Throws<InvalidOperationException>(() => accounting.ApproveVariance(session.Id, actor, "Manager approval"));
+        accounting.ApproveVariance(session.Id, actor, "Reviewed cash shortage", administrator: true);
+
+        Assert.Equal("Closed", accounting.CloseRegister(session.Id, actor, true).Session.Status);
+        Assert.Equal(-4m, accounting.Reconcile(session.Id).CashVariance);
+        Assert.Contains(accounting.History(session.Id, actor, true),
+            entry => entry.Kind == "VarianceApproved" && entry.Actor == actor);
+    }
+
+    [StudioPostgresFact]
     public void HandoverRequiresNamedAcceptanceAndIndependentVarianceApproval()
     {
         using var context = new IntegratedWorkflowTests.WorkflowContext();

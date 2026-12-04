@@ -216,16 +216,17 @@ public sealed partial class StudioQuoteStore
         """, quote.Id, quote.Status.ToString(), JsonSerializer.Serialize(quote, JsonOptions), quote.Current,
         quote.IssuedAt, quote.BookingId, quote.EditVersion);
 
-    public QuotationDocument ApproveCommercial(Guid id, string actor, bool manager, long version)
+    public QuotationDocument ApproveCommercial(Guid id, string actor, bool manager, long version, bool administrator = false)
     {
         using var c = db.OpenConnection();
         using var tx = c.BeginTransaction();
         var quote = ReadCommercial(c, tx, id, locked: true) ?? throw new KeyNotFoundException();
         if (quote.Status != QuotationStatus.Draft || quote.EditVersion != version || !quote.Current)
             throw new InvalidOperationException("The draft has changed.");
-        if (quote.RequiredAuthority == DiscountAuthority.Cashier || quote.CreatedBy.Equals(actor, StringComparison.OrdinalIgnoreCase) ||
-            quote.Pricing.Lines.SelectMany(l => l.Discounts).Any(d => string.Equals(d.Input.AppliedBy, actor, StringComparison.OrdinalIgnoreCase)) ||
-            (quote.RequiredAuthority == DiscountAuthority.Manager && !manager))
+        if (quote.RequiredAuthority == DiscountAuthority.Cashier ||
+            (!administrator && (quote.CreatedBy.Equals(actor, StringComparison.OrdinalIgnoreCase) ||
+                quote.Pricing.Lines.SelectMany(l => l.Discounts).Any(d => string.Equals(d.Input.AppliedBy, actor, StringComparison.OrdinalIgnoreCase)) ||
+                (quote.RequiredAuthority == DiscountAuthority.Manager && !manager))))
             throw new UnauthorizedAccessException("Choose an independent approver with the required authority.");
         if (quote.ApprovedBy is not null) return quote;
         quote = quote with

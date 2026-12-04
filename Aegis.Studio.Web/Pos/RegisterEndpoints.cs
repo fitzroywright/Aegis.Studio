@@ -32,7 +32,7 @@ public static class RegisterEndpoints
                 var all = accounting.ListRegisters(day);
                 return Results.Ok(new
                 {
-                    date = day, canManage = manager, actor,
+                    date = day, canManage = manager, isAdministrator = user.IsInRole(StudioRoleNames.Administrator), actor,
                     sessions = all.Where(s => accounting.CanReadSession(s, actor, manager)),
                     terminals = accounting.GetTerminals(),
                     activeTerminals = all.Where(s => s.ClosedAtUtc is null).Select(s => s.TerminalId)
@@ -81,21 +81,21 @@ public static class RegisterEndpoints
         group.MapPost("/{id:guid}/accept-handover", (Guid id, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
             Operate(user, db, actor => { accounting.AcceptHandover(id, actor); return Results.NoContent(); }));
         group.MapPost("/{id:guid}/approve-handover", (Guid id, RegisterDecision request, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
-            Manage(user, db, actor => { accounting.ApproveHandover(id, actor, request.Note); return Results.NoContent(); }));
+            Manage(user, db, actor => { accounting.ApproveHandover(id, actor, request.Note, user.IsInRole(StudioRoleNames.Administrator)); return Results.NoContent(); }));
         group.MapPost("/{id:guid}/cancel-handover", (Guid id, RegisterDecision request, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
             Operate(user, db, actor => { accounting.CancelHandover(id, actor, CanManage(user, db), request.Note); return Results.NoContent(); }));
         group.MapPost("/{id:guid}/count", (Guid id, CloseRegisterRequest request, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
             Operate(user, db, actor => Results.Ok(accounting.SubmitCount(id, request, actor))));
         group.MapPost("/{id:guid}/approve-variance", (Guid id, RegisterDecision request, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
-            Manage(user, db, actor => { accounting.ApproveVariance(id, actor, request.Note); return Results.NoContent(); }));
+            Manage(user, db, actor => { accounting.ApproveVariance(id, actor, request.Note, user.IsInRole(StudioRoleNames.Administrator)); return Results.NoContent(); }));
         group.MapPost("/{id:guid}/close", (Guid id, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
             Operate(user, db, actor => Results.Ok(accounting.CloseRegister(id, actor, CanManage(user, db)))));
         group.MapGet("/refunds", (ClaimsPrincipal user, StudioDatabase db, StudioPosStore pos) =>
             Operate(user, db, actor => Results.Ok(pos.ListRefunds(actor, CanManage(user, db)))));
         group.MapPost("/refunds/{id:guid}/approve", (Guid id, RegisterDecision request, ClaimsPrincipal user, StudioDatabase db, StudioPosStore pos) =>
-            Manage(user, db, actor => Results.Ok(pos.DecideRefund(id, actor, true, request.Note))));
+            Manage(user, db, actor => Results.Ok(pos.DecideRefund(id, actor, true, request.Note, user.IsInRole(StudioRoleNames.Administrator)))));
         group.MapPost("/refunds/{id:guid}/reject", (Guid id, RegisterDecision request, ClaimsPrincipal user, StudioDatabase db, StudioPosStore pos) =>
-            Manage(user, db, actor => Results.Ok(pos.DecideRefund(id, actor, false, request.Note))));
+            Manage(user, db, actor => Results.Ok(pos.DecideRefund(id, actor, false, request.Note, user.IsInRole(StudioRoleNames.Administrator)))));
         group.MapPost("/refunds/{id:guid}/execute", (Guid id, RefundExecution request, ClaimsPrincipal user, StudioDatabase db, StudioPosStore pos) =>
             Operate(user, db, actor => Results.Ok(pos.ExecuteRefund(id, actor, CanManage(user, db), request.Reference))));
         group.MapPost("/payments/{jobId:guid}/{paymentId:guid}/refunds",

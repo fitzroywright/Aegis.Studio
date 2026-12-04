@@ -44,19 +44,22 @@ public sealed partial class StudioPosStore
         return result;
     }
 
-    public SaleDiscountApproval ApproveDiscount(Guid sale, string actor, bool manager)
+    public SaleDiscountApproval ApproveDiscount(Guid sale, string actor, bool manager, bool administrator = false)
     {
         using var operation = new PosOperationLock(database, $"POS:{sale:D}");
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         var approval = ReadApproval(c, tx, sale) ?? throw new KeyNotFoundException("Discount approval request was not found.");
-        if (AccountingStore.Same(approval.AppliedBy, actor) || (approval.Level == DiscountAuthority.Manager && !manager))
+        bool isOwnDiscount = AccountingStore.Same(approval.AppliedBy, actor);
+        if (!administrator && (isOwnDiscount || (approval.Level == DiscountAuthority.Manager && !manager)))
             throw new UnauthorizedAccessException("An independent approver with the required authority must approve this discount.");
         if (approval.ApprovedBy is not null) return approval;
         using var check = Command(c, tx, "select status from studio_pos_sales where id=$1 for update", sale);
         if (check.ExecuteScalar() is not 0)
             throw new InvalidOperationException("Only a draft sale can be approved.");
-        Execute(c, tx, "update studio_discount_approvals set approved_by=$2,approved_at=now() where sale_id=$1", sale, actor);
+        Execute(c, tx, """
+            update studio_discount_approvals set approved_by=$2,approved_at=now(),administrator_override=$3 where sale_id=$1
+            """, sale, actor, administrator && isOwnDiscount);
         var result = ReadApproval(c, tx, sale)!;
         tx.Commit();
         return result;

@@ -12,4 +12,8 @@ public sealed class BookingOverrideRulesTests
     [InlineData(true," FFP\\Manager ","ffp\\manager",false)]
     public void HoldingBothRolesDoesNotPermitSelfApproval(bool operations,string requester,string actor,bool expected)
         =>Assert.Equal(expected,WorkflowRules.CanDecideBookingOverride(operations,requester,actor));
+
+    [Fact]
+    public void AdministratorCanDecideTheirOwnRequest()
+        => Assert.True(WorkflowRules.CanDecideBookingOverride(false, "studio.admin", "STUDIO.ADMIN", administrator: true));
 }

@@ -60,7 +60,7 @@ public static class QuotationEndpoints
                 var store = new StudioQuoteStore(db);
                 Scope(db, user, store.GetCommercial(id).Content);
                 var version = decision.EditVersion ?? throw new ArgumentException("Refresh and select the quotation revision.");
-                return Results.Ok(store.ApproveCommercial(id, WorkflowStore.Name(user), RegisterEndpoints.CanManage(user, db), version));
+                return Results.Ok(store.ApproveCommercial(id, WorkflowStore.Name(user), RegisterEndpoints.CanManage(user, db), version, user.IsInRole(StudioRoleNames.Administrator)));
             }));
         group.MapPost("/{id:guid}/actions/{action}", (Guid id, string action, QuotationDecision decision,
             ClaimsPrincipal user, StudioDatabase db, IConfiguration config, ScheduleStore schedule) => PricingEndpoints.Run(() =>

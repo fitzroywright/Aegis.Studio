@@ -88,6 +88,34 @@ test('manager sees approval for another cashier’s variance and posting actions
     assert.equal(w.document.querySelector('[data-action=close]'),null);
 });
 
+test('approval of the cashier’s own variance is available to the administrator only', async t => {
+    let current = {...session,status:'VarianceReview',variance:-4};
+    let isAdministrator = false;
+    const w = setup(t, (url, options) => {
+        if (url.includes('/sessions?')) return {...sessionIndex(current,'Alice',true),isAdministrator};
+        if (url.endsWith('/approve-variance')) {
+            assert.deepEqual(JSON.parse(options.body), {note:'Reviewed drawer shortage'});
+            current = {...current,status:'Counted'};
+            return null;
+        }
+        return {session:current,handover:null,reconciliation:{expectedCash:100,countedCash:96,cashVariance:-4}};
+    });
+    await w.StudioRegister.render();
+    await flush();
+    assert.equal(w.document.querySelector('[data-action=approve]'),null);
+
+    isAdministrator = true;
+    await w.StudioRegister.render();
+    await flush();
+    w.document.querySelector('[data-action=approve]').click();
+    await flush();
+    const form = w.document.querySelector('dialog form');
+    form.elements.note.value = 'Reviewed drawer shortage';
+    submit(w, form);
+    await flush();
+    assert.equal(w.document.querySelector('[data-action=close]').textContent,'Close register');
+});
+
 test('cash movement retains its operation ID and financial details across retries', async t => {
     const requests = [];
     const w = setup(t, (url, options) => {

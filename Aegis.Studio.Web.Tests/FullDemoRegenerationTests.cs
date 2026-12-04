@@ -153,6 +153,10 @@ public class FullDemoRegenerationTests
                     Assert.False(roles.HasPermission(Staff("kept.frontdesk"), CrmPermissions.View));
                     Assert.True(roles.HasPermission(Staff("demo.frontdesk"), CrmPermissions.View));
                     Assert.True(roles.HasRole(Staff("studio.admin"), StudioRoleNames.Administrator));
+                    Assert.True(roles.HasRole(Staff("studio.admin"), StudioRoleNames.FinanceManager));
+                    Assert.True(roles.HasRole(Staff("studio.admin"), StudioRoleNames.OperationsManager));
+                    Assert.True(roles.HasRole(Staff("studio.admin"), StudioRoleNames.ProductionManager));
+                    Assert.False(roles.HasRole(Staff("demo.frontdesk"), StudioRoleNames.FinanceManager));
                     Assert.True(roles.HasRole(Staff("demo.production"), StudioRoleNames.ProductionManager));
                     var access = new JobAccessService(ctx.Database);
                     foreach (var (jobNumber, status) in new[] { (202, "Preparing"), (201, "Awaiting Approval"),

@@ -221,6 +221,7 @@ test('workflow next action requires the current owner acceptance before scheduli
  const {w}=environment(t),base={stage:'Needs Photographer Assignment',owner:'owner',ownerAssignment:{assigned_to:'owner',status:'Assigned'},sessions:[]};
  assert.equal(w.StudioWorkflow.nextAction({data:base,userName:'owner',canManage:true}).label,'Accept ownership');
  assert.equal(w.StudioWorkflow.nextAction({data:base,userName:'other',canManage:true}).selector,null);
+ assert.equal(w.StudioWorkflow.nextAction({data:base,userName:'studio.admin',isAdministrator:true}).selector,'[data-wf-owner-response="accept-owner"]');
  const accepted={...base,ownerAssignment:{...base.ownerAssignment,status:'Accepted'}};
  assert.equal(w.StudioWorkflow.nextAction({data:accepted,userName:'owner',canManage:true}).label,'Assign photographer');
  assert.equal(w.StudioWorkflow.nextAction({data:{...accepted,stage:'Awaiting Scheduling'},userName:'owner',canManage:true}).label,'Schedule session');
