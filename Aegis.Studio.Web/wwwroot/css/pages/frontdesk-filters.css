@@ -251,6 +251,8 @@
 .fd-context-panel .fd-context-quick>button{min-height:32px}
 .fd-context-panel .fd-context-actions{margin:4px 0;gap:8px}
 .fd-context-panel .fd-context-actions>button{min-height:34px}
+.fd-context-panel [data-fd-message-files] a{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.fd-context-panel [data-fd-message-files] svg{flex:none}
 .fd-context-panel button:disabled{opacity:.45;cursor:not-allowed}
 .fd-context-panel .fd-enquiry-message,.fd-context-panel .fd-customer-note{font-size:12px;line-height:1.5;margin:0;padding:10px 12px;border:1px solid var(--fd-border);border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 95%,#dbe3ef);white-space:pre-wrap;overflow-wrap:anywhere}
 .fd-context-panel .fd-customer-note p{margin:0 0 8px}

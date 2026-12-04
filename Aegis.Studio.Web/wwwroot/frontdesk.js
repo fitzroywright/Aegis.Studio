@@ -385,6 +385,7 @@ function frontDeskSelectedMarkup(entry){
   return `<section class="fd-selected-request fd-context-panel" aria-label="Selected system message">
    <header class="fd-customer-heading"><div><h2>System Message</h2></div></header>
    <section class="fd-context-section"><dl class="fd-context-facts">${facts.map(([label,value,markup])=>frontDeskPanelFact(label,markup?value:esc(value||'—'))).join('')}</dl></section>
+   <div class="studio-message-files" data-fd-message-files role="group" aria-label="Attachments" hidden></div>
    <div class="fd-customer-actions fd-context-actions"><button type="button" class="primary" data-fd-system-open>View in Unified Inbox</button>
    ${message.canManage?'<button type="button" class="action" data-fd-system-manage>Manage message</button>':''}</div>
    <div role="alert" data-fd-selection-error></div></section>`;
@@ -409,7 +410,8 @@ function frontDeskSelectedMarkup(entry){
     <section class="fd-appointment-column" aria-label="Received and follow-up dates"><dl class="fd-context-facts">${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
     <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${nextMarkup}</section>
    </div></section>
-   <section class="fd-context-section"><h3>Enquiry details</h3><div class="fd-enquiry-body-layout"><p class="fd-enquiry-message">${esc(original)}</p><div class="fd-customer-actions fd-context-actions fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button></div></div></section>
+   <section class="fd-context-section"><h3>Enquiry details</h3><div class="fd-enquiry-body-layout"><p class="fd-enquiry-message">${esc(original)}</p><div class="fd-customer-actions fd-context-actions fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button></div></div>
+   <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div></section>
    ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
    <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${next?.canManage?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.'}</div></section><div role="alert" data-fd-selection-error></div></section>`;
  }
@@ -474,11 +476,39 @@ function frontDeskSelectedMarkup(entry){
  ${detail?.error?'<p role="alert">'+esc(detail.error)+'</p><button type="button" class="fd-text-action" data-fd-detail-retry>Retry details</button>':''}<div role="alert" data-fd-selection-error></div></section>`;
 
 }
+async function bindFrontDeskMessageFiles(host, entry) {
+ const key = 'message-files:' + entry.kind + ':' + entry.id;
+ let request = frontDeskDetails.get(key);
+ if (!request) {
+  const id = encodeURIComponent(entry.id);
+  request = entry.systemMessage
+   ? json('/api/messages/email/' + id + '/original').then(original => original.files)
+   : json('/api/conversations/' + id + '/attachments').then(files =>
+      files.map(file => ({fileName: file.fileName, url: '/api/attachments/' + encodeURIComponent(file.id)})));
+  frontDeskDetails.set(key, request);
+ }
+
+ try {
+  const files = await request;
+  if (!host.isConnected || frontDeskDetails.get(key) !== request) return;
+  const icon = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 11.5l-9.2 9.2a5 5 0 0 1-7.1-7.1l9.2-9.2a3.5 3.5 0 0 1 5 5l-9.2 9.2a1.5 1.5 0 0 1-2.1-2.1l8.5-8.5"/></svg>';
+  host.innerHTML = files.filter(file => file.fileName && /^\/api\/(?:message-)?attachments\/[\w-]+$/.test(file.url))
+   .map(file => `<a href="${esc(file.url)}" target="_blank" rel="noopener">${icon}<span>${esc(file.fileName)}</span></a>`).join('');
+  host.hidden = !host.firstElementChild;
+ } catch (error) {
+  if (frontDeskDetails.get(key) === request) frontDeskDetails.delete(key);
+  if (!host.isConnected || error.status === 403) return;
+  host.innerHTML = '<span role="status">Attachments unavailable.</span>';
+  host.hidden = false;
+ }
+}
 function bindFrontDeskSelection(entry){
  if(!entry)return;const host=genericView.querySelector('.fd-selected-request');if(!host)return;
  if(window.StudioNextActions&&host.querySelector('[data-fd-selected-next]'))StudioNextActions.mount(host.querySelector('[data-fd-selected-next]'),frontDeskNextRow(entry),{compact:true,showResponsibility:false,showDue:false,editHost:host.querySelector('[data-fd-due-edit]')});
  const galleries=host.querySelector('[data-fd-client-galleries]');
  if(galleries)bindFrontDeskClientGalleries(galleries,galleries.dataset.fdClientGalleries);
+ const files=host.querySelector('[data-fd-message-files]');
+ if(files)void bindFrontDeskMessageFiles(files,entry);
  const fail=error=>{if(host.isConnected)host.querySelector('[data-fd-selection-error]').textContent=error.message||String(error);};
  if(entry.systemMessage){
   const message=entry.systemMessage;
