@@ -17,6 +17,7 @@ public static class StudioRoleNames
     public const string Administrator = "Administrator";
     public const string FinanceManager = "Finance Manager";
     public const string ProductionManager = "Production Manager";
+    public const string MediaCustodian = "Media Custodian";
 }
 
 public static class StudioPermissions
@@ -127,7 +128,7 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
 
         if (EnsureRole(FinanceManagerRoleId, StudioRoleNames.FinanceManager, "Contractual credit, final delivery authorization and outstanding receivables.")) created.Add(FinanceManagerRoleId);
         if (EnsureRole(ProductionManagerRoleId, StudioRoleNames.ProductionManager, "Production dispatch and final technical approval.")) created.Add(ProductionManagerRoleId);
-        if (EnsureRole(MediaCustodianRoleId, "Media Custodian", "Authorized to soft-delete and restore Studio photographs.")) created.Add(MediaCustodianRoleId);
+        if (EnsureRole(MediaCustodianRoleId, StudioRoleNames.MediaCustodian, "Authorized to soft-delete and restore Studio photographs.")) created.Add(MediaCustodianRoleId);
         SeedPermission(MediaCustodianRoleId, StudioPermissions.DeleteMedia);
         foreach (var role in new[] { FinanceManagerRoleId, ProductionManagerRoleId })
         {
@@ -196,16 +197,22 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
 
     public bool HasRole(ClaimsPrincipal user, string role)
     {
-        if (user.IsInRole(role)) return true;
-        return GetDirectRoleKeysAsync(GetUserName(user)).GetAwaiter().GetResult()
+        bool administratorIncludesRole = role is StudioRoleNames.User or StudioRoleNames.FrontDesk
+            or StudioRoleNames.OperationsManager or StudioRoleNames.FinanceManager or StudioRoleNames.ProductionManager
+            or StudioRoleNames.MediaCustodian;
+        if (user.IsInRole(role) || (administratorIncludesRole && user.IsInRole(StudioRoleNames.Administrator))) return true;
+
+        var assignedRoles = GetDirectRoleKeysAsync(GetUserName(user)).GetAwaiter().GetResult()
             .Concat(GetRoleKeysForGroupsAsync(user.FindAll("directory_group").Select(c => c.Value).ToArray()).GetAwaiter().GetResult())
-            .Contains(role, StringComparer.OrdinalIgnoreCase);
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return assignedRoles.Contains(role) || (administratorIncludesRole && assignedRoles.Contains(StudioRoleNames.Administrator));
     }
 
     public bool HasPermission(ClaimsPrincipal user, string permission)
     {
-        string userName = GetUserName(user);
         string permissionKey = NormalizePermission(permission);
+        if (user.IsInRole(StudioRoleNames.Administrator)) return true;
+        string userName = GetUserName(user);
         string[] groups = user.FindAll("directory_group").Select(claim => claim.Value).ToArray();
         PermissionAuthorizer authorizer = new(this);
         return authorizer.CanAsync(AuthorizationSubject.Create(userName, groups), permissionKey)

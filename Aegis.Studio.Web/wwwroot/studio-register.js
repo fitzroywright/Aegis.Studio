@@ -105,10 +105,10 @@
         const dialog = studioDialog('Refund requests', grid(
             ['Requested','Transaction','Requester','Amount','Reason','Status','Decision','Actions'],
             refunds.map(row => {
-                const independent = data.canManage && !same(row.requestedBy,data.actor);
+                const canDecide = data.canManage && (data.isAdministrator || !same(row.requestedBy,data.actor));
                 const result = [];
-                if (independent && row.status === 'Pending') result.push(action('approve','Approve'));
-                if (independent && ['Pending','Approved'].includes(row.status)) result.push(action('reject','Reject'));
+                if (canDecide && row.status === 'Pending') result.push(action('approve','Approve'));
+                if (canDecide && ['Pending','Approved'].includes(row.status)) result.push(action('reject','Reject'));
                 if (row.status === 'Approved') result.push(action('execute','Execute'));
                 return '<tr data-refund="' + esc(row.id) + '">' + [
                     esc(stamp(row.requestedAtUtc)), esc(row.sourceKind + ' ' + row.sourceId), esc(row.requestedBy),
@@ -202,10 +202,10 @@
         const actions = [];
         if (canPost) actions.push(action('in','Cash in'),action('out','Cash out'),action('handover','Hand over register'),action('count','Count cash',true));
         if (handover && same(handover.incomingCashier,data.actor) && !handoverVariance) actions.push(action('accept','Accept handover',true));
-        if (handoverVariance && data.canManage && !own && !same(handover.incomingCashier,data.actor))
+        if (handoverVariance && data.canManage && (data.isAdministrator || (!own && !same(handover.incomingCashier,data.actor))))
             actions.push(action('approve-handover','Approve handover variance',true));
         if (handover && (own || data.canManage)) actions.push(action('cancel','Cancel handover'));
-        if (session.status === 'VarianceReview' && data.canManage && !own) actions.push(action('approve','Approve variance',true));
+        if (session.status === 'VarianceReview' && data.canManage && (data.isAdministrator || !own)) actions.push(action('approve','Approve variance',true));
         if (session.status === 'Counted' && (own || data.canManage)) actions.push(action('close','Close register',true));
         panel.innerHTML = '<header class="fd-customer-heading"><div><h2>' + esc(session.terminalId) + '</h2><p>' +
             esc(label(session.status)) + ' · ' + esc(session.cashierUserId) + '</p></div></header>' +

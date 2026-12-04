@@ -88,7 +88,7 @@ public sealed class CommercialFinanceTests
         var completed = pos.Complete(sale.Id, tender, "cashier");
         Assert.Equal(completed.Id, pos.Complete(sale.Id, tender, "cashier").Id);
         var next = pos.Create(null, request with { ClientRequestId = Guid.NewGuid() }, studio, "cashier", walkInLaunch: Guid.NewGuid(), allowDiscount: true);
-        pos.ApproveDiscount(next.Id, "supervisor", false);
+        Assert.Equal("cashier", pos.ApproveDiscount(next.Id, "cashier", false, administrator: true).ApprovedBy);
         Assert.Throws<InvalidOperationException>(() => pos.Complete(next.Id, tender, "cashier"));
         config.Update(config.Get().Revision, current => current with { Tax = current.Tax with { Rates = [rate with { Percent = 30 }] } }, "admin");
         var snapshot = pos.GetPricing(sale.Id)!;

@@ -23,7 +23,7 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
     public static string Name(ClaimsPrincipal user)=>user.FindFirstValue("login_name")??user.FindFirstValue(ClaimTypes.NameIdentifier)??user.Identity?.Name??throw new UnauthorizedAccessException();
     public bool IsFinance(ClaimsPrincipal u)=>new GlobalOperationalRoleStore(database).HasRole(u,StudioRoleNames.FinanceManager);
     public bool IsProductionManager(ClaimsPrincipal u)=>u.IsInRole(StudioRoleNames.Administrator)||new GlobalOperationalRoleStore(database).HasRole(u,StudioRoleNames.ProductionManager);
-    public bool IsOperations(ClaimsPrincipal u)=>u.IsInRole("Operations Manager")||u.HasClaim("permission","studio.deposit.override")||new GlobalOperationalRoleStore(database).GetDirectRoleKeysAsync(Name(u)).GetAwaiter().GetResult().Contains("Operations Manager");
+    public bool IsOperations(ClaimsPrincipal u)=>u.HasClaim("permission","studio.deposit.override")||new GlobalOperationalRoleStore(database).HasRole(u,StudioRoleNames.OperationsManager);
     public bool IsFrontDesk(ClaimsPrincipal u)=>u.IsInRole("Administrator")||IsOperations(u)||new GlobalOperationalRoleStore(database).HasRole(u,StudioRoleNames.FrontDesk);
     public bool Manager(ClaimsPrincipal u,Guid workspace)=>u.IsInRole("Administrator")||IsOperations(u)||workspaces.HasPermission(u,workspace,"ManageMembers")||workspaces.HasPermission(u,workspace,"AdminWorkspace");
     public bool CanManage(ClaimsPrincipal u,Guid job)
@@ -74,7 +74,8 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
             canDeliver = canFrontDesk || CanManage(u,job),
             data, canManage = CanManage(u, job), canReview, canFinance = IsFinance(u),
             canFrontDesk, canOverride = IsOperations(u), canReopen = IsOperations(u),
-            canAssignOwner = Manager(u, workspace), userName = Name(u), bookingConfirmationBlocker
+            canAssignOwner = Manager(u, workspace), isAdministrator = u.IsInRole(StudioRoleNames.Administrator),
+            userName = Name(u), bookingConfirmationBlocker
         };
     }
     public IReadOnlyList<object> Monitor(ClaimsPrincipal u)
@@ -137,14 +138,18 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
                 string assignedOwner,ownerStatus;Guid ownerAssignment;
                 using(var q=Command(c,tx,"select a.id,a.assigned_to,a.status from studio_job_owner_assignments a join studio_jobs j on j.owner_assignment_id=a.id where j.id=$1 for update of a",job))using(var r=q.ExecuteReader())
                 {if(!r.Read())throw new ArgumentException("No current ownership assignment exists.");ownerAssignment=r.GetGuid(0);assignedOwner=r.GetString(1);ownerStatus=r.GetString(2);}
-                if(!string.Equals(owner,assignedOwner,StringComparison.OrdinalIgnoreCase)||!OwnerAssignmentRules.CanRespond(actor,assignedOwner,ownerStatus))throw new UnauthorizedAccessException("Only the assigned Job Owner may respond to this assignment.");
-                if(request.Action=="decline-owner")RequireReason(request);
+                bool respondingAsAdministrator = user.IsInRole(StudioRoleNames.Administrator) &&
+                    !string.Equals(actor, assignedOwner, StringComparison.OrdinalIgnoreCase);
+                if(!string.Equals(owner,assignedOwner,StringComparison.OrdinalIgnoreCase)||
+                    !OwnerAssignmentRules.CanRespond(actor,assignedOwner,ownerStatus,respondingAsAdministrator))
+                    throw new UnauthorizedAccessException("The current Job Owner assignment cannot be answered by this user.");
+                if(request.Action=="decline-owner"||respondingAsAdministrator)RequireReason(request);
                 Sql(c,tx,"update studio_job_owner_assignments set status=$2,response_reason=$3,responded_at_utc=now() where id=$1",ownerAssignment,request.Action=="accept-owner"?"Accepted":"Declined",request.Reason);
                 if(request.Action=="decline-owner")
                 {
                     Sql(c,tx,"update studio_jobs set job_lead=null,assigned_to=null where id=$1",job);Recalculate(c,tx,job);
                     Notify(c,tx,job,request.OperationId.ToString(),"Manager","Job Owner declined; reassignment required");
-                    if(manager)Notify(c,tx,job,request.OperationId.ToString(),"Operations Manager","Workspace Manager declined their own Job ownership; intervention required");
+                    if(manager && !respondingAsAdministrator)Notify(c,tx,job,request.OperationId.ToString(),"Operations Manager","Workspace Manager declined their own Job ownership; intervention required");
                 }
                 else Notify(c,tx,job,request.OperationId.ToString(),"Manager","Job Owner accepted responsibility");
                 break;
@@ -364,7 +369,7 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
                 string overrideRequester;
                 using(var q=Command(c,tx,"select requested_by from studio_booking_override_requests where id=$1 and job_id=$2 and status='Pending' for update",request.AssignmentRequestId,job))
                 {overrideRequester=q.ExecuteScalar() as string??throw new ArgumentException("This override request is no longer pending.");}
-                if(!WorkflowRules.CanDecideBookingOverride(IsOperations(user),overrideRequester,actor))throw new UnauthorizedAccessException("The requester cannot approve or reject their own override.");
+                if(!WorkflowRules.CanDecideBookingOverride(true,overrideRequester,actor,user.IsInRole(StudioRoleNames.Administrator)))throw new UnauthorizedAccessException("The requester cannot approve or reject their own override.");
                 Sql(c,tx,"update studio_booking_override_requests set status=$2,decided_by=$3,decision_reason=$4,decided_at_utc=now() where id=$1",request.AssignmentRequestId,request.Method,actor,request.Reason);
                 if(request.Method=="Approved")Sql(c,tx,"insert into studio_workflow_overrides(id,job_id,kind,actor,reason,original_requirement) select $1,$2,'Deposit',$3,$4,coalesce((select (payload->>'requiredDeposit')::numeric from studio_frontdesk_requests where job_id=$2 limit 1),0)",request.AssignmentRequestId,job,actor,request.Reason);
                 Notify(c,tx,job,request.OperationId.ToString(),"Front Desk","Booking override "+request.Method);break;

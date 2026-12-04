@@ -91,14 +91,14 @@ public sealed partial class StudioPosStore
         return result;
     }
 
-    public RegisterRefund DecideRefund(Guid id, string actor, bool approve, string note)
+    public RegisterRefund DecideRefund(Guid id, string actor, bool approve, string note, bool administrator = false)
     {
         note = AccountingStore.RequiredText(note, "Decision note", 500);
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         AccountingStore.LockRegister(c, tx);
         var request = ReadRefund(c, tx, id) ?? throw new KeyNotFoundException("Refund request was not found.");
-        if (AccountingStore.Same(request.RequestedBy, actor)) throw new UnauthorizedAccessException("A separate manager must review this request.");
+        if (!administrator && AccountingStore.Same(request.RequestedBy, actor)) throw new UnauthorizedAccessException("A separate manager must review this request.");
         if (request.Status != "Pending" && (approve || request.Status != "Approved"))
             throw new InvalidOperationException("This refund has already been resolved.");
         Execute(c, tx, """

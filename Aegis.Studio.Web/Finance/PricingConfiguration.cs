@@ -154,9 +154,19 @@ public sealed class PricingConfigurationStore(StudioDatabase database)
                 applied_by text not null,
                 required_level integer not null check(required_level in (1,2)),
                 approved_by text,
-                approved_at timestamptz,
-                check(approved_by is null or lower(approved_by) <> lower(applied_by))
+                approved_at timestamptz
             );
+            alter table studio_discount_approvals add column if not exists administrator_override boolean not null default false;
+            alter table studio_discount_approvals drop constraint if exists studio_discount_approvals_check;
+            do $$
+            begin
+                if not exists (select 1 from pg_constraint
+                    where conrelid='studio_discount_approvals'::regclass and conname='studio_discount_approval_actor_check') then
+                    alter table studio_discount_approvals add constraint studio_discount_approval_actor_check
+                        check(approved_by is null or lower(approved_by) <> lower(applied_by) or administrator_override);
+                end if;
+            end;
+            $$;
             """);
         Execute(c, tx, """
             insert into studio_pricing_configuration(singleton,revision,configuration,updated_by)

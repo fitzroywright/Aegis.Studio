@@ -32,14 +32,20 @@
   const result=await send(`/api/jobs/${jobId}/connected-workflow`,{method:'POST',headers:{'Content-Type':'application/json'},body:holder.__workflowCommand.body});
   delete holder.__workflowCommand;root.dispatchEvent(new CustomEvent('studio-workflow-changed',{detail:{jobId}}));return result;
  }
+ const sameUser=(first,second)=>Boolean(first&&second&&String(first).toLowerCase()===String(second).toLowerCase());
+ const canRespondToOwner=(view,statuses)=>{
+  const {owner,ownerAssignment}=view.data||{};
+  return sameUser(owner,ownerAssignment?.assigned_to)&&statuses.includes(ownerAssignment.status)&&
+   (view.isAdministrator||sameUser(ownerAssignment.assigned_to,view.userName));
+ };
  const productionTask=kind=>['Cull','Edit','Retouch','Proof','Print','QC','Production','Export','FileIngest','Backup','Archive'].includes(kind);
  const canReportTask=(view,task)=>Boolean(view.canReview||String(task.assignedTo||'').toLowerCase()===String(view.userName||'').toLowerCase()||(view.canManage&&!productionTask(task.activityType)));
  function nextAction(view){
   const d=view.data||{},active=!['Completed','Cancelled'].includes(d.stage);
   if(!active)return {label:'Review workflow',selector:null};
   if(d.blockedReason)return {label:view.canManage?'Resolve blocker':'Job blocked',selector:view.canManage?'[data-wf-block]':null};
-  const a=d.ownerAssignment,own=a&&String(d.owner||'').toLowerCase()===String(a.assigned_to||'').toLowerCase()&&String(a.assigned_to||'').toLowerCase()===String(view.userName||'').toLowerCase();
-  if(a?.status==='Assigned')return own?{label:'Accept ownership',selector:'[data-wf-owner-response="accept-owner"]'}:{label:'Awaiting owner acceptance',selector:null};
+  const a=d.ownerAssignment;
+  if(a?.status==='Assigned')return canRespondToOwner(view,['Assigned'])?{label:'Accept ownership',selector:'[data-wf-owner-response="accept-owner"]'}:{label:'Awaiting owner acceptance',selector:null};
   if(d.stage==='Pending')return {label:'Confirm booking',selector:view.canFrontDesk?'[data-wf-action="confirm"]':null};
   if(!['Active Production','Awaiting Approval','Ready for Delivery','Delivered','Awaiting Production Review'].includes(d.stage)&&(!d.owner||!a||['Declined','Superseded'].includes(a.status)))return {label:'Assign owner',selector:view.canAssignOwner?'[data-wf-owner]':null};
   if(d.stage==='Needs Photographer Assignment')return {label:'Assign photographer',selector:view.canManage&&a.status==='Accepted'?'[data-wf-session]':null};
@@ -71,7 +77,11 @@
   if(data.stage==='Changes Requested')available=data.correctionKind==='Production'?(review?[['resume-production','Resume production']]:[]):managed?[['submit-source','Resubmit corrected source media']]:[];
   const active=!['Completed','Cancelled'].includes(data.stage);
   const next=nextAction(view),ownerStatus=data.ownerAssignment?.status||'Unassigned';
-  const ownAssignment=active&&data.ownerAssignment&&String(data.owner||'').toLowerCase()===String(data.ownerAssignment.assigned_to).toLowerCase()&&String(data.ownerAssignment.assigned_to).toLowerCase()===String(view.userName).toLowerCase()&&['Assigned','Accepted'].includes(ownerStatus);
+  const canRespond=active&&canRespondToOwner(view,['Assigned','Accepted']);
+  const respondingAsAdministrator=canRespond&&!sameUser(data.owner,view.userName);
+  const pendingOverride=(data.bookingOverrides||[]).find(r=>r.status==='Pending');
+  const canDecideOverride=data.stage==='Pending'&&view.canOverride&&pendingOverride&&
+   (view.isAdministrator||!sameUser(pendingOverride.requested_by,view.userName));
   const canSchedule=managed&&ownerStatus==='Accepted'&&['Needs Assignment','Needs Photographer Assignment','Awaiting Scheduling','Scheduled'].includes(data.stage);
   const button=(attribute,label)=>`<button type="button" class="action" ${attribute}>${esc(label)}</button>`;
   const explanation=ownerStatus==='Assigned'?`Waiting for ${data.owner||'the assigned owner'} to accept responsibility.`:data.stage==='Pending'?'Confirm after the deposit requirement or an approved override is satisfied.':!data.owner||['Unassigned','Declined','Superseded'].includes(ownerStatus)?'Assign a Job Owner to move this job forward.':data.stage==='Needs Photographer Assignment'?'Choose the photography crew for this job.':data.stage==='Awaiting Scheduling'?'Set the session time and location.':['Scheduled','Photography In Progress'].includes(data.stage)?'Record attendance and progress for the assigned photography crew.':active?'Review the current work before advancing the job.':'This job is '+data.stage.toLowerCase()+'.';
@@ -79,16 +89,17 @@
    <button type="button" class="action" data-wf-reminders>Client reminders</button><header class="workflow-heading"><span class="studio-status-pill">${esc(data.stage)}</span><small data-wf-clock data-start="${esc(data.enteredAt||'')}">Timing unavailable</small></header>
    ${data.blockedReason?`<div class="workflow-blocker" role="status"><strong>Blocked</strong><span>${esc(data.blockedReason)}</span></div>`:''}
    <div class="workflow-next"><div><small>Next step</small><h3 data-wf-next-title>${esc(next.label)}</h3><p>${esc(explanation)}</p></div><div data-wf-next-action></div></div>
-   <article class="workflow-owner"><div><small>Job Owner</small><strong>${esc(data.owner||'Unassigned')}</strong><span>${esc(ownerStatus)}</span></div><div class="workflow-actions">${ownAssignment&&ownerStatus==='Assigned'?button('data-wf-owner-response="accept-owner"','Accept ownership'):''}${view.canAssignOwner&&active?button('data-wf-owner',data.owner?'Reassign owner':'Assign owner'):''}</div></article>
+   <article class="workflow-owner"><div><small>Job Owner</small><strong>${esc(data.owner||'Unassigned')}</strong><span>${esc(ownerStatus)}</span></div><div class="workflow-actions">${canRespond&&ownerStatus==='Assigned'?button('data-wf-owner-response="accept-owner"',respondingAsAdministrator?'Accept for Job Owner':'Accept ownership'):''}${view.canAssignOwner&&active?button('data-wf-owner',data.owner?'Reassign owner':'Assign owner'):''}</div></article>
    <div class="workflow-section-heading"><h3>Photography sessions</h3>${canSchedule?button('data-wf-session=""',data.sessions.length?'Add session':'Assign photographer'):''}</div>
    <div class="workflow-sessions">${data.sessions.map(s=>`<article><header><strong>${esc(s.title)}</strong><span>${esc(s.shoot?.status||'Not scheduled')}${s.required?'':' · Waived'}</span></header><p>${s.shoot?esc(new Date(s.shoot.call_time_utc).toLocaleString())+' – '+esc(new Date(s.shoot.planned_end_utc).toLocaleString()):'Date and time to be scheduled'}</p><p class="workflow-location">${esc(s.shoot?.location||'Location to be confirmed')}</p><ul class="workflow-crew">${s.crew.map(c=>`<li><strong>${esc(c.user_name)}</strong><span>${esc(c.role)} · ${c.ready?'Material ready':c.waiver_reason?'Waived':'Media pending'}</span>${c.waiver_reason?`<small>${esc(c.waiver_reason)}</small>`:''}</li>`).join('')||'<li>No photographers assigned</li>'}</ul><div class="workflow-actions">${canSchedule&&!s.shoot?.checked_in_at_utc?button(`data-wf-session="${esc(s.id)}"`,s.shoot?'Edit crew / schedule':'Schedule session'):''}${s.shoot&&active&&(managed||s.crew.some(c=>c.user_name.toLowerCase()===view.userName.toLowerCase()))?button(`data-wf-report="${esc(s.shoot.schedule_entry_id)}"`,'Photographer update'):''}${s.crew.some(c=>c.user_name.toLowerCase()===view.userName.toLowerCase())&&['Awaiting Upload','Changes Requested'].includes(data.stage)?button(`data-wf-ready="${esc(s.id)}"`,'My material is ready'):''}${managed&&['Awaiting Upload','Changes Requested'].includes(data.stage)?button(`data-wf-upload="${esc(s.id)}"`,'Record upload batch'):''}</div>${managed&&['Awaiting Upload','Changes Requested'].includes(data.stage)?`<details><summary>Contribution options</summary>${button(`data-wf-waive="${esc(s.id)}"`,'Waive missing contribution')}</details>`:''}</article>`).join('')||`<p class="workflow-empty">No sessions yet. ${ownerStatus==='Accepted'?'Add a photographer to start planning.':'The Job Owner must accept ownership before crew and scheduling can be added.'}</p>`}</div>
    <div class="workflow-roster" data-roster-counts><div>${Object.entries(data.rosterCounts||{}).map(([state,n])=>`<span><strong>${esc(n)}</strong> ${esc(state)}</span>`).join('')}<span><strong>${(data.outstandingRoster||[]).length}</strong> outstanding</span></div>${managed&&ownerStatus==='Accepted'&&['Scheduled','Photography In Progress','Awaiting Upload'].includes(data.stage)&&(data.outstandingRoster||[]).length?button('data-wf-session="" data-wf-remainder','Reschedule remainder'):''}</div>
    <div class="workflow-secondary">
     <details data-wf-more><summary>More actions</summary><div class="workflow-actions">
-     ${ownAssignment?button('data-wf-owner-response="decline-owner"','Decline ownership'):''}
+     ${canRespond?button('data-wf-owner-response="decline-owner"',respondingAsAdministrator?'Decline for Job Owner':'Decline ownership'):''}
      ${available.map(([key,label])=>button(`data-wf-action="${key}"`,label)).join('')}
      ${managed&&["Active Production","Awaiting Approval","Ready for Delivery","Delivered"].includes(data.stage)?button('data-wf-deliverables','Deliverables'):''}
      ${managed&&active?button('data-wf-task','Create task')+button('data-wf-block',data.blockedReason?'Update / clear block':'Record a blocker'):''}
+     ${canDecideOverride?button('data-wf-override-decision="Approved"','Approve deposit override')+button('data-wf-override-decision="Rejected"','Reject deposit override'):''}
      ${view.canFrontDesk&&data.stage==='Pending'?button('data-wf-override','Request deposit override')+button('data-wf-claim','Claim booking')+button('data-wf-release','Release claim')+button('data-wf-reassign','Reassign claim'):''}
      ${(managed||view.canFrontDesk)&&active?button('data-wf-transfer','Transfer workspace')+button('data-wf-transfer-requests','Transfer approvals'):''}
      ${view.canFinance?button('data-wf-finance','Finance credit / release'):''}
@@ -123,7 +134,18 @@
   bind('[data-wf-claim]',()=>mutate({action:'claim'}));
   bind('[data-wf-release]',async()=>{const reason=await studioDialogReason('Release claim','Reason (required for supervisor override)','Release Claim',{required:false});return reason===null?undefined:mutate({action:'release-claim',reason});});
   bind('[data-wf-reassign]',async()=>{const people=await send('/api/studio-employees?assignable=true');const d=dialog('Reassign Front Desk claim',`<label>Employee<select name="person" required>${options(people)}</select></label><label>Reason<textarea name="reason" maxlength="4000" required></textarea></label>`);d.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{await mutate({action:'reassign-claim',userName:f.elements.person.value,reason:f.elements.reason.value});d.close();}catch(err){studioReportError(f.querySelector('[role=alert]'),err);}};});
-  bind('[data-wf-owner-response]',async b=>{const reason=b.dataset.wfOwnerResponse==='decline-owner'?await studioDialogReason('Decline job ownership','Reason for declining','Decline') :'';return reason===null?undefined:mutate({action:b.dataset.wfOwnerResponse,reason});});
+  bind('[data-wf-owner-response]',async b=>{
+   const action=b.dataset.wfOwnerResponse,decline=action==='decline-owner',label=decline?'Decline':'Accept';
+   const reason=respondingAsAdministrator
+    ?await studioDialogReason(label+' for '+data.owner,'Reason for acting on behalf of the Job Owner',label)
+    :decline?await studioDialogReason('Decline job ownership','Reason for declining','Decline'):'';
+   if(reason!==null)await mutate({action,reason});
+  });
+  bind('[data-wf-override-decision]',async b=>{
+   const method=b.dataset.wfOverrideDecision,label=method==='Approved'?'Approve':'Reject';
+   const reason=await studioDialogReason(label+' deposit override','Reason for decision',label);
+   if(reason!==null)await mutate({action:'decide-deposit-override',assignmentRequestId:pendingOverride.id,method,reason});
+  });
   bind('[data-wf-owner]',async()=>{
    const people=await send('/api/studio-employees?assignable=true');const d=dialog('Assign Job Owner',`<label>Owner<select name="person">${options(people,data.owner)}</select></label><label>Reason / instructions<textarea name="reason" maxlength="4000"></textarea></label>`);
    d.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;try{await mutate({action:'owner',userName:f.elements.person.value||null,reason:f.elements.reason.value});d.close();}catch(err){studioReportError(f.querySelector('[role=alert]'),err);}};

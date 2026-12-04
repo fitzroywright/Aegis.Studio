@@ -485,7 +485,7 @@ public sealed partial class AccountingStore
         tx.Commit();
     }
 
-    public void ApproveHandover(Guid id, string actor, string note)
+    public void ApproveHandover(Guid id, string actor, string note, bool administrator = false)
     {
         note = RequiredText(note, "Approval note", 500);
         using var c = database.OpenConnection();
@@ -496,9 +496,9 @@ public sealed partial class AccountingStore
                 variance_approved_at=clock_timestamp(),variance_note=$3
             where session_id=$1 and accepted_at_utc is null and cancelled_at_utc is null and variance_approved_by is null
               and counted_cash<>expected_cash
-              and lower(outgoing_cashier)<>lower($2) and lower(incoming_cashier)<>lower($2)
+              and ($4 or (lower(outgoing_cashier)<>lower($2) and lower(incoming_cashier)<>lower($2)))
             returning counted_cash-expected_cash
-            """, id, actor, note);
+            """, id, actor, note, administrator);
         if (q.ExecuteScalar() is not decimal variance)
             throw new InvalidOperationException("An independent manager must approve the pending handover variance.");
         PostEntry(c, tx, Guid.NewGuid(), id, id, null, "HandoverVarianceApproved", null, variance, actor, note, null);
@@ -543,7 +543,7 @@ public sealed partial class AccountingStore
         return snapshot;
     }
 
-    public void ApproveVariance(Guid id, string actor, string note)
+    public void ApproveVariance(Guid id, string actor, string note, bool administrator = false)
     {
         note = RequiredText(note, "Approval note", 500);
         using var c = database.OpenConnection();
@@ -552,9 +552,9 @@ public sealed partial class AccountingStore
         using var q = Command(c, tx, """
             update studio_register_sessions set status='Counted',variance_approved_by=$2,
                 variance_approved_at=clock_timestamp(),variance_note=$3
-            where id=$1 and status='VarianceReview' and closed_at_utc is null and lower(count_by)<>lower($2)
+            where id=$1 and status='VarianceReview' and closed_at_utc is null and ($4 or lower(count_by)<>lower($2))
             returning variance
-            """, id, actor, note);
+            """, id, actor, note, administrator);
         if (q.ExecuteScalar() is not decimal variance)
             throw new InvalidOperationException("An independent manager must approve the pending variance.");
         PostEntry(c, tx, Guid.NewGuid(), id, id, null, "VarianceApproved", null, variance, actor, note, null);
