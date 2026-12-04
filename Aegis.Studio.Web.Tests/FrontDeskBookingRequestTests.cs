@@ -1,6 +1,9 @@
+using System.Security.Claims;
 using Aegis.Studio.Web.Pos;
 using Aegis.Studio.Web.FrontDesk;
+using Aegis.Studio.Web.Crm;
 using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.Workflow;
 using Npgsql;
 using Xunit;
 
@@ -86,6 +89,48 @@ public sealed class FrontDeskBookingRequestTests
         var confirmed=store.GetAll().Single(x=>x.Id==other.Id);
         Assert.NotNull(confirmed.JobId);Assert.Equal(100,confirmed.RecordedDeposit);
         Assert.Equal(2,fixture.Count("studio_jobs"));Assert.Equal(4,fixture.Count("studio_financial_events"));
+    }
+
+    [StudioPostgresFact]
+    public async Task StaffCanRouteUnassignedEnquiryWhenPreparingBooking()
+    {
+        await using var fixture = await DatabaseFixture.Create();
+        using var connection = fixture.Database.OpenConnection();
+        var enquiry = Guid.NewGuid();
+        using (var workspace = new NpgsqlCommand("insert into studio_workspaces values($1,true)", connection))
+        {
+            workspace.Parameters.AddWithValue(WorkflowRules.UnassignedWorkspaceId);
+            workspace.ExecuteNonQuery();
+        }
+        using (var conversation = new NpgsqlCommand("insert into studio_conversations(id,workspace_id,channel) values($1,$2,'Email')", connection))
+        {
+            conversation.Parameters.AddWithValue(enquiry);
+            conversation.Parameters.AddWithValue(WorkflowRules.UnassignedWorkspaceId);
+            conversation.ExecuteNonQuery();
+        }
+        var request = new PendingBookingRequest(fixture.Workspace, "Morgan", "morgan@example.invalid", "Portrait",
+            DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)), 100, "JMD", null, ConversationId: enquiry);
+        var store = new FrontDeskBookingRequestStore(fixture.Database);
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "Administrator")], "Test"));
+        Assert.Throws<ArgumentException>(() => store.Create(request, "website"));
+
+        var saved = store.Create(request, "frontdesk", new CrmAccess(fixture.Database, user));
+
+        Assert.Equal(fixture.Workspace, saved.Request.WorkspaceId);
+        Assert.Equal(enquiry, saved.Request.ConversationId);
+        Assert.Equal("Email", saved.Request.Source);
+        using var persisted = new NpgsqlCommand("""
+            select c.workspace_id,j.workspace_id,r.workspace_id
+            from studio_conversations c join studio_jobs j on j.id=c.job_id
+            join studio_frontdesk_requests r on r.job_id=j.id where c.id=$1
+            """, connection);
+        persisted.Parameters.AddWithValue(enquiry);
+        using var reader = persisted.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(fixture.Workspace, reader.GetGuid(0));
+        Assert.Equal(fixture.Workspace, reader.GetGuid(1));
+        Assert.Equal(fixture.Workspace, reader.GetGuid(2));
+        Assert.False(reader.Read());
     }
 
     [StudioPostgresFact]

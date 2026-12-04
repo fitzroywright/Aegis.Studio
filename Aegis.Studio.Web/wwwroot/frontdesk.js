@@ -748,12 +748,6 @@ async function launchStudioNewBookingAction(){
             alert('You are not assigned to the Front Desk operational role.');
             return;
         }
-        const [workspaces,clients]=await Promise.all([
-            json('/api/frontdesk/workspaces'),
-            json('/api/frontdesk/clients')
-        ]);
-        frontDeskWorkspaces=Array.isArray(workspaces)?workspaces:[];
-        frontDeskClients=Array.isArray(clients)?clients:[];
         await openPendingBookingForm(null,null);
     }catch(error){
         console.error('[Studio New Booking]',error);
@@ -762,14 +756,20 @@ async function launchStudioNewBookingAction(){
 }
 window.studioLaunchNewBooking=launchStudioNewBookingAction;
 async function openPendingBookingForm(enquiry,client){
-
-
-    const jobTemplates=await json('/api/commercial/templates/Job');
+    const [workspaces,jobTemplates,products]=await Promise.all([
+        json('/api/frontdesk/workspaces'),
+        json('/api/commercial/templates/Job'),
+        json('/api/pos/catalog')
+    ]);
+    const currentWorkspace=workspaces.find(w=>w.id===enquiry?.workspaceId);
+    const needsRouting=currentWorkspace?.isUnassigned===true;
+    const workspaceChoices=workspaces.filter(w=>!enquiry||(needsRouting?!w.isUnassigned:w===currentWorkspace));
+    const workspaceOptions=workspaceChoices.map(w=>`<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
     const sources=frontDeskSources.map(source=>`<option ${source==='Staff Entry'?'selected':''}>${esc(source)}</option>`).join('');
     const dialog=frontDeskDialog('Pending booking request',`
         <p>Front Desk reviews and confirms the job after it is created.</p>
         <div class="studio-dialog-pair">
-            <label>Workspace<select name="workspace" required>${frontDeskWorkspaces.map(w=>`<option value="${w.id}" ${w.id===enquiry?.workspaceId?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>
+            <label>Workspace<select name="workspace" required>${needsRouting?'<option value="">Choose a workspace…</option>':''}${workspaceOptions}</select></label>
             ${enquiry?'':`<label>Source<select name="source">${sources}</select></label>`}
         </div>
         <label>Job template<select name="jobTemplate"><option value="">Custom Job</option>${jobTemplates.map(t=>`<option value="${t.id}">${esc(t.definition.name)}</option>`).join('')}</select></label>
@@ -788,14 +788,20 @@ async function openPendingBookingForm(enquiry,client){
         </div>
         <label>Special instructions<textarea name="notes" rows="2" maxlength="4000" placeholder="Photography requirements, accessibility needs or preferences"></textarea></label>
     `,'Create Pending Job');
-    const form=dialog.querySelector('form');if(enquiry)form.elements.workspace.disabled=true;
+    const form=dialog.querySelector('form');
+    form.elements.workspace.disabled=(!!enquiry&&!needsRouting)||workspaceChoices.length===0;
+    if(workspaceChoices.length===0){
+        form.querySelector('[type=submit]').disabled=true;
+        form.querySelector('[role=alert]').textContent=enquiry&&!needsRouting?'The enquiry’s workspace is unavailable.':'No workspaces are available for this booking.';
+    }
     if(enquiry?.id&&typeof window.openIntakeRoster==='function'){const tools=document.createElement('div');for(const [text,fn] of [['Subjects / roster',openIntakeRoster]]){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=()=>fn(enquiry.id);tools.append(b);}form.querySelector('.dialog-actions').before(tools);}
 
-    let selectedServices=null;const products=await json('/api/pos/catalog');
+    let selectedServices=null;
     form.elements.jobTemplate.onchange=()=>{const t=jobTemplates.find(t=>t.id===form.elements.jobTemplate.value);selectedServices=t?(t.definition.products||[]).map(p=>p.catalogItemId):null;form.querySelector('[data-template-preview]').disabled=!t;form.querySelector('[data-template-services]').innerHTML=t?products.filter(p=>p.isActive).map(p=>`<label><input data-service="${p.id}" type="checkbox" ${selectedServices.includes(p.id)?'checked':''}>${esc(p.name)}</label>`).join(''):'';form.querySelectorAll('[data-service]').forEach(el=>el.onchange=()=>selectedServices=[...form.querySelectorAll('[data-service]:checked')].map(x=>x.dataset.service));};
     form.querySelector('[data-template-preview]').onclick=()=>StudioGraphTemplates.preview(jobTemplates.find(t=>t.id===form.elements.jobTemplate.value).definition,products,selectedServices);
     form.onsubmit=async e=>{
         e.preventDefault();
+        if(!form.elements.workspace.value)return;
         const button=form.querySelector('[type=submit]');
         const feedback=form.querySelector('[role=alert]');
         const payload={clientId:client?.id||null,jobTemplateId:form.elements.jobTemplate.value||null,selectedServiceIds:selectedServices,workspaceId:form.elements.workspace.value,clientName:form.elements.client.value,clientEmail:form.elements.email.value,clientPhone:form.elements.phone.value||null,title:form.elements.title.value,eventDate:form.elements.date.value,requiredDeposit:Number(form.elements.deposit.value),currency:'JMD',notes:form.elements.notes.value,conversationId:enquiry?.id||null,source:enquiry?null:form.elements.source.value};

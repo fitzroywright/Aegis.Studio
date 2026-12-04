@@ -115,17 +115,25 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         return reader.Read()?Read(reader):null;
     }
 
-    public FrontDeskRequest Create(PendingBookingRequest request,string user)
+    public FrontDeskRequest Create(PendingBookingRequest request,string user,CrmAccess? staffScope=null)
     {
         FrontDeskRequestRules.Validate(request);
         request=request with{ClientName=request.ClientName.Trim(),ClientEmail=request.ClientEmail.Trim(),Title=request.Title.Trim(),Currency=request.Currency.Trim().ToUpperInvariant(),ExternalBookingId=string.IsNullOrWhiteSpace(request.ExternalBookingId)?null:request.ExternalBookingId.Trim(),SelectedServiceIds=request.SelectedServiceIds?.Distinct().Order().ToArray()};
         using var connection=database.OpenConnection();using var tx=connection.BeginTransaction();
         string intakeSource = request.Source ?? (BookingSources.Normalize(request.BookingSource) is var known && known != "Unknown" ? known : "Staff Entry");
+        Guid? enquiryWorkspace = null;
+        bool enquiryHasJob = false;
         if (request.ConversationId.HasValue)
         {
-            using var original = new NpgsqlCommand("select channel from studio_conversations where id=$1 and workspace_id=$2 for update",connection,tx);
-            original.Parameters.AddWithValue(request.ConversationId.Value);original.Parameters.AddWithValue(request.WorkspaceId);
-            intakeSource = BookingSources.Normalize(original.ExecuteScalar() as string);
+            using var original = new NpgsqlCommand("select workspace_id,channel,job_id from studio_conversations where id=$1 for update",connection,tx);
+            original.Parameters.AddWithValue(request.ConversationId.Value);
+            using var reader = original.ExecuteReader();
+            if (reader.Read())
+            {
+                enquiryWorkspace = reader.GetGuid(0);
+                intakeSource = BookingSources.Normalize(reader.IsDBNull(1) ? null : reader.GetString(1));
+                enquiryHasJob = !reader.IsDBNull(2);
+            }
         }
         request=request with { Source=intakeSource };
         if(request.ExternalBookingId is not null)
@@ -146,12 +154,16 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         if(request.ClientId.HasValue){using var client=new NpgsqlCommand("select id from studio_clients where id=$1",connection,tx);client.Parameters.AddWithValue(request.ClientId.Value);if(client.ExecuteScalar() is null)throw new ArgumentException("Client not found.");}
         if(request.ConversationId.HasValue)
         {
-            using var source=new NpgsqlCommand("select id from studio_conversations where id=$1 and workspace_id=$2 and job_id is null for update",connection,tx);
-            source.Parameters.AddWithValue(request.ConversationId.Value);source.Parameters.AddWithValue(request.WorkspaceId);
-            if(source.ExecuteScalar() is null)throw new ArgumentException("This enquiry is missing, belongs to another workspace or already has a job.");
+            if (enquiryWorkspace is not Guid currentWorkspace || enquiryHasJob)
+                throw new ArgumentException("This enquiry is missing or already has a job.");
+            staffScope?.Workspace(currentWorkspace);
+            if (currentWorkspace != request.WorkspaceId && (staffScope is null || currentWorkspace != WorkflowRules.UnassignedWorkspaceId))
+                throw new ArgumentException("This enquiry already belongs to another workspace. Refresh the enquiry and try again.");
             using var duplicate=new NpgsqlCommand("select exists(select 1 from studio_frontdesk_requests where payload->>'conversationId'=$1)",connection,tx);
             duplicate.Parameters.AddWithValue(request.ConversationId.Value.ToString("D"));
             if((bool)duplicate.ExecuteScalar()!)throw new ArgumentException("A pending booking request already exists for this enquiry.");
+            if (currentWorkspace != request.WorkspaceId)
+                Execute(connection,tx,"update studio_conversations set workspace_id=$2 where id=$1",request.ConversationId.Value,request.WorkspaceId);
         }
         var (id, _) = InsertPending(connection, tx, request, user);
         tx.Commit();return GetAll().Single(x=>x.Id==id);
@@ -627,7 +639,11 @@ public static class FrontDeskBookingRequestEndpoints
             command.Parameters.AddWithValue(scope.Workspaces);
             using var reader = command.ExecuteReader();
             var result = new List<object>();
-            while (reader.Read()) result.Add(new { id=reader.GetGuid(0), name=reader.GetString(1) });
+            while (reader.Read())
+            {
+                var id = reader.GetGuid(0);
+                result.Add(new { id, name=reader.GetString(1), isUnassigned=id == WorkflowRules.UnassignedWorkspaceId });
+            }
             return Results.Ok(result);
         });
         group.MapGet("/enquiries",(ClaimsPrincipal user,StudioDatabase db)=>
@@ -670,7 +686,7 @@ public static class FrontDeskBookingRequestEndpoints
                 scope.Workspace(request.WorkspaceId);
                 if (request.ClientId is Guid clientId) scope.Client(clientId);
                 FrontDeskRequestRules.ValidateStaffEntry(request);
-                FrontDeskRequest saved=new FrontDeskBookingRequestStore(db).Create(request,actor);
+                FrontDeskRequest saved=new FrontDeskBookingRequestStore(db).Create(request,actor,scope);
                 started.Stop();
                 logger.LogInformation("Front Desk pending booking save succeeded. TraceId={TraceId} RequestId={RequestId} JobId={JobId} WorkspaceId={WorkspaceId} ConversationId={ConversationId} EventDate={EventDate} ElapsedMs={ElapsedMs}",traceId,saved.Id,saved.JobId,request.WorkspaceId,request.ConversationId,saved.Request.EventDate,started.ElapsedMilliseconds);
                 return Results.Ok(saved);

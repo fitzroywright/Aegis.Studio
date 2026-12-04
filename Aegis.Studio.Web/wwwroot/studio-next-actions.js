@@ -103,7 +103,12 @@
    mount(host.querySelector('[data-enquiry-next]'),row);
    // Focusing the composer here prevents opening a second enquiry popup from its own action.
    host.querySelector('[data-next-activate]')?.addEventListener('click',event=>{if(row?.action.route==='reply'){event.stopImmediatePropagation();host.querySelector('textarea[name=body]')?.focus();}},true);
-   host.querySelector('[data-enquiry-prepare]').onclick=async()=>{try{dialog.close();await openPendingBookingForm({...conversation,id},row?.clientId?{id:row.clientId,displayName:conversation.contactName,email:conversation.contactAddress}:undefined);}catch(error){host.querySelector('[data-next-error]').textContent=error.message;}};
+   host.querySelector('[data-enquiry-prepare]').onclick=async()=>{
+    try{
+     await openPendingBookingForm({...conversation,id},row?.clientId?{id:row.clientId,displayName:conversation.contactName,email:conversation.contactAddress}:undefined);
+     dialog.close();
+    }catch(error){studioShowError(error);}
+   };
    if(root.StudioInquiryAssociation)await StudioInquiryAssociation.mount(host.querySelector('[data-enquiry-association]'),id,conversation,async()=>{dialog.close();changed();await openEnquiry(id);});
    const form=host.querySelector('form.studio-enquiry-reply');
    const uploaded=new Set();
