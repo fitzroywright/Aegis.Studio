@@ -649,25 +649,25 @@ public static class FrontDeskBookingRequestEndpoints
         group.MapGet("/enquiries",(ClaimsPrincipal user,StudioDatabase db)=>
         {
             if(!Allowed(user,db))return Results.Forbid();
-            using var connection=db.OpenConnection();
-            using var command=new NpgsqlCommand("""
-                select c.id,c.workspace_id,c.subject,c.contact_name,c.contact_address,c.channel,c.created_at_utc
-                from studio_conversations c
-                where c.job_id is null and not c.is_closed and (
-                    c.channel<>'Email' or not exists (
-                        select 1 from studio_inbound_email_messages e join studio_system_message_classifications s on s.message_id=e.id
-                        where e.thread_id=c.id and s.classification is not null)
-                    or exists (
-                        select 1 from studio_inbound_email_messages e left join studio_system_message_classifications s on s.message_id=e.id
-                        where e.thread_id=c.id and s.classification is null))
-                order by c.created_at_utc desc
-                """,connection);
-            using var reader=command.ExecuteReader();
-            var result=new List<object>();
-            while(reader.Read())
-                result.Add(new{id=reader.GetGuid(0),workspaceId=reader.GetGuid(1),subject=reader.GetString(2),contactName=reader.GetString(3),
-                    contactAddress=reader.GetString(4),channel=reader.GetString(5),createdAtUtc=reader.GetFieldValue<DateTimeOffset>(6)});
-            return Results.Ok(result);
+            return Results.Ok(new FrontDeskIntakeStore(db).ListEnquiries(new CrmAccess(db,user).Workspaces));
+        });
+        group.MapPut("/enquiries/{id:guid}/dismissal",(Guid id,FrontDeskEnquiryDismissal request,ClaimsPrincipal user,StudioDatabase db)=>
+        {
+            if(!Allowed(user,db))return Results.Forbid();
+            return new FrontDeskIntakeStore(db).DismissEnquiry(id,new CrmAccess(db,user).Workspaces,request.IncomingMessageCount,Name(user))
+                ? Results.NoContent()
+                : StudioError.Conflict("This enquiry changed or is no longer available to dismiss. Refresh Front Desk and check the enquiry again.", "frontdesk_enquiry_changed");
+        });
+        group.MapPut("/system-messages/{id:guid}/dismissal",(Guid id,ClaimsPrincipal user,StudioDatabase db,StudioSystemMessages messages)=>
+        {
+            if(!Allowed(user,db))return Results.Forbid();
+            return Run(() =>
+            {
+                try { messages.AssertSystemMessageView(id,user); }
+                catch(UnauthorizedAccessException) { return Results.Forbid(); }
+                new FrontDeskIntakeStore(db).DismissSystemMessage(id,Name(user));
+                return Results.NoContent();
+            });
         });
         group.MapPost("/booking-requests",(PendingBookingRequest request,ClaimsPrincipal user,StudioDatabase db,ILogger<FrontDeskBookingRequestStore> logger,HttpContext context)=>
         {

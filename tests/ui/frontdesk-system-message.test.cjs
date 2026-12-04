@@ -81,3 +81,66 @@ test('Front Desk shows enquiry attachments only when the conversation file endpo
  assert.equal(attachments.hidden,true);
  assert.equal(attachments.querySelector('a'),null);
 });
+
+test('one click dismisses system mail and eligible enquiries from the Front Desk list',async t=>{
+ const {w,fixture,render,settle}=setup(t);
+ const receivedAtUtc='2026-10-29T14:00:00Z';
+ fixture.intake=[{source:'Email',receivedAtUtc,systemMessage:{
+  id:'notice',threadId:'thread',subject:'Automatic reply',receivedAtUtc,
+  classification:{subtype:'AutomaticReply',provider:'Email',affectedRecipients:[]}
+ }}];
+ fixture.enquiries[0].canDismiss=true;
+ fixture.enquiries[0].incomingMessageCount=2;
+ fixture.custom=(url,options)=>{
+  if(url==='/api/frontdesk/system-messages/notice/dismissal'&&options.method==='PUT'){
+   fixture.intake=[];
+   return null;
+  }
+  if(url==='/api/frontdesk/enquiries/inquiry/dismissal'&&options.method==='PUT'){
+   fixture.enquiries=[];
+   return null;
+  }
+ };
+ await render();
+ const filter=w.document.querySelector('[data-fd-type]');
+ filter.value='all';
+ filter.dispatchEvent(new w.Event('change'));
+ w.document.querySelector('[data-fd-row-open="notice"]').click();
+ const dismiss=w.document.querySelector('[data-fd-dismiss-message]');
+ assert.equal(dismiss.textContent,'Dismiss from Front Desk');
+ dismiss.click();
+ dismiss.click();
+ await settle();
+ assert.equal(w.document.querySelector('[data-fd-row-open="notice"]'),null);
+ assert.equal(fixture.calls.filter(({url})=>url.endsWith('/system-messages/notice/dismissal')).length,1);
+
+ w.document.querySelector('[data-fd-row-open="inquiry"]').click();
+ await settle();
+ w.document.querySelector('[data-fd-dismiss-message]').click();
+ await settle();
+ assert.equal(w.document.querySelector('[data-fd-row-open="inquiry"]'),null);
+ const request=fixture.calls.find(({url})=>url.endsWith('/enquiries/inquiry/dismissal'));
+ assert.deepEqual(JSON.parse(request.options.body),{incomingMessageCount:2});
+ assert.equal(w.document.querySelector('[data-fd-dismiss-message]'),null);
+ await render();
+ assert.equal(w.document.querySelector('[data-fd-row-open="notice"],[data-fd-row-open="inquiry"]'),null);
+});
+
+test('an enquiry with a newer message stays in the queue when dismissal is rejected',async t=>{
+ const {w,fixture,render,settle}=setup(t);
+ fixture.enquiries[0].canDismiss=true;
+ fixture.enquiries[0].incomingMessageCount=1;
+ fixture.custom=url=>{
+  if(url==='/api/frontdesk/enquiries/inquiry/dismissal')throw Error('This enquiry changed. Refresh Front Desk.');
+ };
+ await render();
+ const filter=w.document.querySelector('[data-fd-type]');
+ filter.value='enquiries';
+ filter.dispatchEvent(new w.Event('change'));
+ await settle();
+ w.document.querySelector('[data-fd-dismiss-message]').click();
+ await settle();
+ assert.ok(w.document.querySelector('[data-fd-row-open="inquiry"]'));
+ assert.match(w.document.querySelector('[data-fd-selection-error]').textContent,/This enquiry changed/);
+ assert.equal(w.document.querySelector('[data-fd-dismiss-message]').disabled,false);
+});

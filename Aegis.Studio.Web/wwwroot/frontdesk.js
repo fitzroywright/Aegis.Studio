@@ -190,6 +190,7 @@ let frontDeskDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica'}).
 let frontDeskArrivalFilter='',frontDeskAppointmentSort='received-new';
 let frontDeskReception=[],frontDeskReceptionAvailable=false,frontDeskLoadRevision=0;
 const frontDeskDetails=new Map();
+const frontDeskDismissals=new Set();
 const frontDeskArrivalStages=[
  ['expected','Expected',null],['arrived','Arrived','arrivedAtUtc'],
  ['photographer','With Photographer','handoverAtUtc'],['photography','Photography In Progress','startedAtUtc'],
@@ -372,6 +373,7 @@ function renderFrontDesk(selectionOnly=false){
 }
 function frontDeskPanelFact(label,value){return '<div><dt>'+esc(label)+'</dt><dd>'+value+'</dd></div>';}
 function frontDeskPanelDate(value){if(!value)return 'Not assigned';const date=new Date(String(value).length===10?value+'T12:00:00-05:00':value);return Number.isFinite(+date)?esc(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Jamaica',day:'numeric',month:'short',year:'numeric'}).format(date)):'Not assigned';}
+const frontDeskDismissButton='<button type="button" class="action" data-fd-dismiss-message>Dismiss from Front Desk</button>';
 function frontDeskSelectedMarkup(entry){
  if(entry.systemMessage){
   const message=entry.systemMessage,c=message.classification;
@@ -387,7 +389,7 @@ function frontDeskSelectedMarkup(entry){
    <section class="fd-context-section"><dl class="fd-context-facts">${facts.map(([label,value,markup])=>frontDeskPanelFact(label,markup?value:esc(value||'—'))).join('')}</dl></section>
    <div class="studio-message-files" data-fd-message-files role="group" aria-label="Attachments" hidden></div>
    <div class="fd-customer-actions fd-context-actions"><button type="button" class="primary" data-fd-system-open>View in Unified Inbox</button>
-   ${message.canManage?'<button type="button" class="action" data-fd-system-manage>Manage message</button>':''}</div>
+   ${message.canManage?'<button type="button" class="action" data-fd-system-manage>Manage message</button>':''}${frontDeskDismissButton}</div>
    <div role="alert" data-fd-selection-error></div></section>`;
  }
  const next=frontDeskNextRow(entry),due=window.StudioNextActions?.due(next);
@@ -410,7 +412,7 @@ function frontDeskSelectedMarkup(entry){
     <section class="fd-appointment-column" aria-label="Received and follow-up dates"><dl class="fd-context-facts">${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
     <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${nextMarkup}</section>
    </div></section>
-   <section class="fd-context-section"><h3>Enquiry details</h3><div class="fd-enquiry-body-layout"><p class="fd-enquiry-message">${esc(original)}</p><div class="fd-customer-actions fd-context-actions fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button></div></div>
+   <section class="fd-context-section"><h3>Enquiry details</h3><div class="fd-enquiry-body-layout"><p class="fd-enquiry-message">${esc(original)}</p><div class="fd-customer-actions fd-context-actions fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button>${entry.enquiry?.canDismiss?frontDeskDismissButton:''}</div></div>
    <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div></section>
    ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
    <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${next?.canManage?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.'}</div></section><div role="alert" data-fd-selection-error></div></section>`;
@@ -502,6 +504,42 @@ async function bindFrontDeskMessageFiles(host, entry) {
   host.hidden = false;
  }
 }
+function bindFrontDeskDismissal(button, entry) {
+ const key = entry.kind + ':' + entry.id;
+ button.disabled = frontDeskDismissals.has(key);
+ button.onclick = async () => {
+  if (frontDeskDismissals.has(key)) return;
+  frontDeskDismissals.add(key);
+  button.disabled = true;
+  const collection = entry.systemMessage ? 'system-messages' : 'enquiries';
+  const options = {method:'PUT'};
+  if (!entry.systemMessage) {
+   options.headers = {'Content-Type':'application/json'};
+   options.body = JSON.stringify({incomingMessageCount:entry.enquiry.incomingMessageCount});
+  }
+  try {
+   await json('/api/frontdesk/' + collection + '/' + encodeURIComponent(entry.id) + '/dismissal', options);
+   if (document.body.dataset.studioView !== 'frontdesk') return;
+   const keepFocus = button.isConnected && frontDeskSelectedEntry === entry.id;
+   const refresh = showFrontDesk({workspaceId:frontDeskDashboardWorkspace});
+   const revision = frontDeskLoadRevision;
+   await refresh;
+   if (keepFocus && frontDeskLoadRevision === revision && document.activeElement === document.body)
+    (genericView.querySelector('[data-fd-row-open][aria-selected="true"]') || genericView.querySelector('[data-fd-type]'))?.focus();
+  } catch (error) {
+   if (document.body.dataset.studioView === 'frontdesk' && frontDeskSelectedEntry === entry.id) {
+    const status = genericView.querySelector('[data-fd-selection-error]');
+    if (status) status.textContent = error.message;
+   }
+  } finally {
+   frontDeskDismissals.delete(key);
+   if (frontDeskSelectedEntry === entry.id) {
+    const currentButton = genericView.querySelector('[data-fd-dismiss-message]');
+    if (currentButton) currentButton.disabled = false;
+   }
+  }
+ };
+}
 function bindFrontDeskSelection(entry){
  if(!entry)return;const host=genericView.querySelector('.fd-selected-request');if(!host)return;
  if(window.StudioNextActions&&host.querySelector('[data-fd-selected-next]'))StudioNextActions.mount(host.querySelector('[data-fd-selected-next]'),frontDeskNextRow(entry),{compact:true,showResponsibility:false,showDue:false,editHost:host.querySelector('[data-fd-due-edit]')});
@@ -510,6 +548,8 @@ function bindFrontDeskSelection(entry){
  const files=host.querySelector('[data-fd-message-files]');
  if(files)void bindFrontDeskMessageFiles(files,entry);
  const fail=error=>{if(host.isConnected)host.querySelector('[data-fd-selection-error]').textContent=error.message||String(error);};
+ const dismiss=host.querySelector('[data-fd-dismiss-message]');
+ if(dismiss)bindFrontDeskDismissal(dismiss,entry);
  if(entry.systemMessage){
   const message=entry.systemMessage;
   host.querySelector('[data-fd-system-open]').onclick=()=>window.openStudioInboxMessage(message.threadId,message.id,null,'SystemMessage').catch(fail);

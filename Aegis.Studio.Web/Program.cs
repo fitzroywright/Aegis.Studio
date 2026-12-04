@@ -431,6 +431,7 @@ Aegis.Studio.Web.Finance.FinanceReleaseStore.MapStudioFinance(app);
 app.MapStudioClients();
 app.MapStudioUnifiedMessaging();
 app.MapStudioEmailAssociations();
+new FrontDeskIntakeStore(app.Services.GetRequiredService<StudioDatabase>()).EnsureSchema();
 app.MapStudioFulfillment();
 Aegis.Studio.Web.Reminders.ClientReminderEndpoints.MapClientReminders(app);
 Aegis.Studio.Web.Intake.IntakeSchema.Ensure(app.Services.GetRequiredService<StudioDatabase>());
