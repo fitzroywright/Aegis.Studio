@@ -6,11 +6,12 @@ const {JSDOM}=require('jsdom');
 
 const code=fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-shell-nav.js'),'utf8');
 
-function setup(){
+function setup({admin=false}={}){
  const dom=new JSDOM('<body data-studio-view="today"><header class="topbar"></header><nav id="studioBreadcrumb"></nav><div id="studioPageTools"></div><div class="shell"><main></main></div><input id="studioSearch"></body>',{url:'https://studio.test/',runScripts:'outside-only'});
  const w=dom.window;
  const calls=[];
  w.studioNavigate=async view=>{calls.push(view);w.document.body.dataset.studioView=view;};
+ w.json=async()=>({user:{isAdministrator:admin}});
  w.fetch=async()=>({ok:true,json:async()=>[]});
  w.eval(code);
  w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
@@ -57,7 +58,7 @@ test('the compact Menu controls the shared navigation and returns focus on Escap
  const toggle=host.querySelector('.studio-navigation-toggle');
  const panel=w.document.getElementById(toggle.getAttribute('aria-controls'));
  assert.equal(panel.contains(tools),true);
- assert.equal(tools.querySelectorAll('button').length,7);
+ assert.equal(tools.children.length,3);
  assert.equal(toggle.getAttribute('aria-expanded'),'false');
  toggle.click();
  assert.equal(toggle.getAttribute('aria-expanded'),'true');
@@ -97,11 +98,11 @@ test('toolstrip routes once and remains the single navigation after page changes
 
 test('navigation buttons accept keyboard focus and direct activation',t=>{
  const {w,dom,calls}=setup();t.after(()=>dom.window.close());
- const button=w.document.querySelector('#studioNavigationTools [data-studio-side="jobs"]');
+ const button=w.document.querySelector('#studioNavigationTools [data-studio-side="frontdesk"]');
  button.focus();assert.equal(w.document.activeElement,button);
  button.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
  assert.equal(w.document.activeElement,button);
- button.click();assert.deepEqual(calls,['jobs']);
+ button.click();assert.deepEqual(calls,['frontdesk']);
  assert.equal(w.document.activeElement,button);
 });
 
@@ -115,7 +116,7 @@ test('all pages omit Page actions and the rail even with a stored collapse prefe
  }
 });
 
-test('toolstrip ends with the existing bell and avatar while their menus remain usable',async t=>{
+test('the separate status and account toolbar follows primary navigation and retains its controls',async t=>{
  const root=path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot');
  const dom=new JSDOM(fs.readFileSync(path.join(root,'index.html'),'utf8'),{url:'https://studio.test/',runScripts:'outside-only'});
  t.after(()=>dom.window.close());
@@ -127,8 +128,12 @@ test('toolstrip ends with the existing bell and avatar while their menus remain 
  w.eval(fs.readFileSync(path.join(root,'notifications.js'),'utf8'));
  w.eval(code);w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
  const host=w.document.getElementById('studioNavigationToolstrip');
- const account=host.lastElementChild;
- assert.ok(account.classList.contains('studio-navigation-account'));
+ const utilities=w.document.getElementById('studioUtilityToolbar');
+ assert.equal(host.nextElementSibling,utilities);
+ assert.equal(utilities.parentElement,w.document.querySelector('.topbar'));
+ assert.equal(host.querySelector('#notificationButton, .studio-user-identity, .studio-navigation-status'),null);
+ assert.deepEqual([...utilities.querySelector('.studio-navigation-status').children].map(control=>control.id),['studioSessionsTrigger','studioAttentionTrigger']);
+ const account=utilities.querySelector('.studio-navigation-account');
  assert.equal(account.firstElementChild,bell);
  assert.equal(account.lastElementChild,w.document.querySelector('.studio-user-identity'));assert.equal(account.contains(avatar),true);
  assert.equal(w.document.querySelectorAll('#notificationButton').length,1);
@@ -174,15 +179,66 @@ test('shared footer restores count and keeps history and workspace selection acr
 });
 
 
-test('Primary Studio destinations use accessible line icons and retain their routes and labels',t=>{
+test('Front Desk and Operations group their destinations in toolbar order',t=>{
  const {w,dom,calls}=setup();t.after(()=>dom.window.close());
- const expected=[['frontdesk','Front Desk'],['clients','Clients'],['jobs','Jobs'],['production','Production'],['schedule','Schedule'],['media','Media'],['register','Register']];
- const buttons=[...w.document.querySelectorAll('#studioNavigationTools [data-studio-side]')];
+ const tools=w.document.getElementById('studioNavigationTools');
+ const [frontDesk,operations,media]=tools.children;
+ assert.equal(frontDesk.querySelector(':scope > button').textContent,'Front Desk');
+ assert.equal(operations.querySelector('summary > span:first-of-type').textContent,'Operations');
+ assert.equal(media.textContent,'Media');
+ assert.deepEqual([...operations.querySelectorAll('button')].map(button=>button.textContent),['Clients','Jobs','Production','Schedule']);
+ assert.deepEqual([...frontDesk.querySelectorAll('details button')].map(button=>button.textContent),['Registry','Registry Settings']);
+ const expected=[['frontdesk','Front Desk'],['register','Registry'],['clients','Clients'],['jobs','Jobs'],['production','Production'],['schedule','Schedule'],['media','Media']];
+ const buttons=[...tools.querySelectorAll('[data-studio-side]')];
  assert.deepEqual(buttons.map(b=>[b.dataset.studioSide,b.textContent]),expected);
  for(const button of buttons){const icon=button.querySelector('svg.studio-navigation-icon');assert.ok(icon);assert.equal(icon.getAttribute('viewBox'),'0 0 24 24');assert.equal(icon.getAttribute('aria-hidden'),'true');assert.equal(icon.getAttribute('fill'),'none');assert.equal(icon.getAttribute('stroke'),'currentColor');assert.ok(icon.querySelector('.studio-navigation-accent'));assert.equal(icon.querySelector('[fill]'),null);button.click();}
  assert.deepEqual(calls,expected.map(([key])=>key));
 });
 
+test('Front Desk opens directly and both dropdowns work from the compact Menu with the keyboard',t=>{
+ const {w,dom,calls}=setup();t.after(()=>dom.window.close());
+ const tools=w.document.getElementById('studioNavigationTools');
+ const toggle=w.document.querySelector('.studio-navigation-toggle');
+ const [registry,operations]=tools.querySelectorAll('details');
+ const press=key=>w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+ toggle.click();
+ tools.querySelector('[data-studio-side="frontdesk"]').click();
+ assert.deepEqual(calls,['frontdesk']);
+ assert.equal(registry.open,false);
+ toggle.click();
+ operations.querySelector('summary').focus();
+ press('ArrowDown');
+ assert.equal(operations.open,true);
+ assert.equal(w.document.activeElement.textContent,'Clients');
+ press('ArrowUp');
+ assert.equal(w.document.activeElement.textContent,'Schedule');
+ press('Escape');
+ assert.equal(operations.open,false);
+ assert.equal(toggle.getAttribute('aria-expanded'),'true');
+ registry.querySelector('summary').click();
+ assert.equal(registry.open,true);
+ registry.querySelector('[data-studio-side="register"]').click();
+ assert.deepEqual(calls,['frontdesk','register']);
+ assert.equal(registry.open,false);
+ assert.equal(toggle.getAttribute('aria-expanded'),'false');
+});
+
+test('Registry Settings uses the existing settings action and retains administrator visibility',async t=>{
+ for(const admin of [true,false]){
+  const {w,dom,calls}=setup({admin});t.after(()=>dom.window.close());
+  let opened=0;
+  w.StudioRegister={settings:async()=>{opened++;}};
+  await new Promise(resolve=>setImmediate(resolve));
+  const settings=w.document.querySelector('[data-studio-registry-settings]');
+  assert.equal(settings.hidden,!admin);
+  const registry=settings.closest('details');
+  registry.open=true;
+  settings.click();
+  assert.equal(opened,admin?1:0);
+  assert.deepEqual(calls,[]);
+  assert.equal(registry.open,!admin);
+ }
+});
 
 
 test('Jobs renders through repeated real navigation without Page actions',async t=>{
