@@ -72,7 +72,7 @@ public sealed class ReferenceGallerySyncTests
         Assert.Equal(2,rows.Count);
         Assert.Contains(rows,row=>row.JobId==visible&&row.Status=="Awaiting Approval"&&row.PhotoCount==1);
         Assert.Contains(rows,row=>row.Id==f.Publication&&row.Status=="Published / Live"&&row.PublishedAtUtc.HasValue);
-        Assert.Contains(FrontDeskClientGalleries.Read(db,admin,access,f.Client),row=>row.JobId==hidden&&row.Status=="Preparing");
+        Assert.Contains(FrontDeskClientGalleries.Read(db,admin,access,f.Client),row=>row.JobId==hidden&&row.Status=="Ready to Prepare");
         Assert.Empty(FrontDeskClientGalleries.Read(db,desk,access,f.Client,Guid.NewGuid()));
         Assert.Throws<KeyNotFoundException>(()=>FrontDeskClientGalleries.Read(db,desk,access,Guid.NewGuid()));
         var live=rows.Single(row=>row.Id==f.Publication);
@@ -99,6 +99,36 @@ public sealed class ReferenceGallerySyncTests
         Assert.True(await GalleryPushWorker.PublishReviewed(f.Context.Database,published,f.Publication,"desk",CancellationToken.None));
         Assert.Equal("Published",f.Scalar("select state from studio_gallery_exports where publication_id=$1",f.Publication));
         Assert.Equal(1L,f.Scalar("select count(*) from studio_operational_audit where action='ClientGallery:publish' and user_name='desk'"));
+    }
+
+    [StudioPostgresFact]
+    public async Task WithdrawalRequiresTheExportClientAndRecordsOneAuditAfterRemoteRevocation()
+    {
+        using var f=new GalleryFixture();
+        f.Export("Published");
+        int calls=0;
+        using var site=new PublicSiteClient(Config(),new Handler(async request=>
+        {
+            calls++;
+            Assert.EndsWith($"/galleries/{f.Publication:D}/revoke",request.RequestUri!.AbsolutePath);
+            var body=await request.Content!.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(f.Client,body.GetProperty("clientId").GetGuid());
+            return new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(new{state="Revoked"})};
+        }));
+        var db=f.Context.Database;
+        var operation=Guid.NewGuid();
+        Assert.False(await GalleryPushWorker.Withdraw(db,site,f.Publication,Guid.NewGuid(),operation,"admin","Consent withdrawn",CancellationToken.None));
+        Assert.Equal(0,calls);
+        using var failing=new PublicSiteClient(Config(),new Handler(_=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))));
+        await Assert.ThrowsAsync<PublicSiteResponseException>(()=>GalleryPushWorker.Withdraw(
+            db,failing,f.Publication,f.Client,operation,"admin","Consent withdrawn",CancellationToken.None));
+        Assert.Equal("Published",f.Scalar("select state from studio_gallery_exports where publication_id=$1",f.Publication));
+        Assert.True(await GalleryPushWorker.Withdraw(db,site,f.Publication,f.Client,operation,"admin","Consent withdrawn",CancellationToken.None));
+        Assert.True(await GalleryPushWorker.Withdraw(db,site,f.Publication,f.Client,operation,"admin","Consent withdrawn",CancellationToken.None));
+        Assert.Equal(1,calls);
+        Assert.Equal("Revoked",f.Scalar("select state from studio_gallery_exports where publication_id=$1",f.Publication));
+        Assert.False(GalleryPushWorker.CanPublish(db,f.Publication));
+        Assert.Equal(1L,f.Scalar("select count(*) from studio_operational_audit where action='ClientGallery:withdraw' and detail like '%Consent withdrawn'"));
     }
 
     [StudioPostgresFact]

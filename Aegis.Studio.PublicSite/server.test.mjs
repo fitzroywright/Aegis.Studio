@@ -248,7 +248,7 @@ test('linked customers download only after a fresh signed Studio authorization',
  const other=signedIn('different-customer','44444444-4444-4444-8444-444444444444');
  const root=origin+'/api/v1/galleries',published=root+'/'+gallery;
  const headers={Authorization:'Bearer '+secret,'Content-Type':'application/json'};
- assert.equal((await fetch(root,{method:'POST',headers,body:JSON.stringify({id:gallery,clientId:client,title:'Signed delivery',
+ assert.equal((await fetch(root,{method:'POST',headers,body:JSON.stringify({id:gallery,clientId:client,title:'Signed delivery',sessionDate:'2026-11-20',
   items:[{versionId:version,fileName:'portrait.jpg'},{versionId:nextVersion,fileName:'another.jpg'}]})})).status,200);
  const photo=Buffer.from([255,216,255,217]);
  assert.equal((await fetch(published+'/media/'+version,{method:'PUT',headers:{...headers,'Content-Type':'image/jpeg'},body:photo})).status,200);
@@ -287,7 +287,7 @@ test('linked customers download only after a fresh signed Studio authorization',
  assert.equal(zip.readUInt32LE(),0x04034b50);
  assert.ok(zip.includes(Buffer.from('Photograph-1.jpg'))&&zip.includes(Buffer.from('Photograph-2.jpg')));
  const settings={title:'Family Portraits',coverVersionId:nextVersion,coverPosition:'top',photoOrder:[nextVersion,version],
-  collectionOrder:[],downloadsAllowed:false,expiresAt:null};
+  collectionOrder:[],downloadsAllowed:false,expiresAt:new Date(Date.now()+86400000).toISOString()};
  const configure=(clientId,values,auth=headers)=>fetch(published+'/presentation',{method:'POST',headers:auth,
   body:JSON.stringify({clientId,settings:values})});
  assert.equal((await configure(client,settings,{'Content-Type':'application/json'})).status,401);
@@ -301,6 +301,16 @@ test('linked customers download only after a fresh signed Studio authorization',
  assert.equal(configured.coverPosition,'top');
  assert.equal(configured.items[0].versionId,nextVersion);
  assert.equal(configured.finalDeliveryAvailable,false);
+ const status=clientId=>fetch(root+'/status',{method:'POST',headers,body:JSON.stringify({clientId,ids:[gallery]})});
+ const [metadata]=await (await status(client)).json();
+ assert.equal(metadata.title,settings.title);
+ assert.equal(metadata.coverVersionId,nextVersion);
+ assert.equal(metadata.expiresAt,settings.expiresAt);
+ assert.equal(metadata.sessionDate,'2026-11-20');
+ assert.deepEqual(await (await status(version)).json(),[]);
+ const wrongWithdrawal=await fetch(published+'/revoke',{method:'POST',headers,body:JSON.stringify({clientId:version})});
+ assert.equal(wrongWithdrawal.status,404);
+
  assert.equal((await fetch(archive,{headers:owner})).status,403);
  assert.equal((await fetch(download,{headers:owner})).status,403);
  assert.equal((await configure(client,{...settings,downloadsAllowed:true})).status,200);

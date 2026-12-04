@@ -14,7 +14,9 @@ namespace Aegis.Studio.Web.Workflow;
 
 public sealed record CrewChange(string UserName,string Role,string? Notes=null,DateTimeOffset? Start=null,DateTimeOffset? End=null);
 public sealed record WorkflowCommand(string Action,long ExpectedRevision,Guid OperationId,string? UserName=null,string? Reason=null,Guid? SessionId=null,string? Title=null,IReadOnlyList<CrewChange>? Crew=null,DateTimeOffset? Start=null,DateTimeOffset? End=null,string? Location=null,bool AllowConflicts=false,bool Required=true,Guid? WorkspaceId=null,Guid? TaskId=null,string? Kind=null,string? Method=null,string? Reference=null,bool BackupConfirmed=false,string? TargetStage=null,Guid? AssignmentRequestId=null,string? Status=null,string? Priority=null,DateTimeOffset? ScheduledAtUtc=null,DateTimeOffset? DueAtUtc=null,string? Description=null,string? BlockedReason=null,string? HandoffTo=null,int? ExpectedFiles=null,int? CompletedFiles=null,int? FailedFiles=null,decimal? AuthorizedAmount=null,DateOnly? PaymentDueDate=null,string? CreditTerms=null,Guid? UploadBatchId=null,IReadOnlyList<Guid>? ResourceIds=null,IReadOnlyList<Guid>? SubjectIds=null,
-    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Guid>? DeliveryRequirementIds=null);
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Guid>? DeliveryRequirementIds=null,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? ExpectedGalleryClientId=null,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? ExpectedGallerySubmissionId=null);
 
 public sealed class WorkflowStore(StudioDatabase database,JobAccessService access,WorkspaceAccessService workspaces,IClientGalleryPublisher publisher,IConfiguration configuration, IHostEnvironment? environment=null)
 {
@@ -436,6 +438,12 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
                 if(configuration["ClientGallery:Provider"]!="Manifest")throw new ArgumentException("Configure the existing gallery provider before publication.");
                 if(!Exists(c,tx,"select exists(select 1 from studio_jobs where id=$1 and client_id is not null)",job))
                     throw new ArgumentException("Link the Job to a Studio client before preparing their gallery.");
+                if (request.ExpectedGalleryClientId is Guid expectedClient &&
+                    !Exists(c,tx,"select exists(select 1 from studio_jobs where id=$1 and client_id=$2)",job,expectedClient))
+                    throw new WorkflowConflictException();
+                if (request.ExpectedGallerySubmissionId is Guid expectedSubmission &&
+                    Scalar(c,tx,"select id from studio_workflow_submissions where job_id=$1 and kind='Finished' order by revision desc limit 1",job) as Guid? != expectedSubmission)
+                    throw new WorkflowConflictException();
                 Publish(c,tx,job,request.OperationId,actor,publisher);break;
             case "deliver":
                 if(!IsFrontDesk(user)&&!manage)throw new UnauthorizedAccessException();

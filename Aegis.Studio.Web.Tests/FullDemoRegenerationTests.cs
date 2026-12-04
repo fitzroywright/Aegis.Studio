@@ -214,7 +214,7 @@ public class FullDemoRegenerationTests
             int assetCount=Convert.ToInt32(Scalar(ctx.Connection,"select count(*) from studio_media_assets"));
             Assert.True(assetCount>=126);
             Assert.Equal(2,Scalar(ctx.Connection,"select count(*)::int from studio_workflow_publications where provider='DemoSynthetic'"));
-            Assert.Equal(2,Scalar(ctx.Connection,"""
+            Assert.Equal(3,Scalar(ctx.Connection,"""
                 select count(*)::int from (
                     select j.client_id from studio_workflow_submissions s join studio_jobs j on j.id=s.job_id
                     where s.submitted_by='Demo gallery seed' and

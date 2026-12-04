@@ -195,3 +195,10 @@ Use **New Walk-in Sale** as the main Front Desk action. Its menu opens **New Enq
 Studio applies two additive PostgreSQL schema changes during initialization. The financial event ledger gains an optional pricing snapshot and register transactions gain the amount tendered for cash payments. Existing records without those details retain their historical totals. Register reconciliation uses net cash retained, while receipts and history show the recorded tender and change.
 
 Deploy the reference site and Public Site API before Studio. Check that `PublicSite:WebBaseUrl` identifies the browser-facing HTTPS origin and `PublicSite:BaseUrl` identifies the integration API. Test with a linked customer account and a disposable demo publication. Leave deployed demo data in place until an administrator initiates its regeneration using the approved local photo library.
+
+
+## Client gallery management
+
+Open a client and choose **Galleries** to review gallery status across accessible jobs. Use **Open Associated Job** for production and approval. **Withdraw Gallery** removes customer access immediately upon confirmed revocation by the reference site and keeps the photographs and audit history. A withdrawn publication cannot be republished from this list.
+
+Deploy the Public Site first, then Studio. Client Detail uses the existing gallery integration configuration and requires no new database migration. In an isolated demo, an administrator can regenerate the sample dataset to add the related Campion gallery jobs at Awaiting Approval and Ready to Prepare. Carter and Peterson retain their paired gallery scenarios. Existing production and demo datasets do not need to be cleared for the tab to work.

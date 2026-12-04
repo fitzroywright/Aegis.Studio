@@ -20,7 +20,9 @@ internal static class DemoClientGalleries
     internal static readonly Guid CorporateEvent = Guid.Parse("de100000-0000-4000-0093-000000000110");
     private const int LiveJobNumber = 202;
     private const int ProofCount = 3;
-    private static readonly (int JobNumber, bool Approved)[] Scenarios = [(LiveJobNumber, true), (201, false), (107, true), (103, false)];
+    private static readonly (int JobNumber, bool Approved, bool Export)[] Scenarios =
+        [(LiveJobNumber, true, true), (201, false, false), (107, true, true), (103, false, false),
+         (304, false, false), (401, true, false)];
 
     internal static bool PreviewEnabled(IConfiguration config, IHostEnvironment environment) =>
         (environment.IsDevelopment() || environment.IsEnvironment("Demo")) &&
@@ -68,7 +70,7 @@ internal static class DemoClientGalleries
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         WorkflowStore.Sql(c,tx,"select set_config('studio.demo_seed','true',true)");
-        foreach (var (jobNumber, approved) in Scenarios)
+        foreach (var (jobNumber, approved, export) in Scenarios)
         {
             Guid job = DemoDataExpansion.Id(41,jobNumber);
             Guid submission = Guid.NewGuid();
@@ -109,6 +111,7 @@ internal static class DemoClientGalleries
                 select $1,$2,'Finished',coalesce(max(revision),0)+1,$3::jsonb,$4,'Approved',$4,now()
                 from studio_workflow_submissions where job_id=$2 and kind='Finished'
                 """,submission,job,JsonSerializer.Serialize(manifest.Select(photo => new { assetId=photo.Asset, versionId=photo.Version, sha256=photo.Sha256 })),Actor);
+            if (!export) continue;
             WorkflowStore.Sql(c,tx,"""
                 insert into studio_workflow_publications(id,job_id,submission_id,reference,provider,actor)
                 values($1,$2,$3,$4,'DemoSynthetic',$5)
@@ -170,7 +173,7 @@ internal static class DemoClientGalleries
         var scope = new CrmAccess(database, frontDesk);
 
         using var c = database.OpenConnection();
-        foreach (var (jobNumber, approved) in Scenarios)
+        foreach (var (jobNumber, approved, export) in Scenarios)
         {
             Guid job = DemoDataExpansion.Id(41, jobNumber);
             using var q = WorkflowStore.Command(c, null, """
@@ -199,7 +202,7 @@ internal static class DemoClientGalleries
             r.Close();
 
             bool validStage = approved ? stage is "Ready for Delivery" or "Delivered" or "Completed" : stage == "Awaiting Approval";
-            if (!validStage || approved != publication.HasValue)
+            if (!validStage || export != publication.HasValue)
                 throw new InvalidOperationException($"Demo job '{title}' has an inconsistent approval or publication state.");
             if (!approved && access.GetPermissions(reviewer, job) is not { AccessJob: true, ViewJob: true, EditJob: true })
                 throw new InvalidOperationException($"Demo Production Manager is missing job access, view or edit permissions for '{title}'.");
@@ -220,8 +223,8 @@ internal static class DemoClientGalleries
             {
                 throw new InvalidOperationException($"Demo Front Desk client access failed for '{title}' (client {client:D}, job {job:D}): {error.GetType().Name}.", error);
             }
-            if (gallery is null || gallery.JobId != job || gallery.HasPublication != approved ||
-                gallery.Status != (approved ? "Preparing" : "Awaiting Approval") ||
+            if (gallery is null || gallery.JobId != job || gallery.HasPublication != export ||
+                gallery.Status != (export ? "Preparing" : approved ? "Ready to Prepare" : "Awaiting Approval") ||
                 gallery.PhotoCount < 1)
                 throw new InvalidOperationException($"Demo gallery '{title}' is missing from Front Desk or has the wrong review state.");
         }
@@ -244,7 +247,7 @@ internal static class DemoClientGalleries
         using var site=new PublicSiteClient(configuration);
         var worker=new GalleryPushWorker(database,storage,configuration,NullLogger<GalleryPushWorker>.Instance);
         await worker.Synchronize(site,CancellationToken.None,publications.Values.ToArray());
-        foreach (var scenario in Scenarios.Where(s => s.Approved))
+        foreach (var scenario in Scenarios.Where(s => s.Export))
             await ConfirmWebsiteState(scenario.JobNumber, "Staged");
 
         Guid live = publications[DemoDataExpansion.Id(41, LiveJobNumber)];

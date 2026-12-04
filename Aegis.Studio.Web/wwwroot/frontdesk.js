@@ -643,111 +643,23 @@ async function takeFrontDeskClientPayment(clientId){
     dialog.querySelectorAll('[data-payment-job]').forEach(button=>button.onclick=()=>{const id=button.dataset.paymentJob;dialog.close();openPos(id,true);});
 }
 function frontDeskClientGallerySection(clientId,all=false){
-    return clientId? `<section class="fd-context-section fd-client-galleries" data-fd-client-galleries="${esc(clientId)}">
-      ${all?'':'<div class="fd-context-title"><h3>Client Galleries</h3><a href="#client-galleries" data-fd-view-galleries hidden>View All Client Galleries</a></div>'}
-      <div data-fd-gallery-list>Loading galleries…</div><div role="status" data-fd-gallery-status></div>
-    </section>`:'';
+    return clientId && window.StudioClientGalleries
+        ? StudioClientGalleries.markup(clientId,{compact:true,heading:!all}) : '';
 }
-const frontDeskGalleryActions=[
-    ['open','Open Gallery'],['copy','Copy Client Link'],['email','Send Gallery Link by Email'],
-    ['whatsapp','Share via WhatsApp'],['instructions','Resend Access Instructions']
-];
-function frontDeskGalleryAction(clientId,galleryId,action,requestId=crypto.randomUUID()){
-    return json(`/api/frontdesk/clients/${encodeURIComponent(clientId)}/galleries/${encodeURIComponent(galleryId)}/actions`,{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,requestId})
-    });
+function frontDeskGalleryAction(clientId,galleryId,action,requestId){
+    return StudioClientGalleries.act(clientId,galleryId,action,requestId);
 }
 function frontDeskOpenGallery(clientId,galleryId,action){
     return openGalleryTab(()=>frontDeskGalleryAction(clientId,galleryId,action));
 }
-async function openGalleryTab(getUrl){
-    const tab=window.open('about:blank','_blank');
-    if(!tab)throw Object.assign(new Error('Your browser blocked the gallery tab. Allow pop-ups for Studio, then open the gallery again.'),{kind:'warning'});
-    tab.opener=null;
-    try{
-        const {url}=await getUrl();
-        tab.location.replace(url);
-    }catch(error){tab.close();throw error;}
+function openGalleryTab(getUrl){
+    return StudioClientGalleries.openTab(getUrl);
 }
 function bindFrontDeskClientGalleries(host,clientId,all=false){
-    const list=host.querySelector('[data-fd-gallery-list]'),feedback=host.querySelector('[data-fd-gallery-status]');
-    const viewAll=host.querySelector('[data-fd-view-galleries]'),dialog=host.closest('dialog');
-    let items=[],snapshot='',busy=false,timer;
-    const active=()=>host.isConnected&&(!dialog||dialog.open);
-    dialog?.addEventListener('close',()=>clearTimeout(timer),{once:true});
-    if(viewAll)viewAll.onclick=event=>{
-        event.preventDefault();
-        const full=studioDialog('Client Galleries',frontDeskClientGallerySection(clientId,true),{size:'form'});
-        bindFrontDeskClientGalleries(full.querySelector('[data-fd-client-galleries]'),clientId,true);
-    };
-    async function refresh(){
-        if(!active())return;
-        try{
-            const response=await json('/api/frontdesk/clients/'+encodeURIComponent(clientId)+'/galleries');
-            if(!active())return;
-            items=response.items||[];
-            const next=JSON.stringify(response);
-            if(next===snapshot||busy)return;
-            snapshot=next;
-            if(viewAll)viewAll.hidden=items.length<2;
-            const staged=items.find(g=>g.canPublish);
-            const live=items.find(g=>g.isLive);
-            const visible=all?items:(staged&&live?[staged,live]:[staged||live||items[0]].filter(Boolean));
-            list.innerHTML=visible.map(g=>{
-                const actions=g.isLive?frontDeskGalleryActions:[...(g.canPreview?[['preview','Preview Gallery']]:[]),...(g.canPublish?[['publish','Publish Gallery']]:[])];
-                return `<article><div class="fd-context-title"><strong>${esc(g.title)}</strong>${frontDeskStatusPill(g.status)}</div>
-                  <p class="fd-context-reference">Job · ${esc(g.jobTitle)} · ${g.photoCount} ${g.photoCount===1?'photograph':'photographs'}</p>
-                  <p class="fd-context-reference">Published · ${g.publishedAtUtc?frontDeskReceivedMarkup(g.publishedAtUtc):'—'}</p>
-                  ${g.previewsReady===false?'<p class="muted">The reference site is missing protected previews. Open Preview Gallery for guidance.</p>':''}
-                  ${actions.length?`<div class="fd-gallery-actions">${actions.map(([action,label])=>`<button type="button" class="fd-text-action" data-gallery-action="${action}" data-gallery-id="${esc(g.id)}">${label}</button>`).join('')}</div>`:''}
-                </article>`;
-            }).join('')||'<p class="muted">No client galleries yet.</p>';
-            if(response.statusAvailable===false){
-                const notice=document.createElement('p');
-                notice.className='muted';
-                notice.textContent=response.statusMessage||'Studio could not check the live gallery status. Open the job to review the publication.';
-                list.append(notice);
-            }
-        }catch{
-            if(active()){snapshot='';list.textContent='Gallery status is unavailable. Retrying…';if(viewAll)viewAll.hidden=true;}
-        }finally{if(active())timer=setTimeout(refresh,15000);}
-    }
-    list.onclick=async event=>{
-        const button=event.target.closest('[data-gallery-action]');
-        if(!button||busy)return;
-        const gallery=items.find(item=>item.id===button.dataset.galleryId);
-        if(!gallery)return;
-        const action=button.dataset.galleryAction;
-        button.disabled=busy=true;
-        studioReportError(feedback,null);
-        try{
-            if(['open','preview','whatsapp'].includes(action))await frontDeskOpenGallery(clientId,gallery.id,action);
-            else if(action==='publish'){
-                await frontDeskGalleryAction(clientId,gallery.id,'publish');
-                feedback.textContent='Gallery published.';
-                snapshot='';busy=false;clearTimeout(timer);await refresh();
-            }else if(action==='copy'){
-                const link=frontDeskGalleryAction(clientId,gallery.id,action);
-                if(navigator.clipboard?.write&&typeof ClipboardItem==='function'){
-                    await navigator.clipboard.write([new ClipboardItem({'text/plain':link.then(({url})=>new Blob([url],{type:'text/plain'}))})]);
-                }else{
-                    const {url}=await link;
-                    await navigator.clipboard.writeText(url);
-                }
-                feedback.textContent='Client link copied.';
-            }else{
-                const label=button.textContent;
-                const decision=await studioDialogDecision(label,`<p>Send to the client’s saved email address for <strong>${esc(gallery.title)}</strong>?</p>`,'Send Email');
-                if(!decision||!active())return;
-                button.dataset.requestId ||= crypto.randomUUID();
-                const {status}=await frontDeskGalleryAction(clientId,gallery.id,action,button.dataset.requestId);
-                delete button.dataset.requestId;
-                feedback.textContent=status==='Queued'?'Email queued. Check Job Messages for delivery status.':'Recorded in Job Messages. Check delivery status there.';
-            }
-        }catch(error){studioReportError(feedback,error);}
-        finally{button.disabled=busy=false;}
-    };
-    void refresh();
+    return StudioClientGalleries.mount(host,clientId,{compact:true,summary:!all,onViewAll:()=>{
+        const dialog=studioDialog('Client Galleries',frontDeskClientGallerySection(clientId,true),{size:'form'});
+        bindFrontDeskClientGalleries(dialog.querySelector('[data-fd-client-galleries]'),clientId,true);
+    }});
 }
 function openFrontDeskGalleries(){
     const dialog=studioDialog('Client Galleries',`<div class="admin-form-stack" data-fd-gallery-queue></div>`,{size:'form'});

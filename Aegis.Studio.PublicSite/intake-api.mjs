@@ -506,6 +506,8 @@ export function createIntakeApi(env,readBody,json) {
         const g=JSON.parse(row.payload);
         const state=g.revoked?'Revoked':galleryIsAvailable(g)?'Published':g.published?'Expired':'Staged';
         return [{id,state,title:g.presentation?.title??g.title,photoCount:g.items.length,publishedAtUtc:g.publishedAtUtc??null,
+          expiresAt:g.expiresAt??null,sessionDate:g.sessionDate??null,
+          coverVersionId:g.presentation?.coverVersionId??g.presentation?.photoOrder?.[0]??g.items[0]?.versionId??null,
           previewsReady:previewCount.get(id).count===g.items.length}];
       });
       json(res,200,items);return true;
@@ -580,7 +582,12 @@ export function createIntakeApi(env,readBody,json) {
     }
     const publication=route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/(publish|revoke)$/i);
     if(publication&&method==='POST'){
-      authenticate(req,'gallery:publish');const publishedAtUtc=store.transaction(()=>{const row=store.db.prepare('SELECT payload FROM galleries WHERE id=?').get(publication[1]);if(!row)fail(404,'not_found','Gallery not found.');const p=JSON.parse(row.payload);
+      authenticate(req,'gallery:publish');
+      const {clientId}=Number(req.headers['content-length'])>0||req.headers['transfer-encoding']?await input(req,1024):{};
+      const publishedAtUtc=store.transaction(()=>{
+        const row=galleryRow.get(publication[1]);
+        if(!row || clientId!==undefined && row.client_id!==clientId)fail(404,'not_found','Gallery not found.');
+        const p=JSON.parse(row.payload);
         if(publication[2]==='publish'&&p.previewOnly)fail(409,'preview_only','Demo previews cannot be published.');
         if(publication[2]==='publish'&&p.items.some(x=>!store.db.prepare('SELECT 1 FROM media WHERE gallery_id=? AND id=?').get(p.id,x.versionId)))fail(409,'media_pending','All media must be stored before publishing.');
         if(publication[2]==='publish'&&env.PUBLIC_WATERMARK_PROCESSING_ENABLED==='true'&&

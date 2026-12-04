@@ -5,7 +5,7 @@ test('client sidebar polls gallery status, shows all accessible jobs, and separa
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
  const scheduled=[];
  const setTimeout=w.setTimeout.bind(w);
- w.setTimeout=(callback,delay)=>delay===15000?(scheduled.push(callback),scheduled.length):setTimeout(callback,delay);
+ w.setTimeout=(callback,delay)=>[5000,15000].includes(delay)?(scheduled.push(callback),scheduled.length):setTimeout(callback,delay);
  const first={id:'g1',title:'Portrait collection',jobTitle:'Earlier portrait session',photoCount:5,status:'Preparing'};
  const second={id:'g2',title:'Graduation portraits',jobTitle:'Graduation session',photoCount:10,status:'Awaiting Approval'};
  const preview='https://web.bryanstudiosltd.com/staff-gallery/g1/#grant=staff-only';
@@ -27,7 +27,7 @@ test('client sidebar polls gallery status, shows all accessible jobs, and separa
  assert.match(sidebar().textContent,/Portrait collection.*Preparing.*Earlier portrait session.*5 photographs/s);
  assert.equal(sidebar().querySelector('[data-gallery-action]'),null);
  assert.equal(sidebar().querySelector('[data-fd-view-galleries]').hidden,false);
- Object.assign(first,{status:'Published / Live',isLive:true,publishedAtUtc:'2026-10-28T20:00:00Z'});
+ Object.assign(first,{status:'Published / Live',isLive:true,canOpen:true,canCopy:true,canSend:true,canWhatsApp:true,publishedAtUtc:'2026-10-28T20:00:00Z'});
  await scheduled.at(-1)();
  assert.match(sidebar().textContent,/Published \/ Live.*28 Oct 2026/s);
  assert.equal(sidebar().querySelectorAll('[data-gallery-action]').length,5);

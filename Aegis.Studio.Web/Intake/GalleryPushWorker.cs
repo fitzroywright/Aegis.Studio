@@ -75,6 +75,33 @@ public sealed class GalleryPushWorker(StudioDatabase database,IFileStorage stora
         tx.Commit();
         return true;
     }
+    internal static async Task<bool> Withdraw(StudioDatabase database, PublicSiteClient site, Guid publication,
+        Guid client, Guid operation, string actor, string reason, CancellationToken ct)
+    {
+        using var connection = database.OpenConnection();
+        using var transaction = connection.BeginTransaction();
+        var state = WorkflowStore.Scalar(connection,transaction,"""
+            select e.state from studio_gallery_exports e
+            join studio_jobs j on j.id=e.job_id and j.client_id=e.client_id
+            where e.publication_id=$1 and e.client_id=$2
+            for update of e for share of j
+            """,publication,client) as string;
+        if (state == "Revoked") return true;
+        if (state is not ("Published" or "PendingReview")) return false;
+
+        WorkflowStore.Sql(connection,transaction,"""
+            insert into studio_operational_audit(id,job_id,action,user_name,detail,created_at_utc)
+            select $2,job_id,'ClientGallery:withdraw',$3,publication_id::text || ': ' || $4,now()
+            from studio_gallery_exports where publication_id=$1
+            """,publication,operation,actor,reason);
+        await site.Post($"/api/v1/galleries/{publication:D}/revoke",new { clientId=client },ct);
+        WorkflowStore.Sql(connection,transaction,"""
+            update studio_gallery_exports set state='Revoked',last_error=null,updated_at_utc=now() where publication_id=$1
+            """,publication);
+        transaction.Commit();
+        return true;
+    }
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         if(!configuration.GetValue<bool>("PublicSite:GalleryPushEnabled"))return;

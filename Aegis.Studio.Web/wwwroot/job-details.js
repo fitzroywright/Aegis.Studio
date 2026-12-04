@@ -145,39 +145,14 @@
     });
    }
    async function gallerySettings(client,id){
-    const url=`/api/frontdesk/clients/${client}/galleries/${id}/presentation`;
-    const {settings,items}=await post(url,{});
+    const editor=await StudioClientGalleries.settingsEditor(client,id);
     if(!live())return;
-    const photos=new Map(items.map(item=>[item.versionId,item.fileName]));
-    const option=(value,label,selected=false)=>`<option value="${escape(value)}"${selected?' selected':''}>${escape(label)}</option>`;
-    const ordering=(key,label,values,text)=>values.length<2?'':`<fieldset>
-     <legend>${label}</legend><select name="${key}" size="4" aria-label="${label}">${values.map(value=>option(value,text(value))).join('')}</select>
-     <button type="button" data-reorder="-1">Move up</button> <button type="button" data-reorder="1">Move down</button></fieldset>`;
-    const expires=settings.expiresAt?new Date(Date.parse(settings.expiresAt)-new Date(settings.expiresAt).getTimezoneOffset()*60000).toISOString().slice(0,16):'';
-    enter('Save Gallery Settings',`<label>Gallery display title<input name="title" maxlength="160" required value="${escape(settings.title)}"></label>
-     <label>Cover photograph<select name="coverVersionId">${option('','Automatic',!settings.coverVersionId)}
-      ${items.map(item=>option(item.versionId,item.fileName,item.versionId===settings.coverVersionId)).join('')}</select></label>
-     <label>Cover position<select name="coverPosition">${['center','top','bottom'].map(place=>option(place,place[0].toUpperCase()+place.slice(1),place===settings.coverPosition)).join('')}</select></label>
-     ${ordering('photoOrder','Photograph order',settings.photoOrder,id=>photos.get(id))}
-     ${ordering('collectionOrder','Collection order',settings.collectionOrder,value=>value)}
-     <label><input type="checkbox" name="downloadsAllowed" ${settings.downloadsAllowed?'checked':''}> Allow eligible customer downloads</label>
-     <label>Gallery expires at (local time)<input type="datetime-local" name="expiresAt" value="${expires}"></label>
-     <small>Gallery access requires the client’s linked account. Studio’s access policy applies.</small>
-     <button type="button" data-settings-cancel>Cancel</button>`,async data=>{
-     const readOrder=name=>form.elements[name]?Array.from(form.elements[name].options,entry=>entry.value):settings[name];
-     const changedExpiry=data.get('expiresAt');
-     await post(url,{settings:{title:data.get('title'),coverVersionId:data.get('coverVersionId')||null,
-      coverPosition:data.get('coverPosition'),photoOrder:readOrder('photoOrder'),collectionOrder:readOrder('collectionOrder'),
-      downloadsAllowed:data.has('downloadsAllowed'),expiresAt:changedExpiry&&changedExpiry!==expires?new Date(changedExpiry).toISOString():null}});
+    enter('Save Gallery Settings',editor.fields+'<button type="button" data-settings-cancel>Cancel</button>',async()=>{
+     await editor.save(form);
      form.hidden=true;await load();status.textContent='Gallery settings saved.';
     });
+    editor.bind(form);
     form.querySelector('[data-settings-cancel]').onclick=()=>{form.hidden=true;};
-    for(const control of form.querySelectorAll('[data-reorder]'))control.onclick=()=>{
-     const list=control.closest('fieldset').querySelector('select'), item=list.selectedOptions[0], up=control.dataset.reorder==='-1';
-     const neighbor=up?item?.previousElementSibling:item?.nextElementSibling;
-     if(neighbor)list.insertBefore(up?item:neighbor,up?neighbor:item);
-     if(item)item.selected=true;
-    };
    }
    async function gallery(){
     const [summary,publications]=await Promise.all([json(base+'/workflow'),json(endpoint+'s')]);
@@ -224,6 +199,11 @@
      }
     }else if(state==='PendingReview'||state==='Published'){
      content.textContent='Preview, publication and customer notification require Front Desk or Studio Administrator access to the client and job.';
+    }
+    if(job.clientId&&publications.some(item=>item.id!==publication?.id)&&root.StudioClientGalleries){
+     content.insertAdjacentHTML('beforeend',StudioClientGalleries.markup(job.clientId));
+     void StudioClientGalleries.mount(content.lastElementChild,job.clientId,
+      {jobId:job.id,excludeId:publication?.id,hideEmpty:true});
     }
     const requiresGallery=view.data.deliveryRequirements?.some(d=>d.required_method==='Gallery'&&!d.delivered_at_utc&&!d.waived);
     if(view.canDeliver&&view.data.stage==='Ready for Delivery'&&!view.productionBlocker&&(!requiresGallery||publication?.notified))
