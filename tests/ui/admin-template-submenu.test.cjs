@@ -9,7 +9,7 @@ async function setup(t,{admin=true,pending=false}={}){
 }
 test('Admin Templates contains the four template destinations; automation is a separate entry',async t=>{
  const {host,group,navigation}=await setup(t);
- assert.deepEqual([...host.querySelector('.studio-admin-popover').children].map(node=>node.tagName==='HR'?'Separator':node.tagName==='DETAILS'?node.querySelector('summary span').textContent:node.textContent),['Opening Hours','Staff and Roles','Products and Services','Taxes and Discounts','Workspaces','Templates','Workflow Automation','Register Settings','Intake and Email Diagnostics','Separator','About']);
+ assert.deepEqual([...host.querySelector('.studio-admin-popover').children].map(node=>node.tagName==='HR'?'Separator':node.tagName==='DETAILS'?node.querySelector('summary span').textContent:node.textContent),['Opening Hours','Staff and Roles','Products and Services','Taxes and Discounts','Workspaces','Templates','Workflow Automation','Intake and Email Diagnostics','Separator','About']);
  assert.equal(host.querySelector('hr').hidden,false);assert.equal(group.querySelector('summary span').textContent,'Templates');
  assert.deepEqual([...group.querySelectorAll('[data-studio-admin-view]')].map(b=>b.textContent),['Job Templates','Work Order Templates','Session Plan Templates','Quotation Templates']);
  assert.equal(host.querySelector('[data-studio-admin-view="workflow-automation"]').closest('.studio-admin-submenu'),null);

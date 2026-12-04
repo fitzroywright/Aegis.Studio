@@ -122,6 +122,77 @@
         host.append(menu);
     }
 
+    function navigationButton(view, label, itemClass = '') {
+        const [, defaultLabel, icon] = quickLinks.find(([key]) => key === view);
+        return `<button type="button" class="${itemClass}" data-studio-side="${view}">${icon}<span>${label || defaultLabel}</span></button>`;
+    }
+
+    function mountPrimaryNavigation(tools) {
+        const chevron = '<span class="studio-navigation-chevron" aria-hidden="true">⌄</span>';
+        tools.innerHTML = `
+            <div class="studio-navigation-split">
+                ${navigationButton('frontdesk')}
+                <details class="studio-navigation-group">
+                    <summary aria-label="Front Desk options">${chevron}</summary>
+                    <div class="studio-admin-popover" aria-label="Front Desk options">
+                        ${navigationButton('register', 'Registry', 'studio-admin-item')}
+                        <button type="button" class="studio-admin-item" data-studio-registry-settings hidden>${navigationIcon('<use href="#i-settings"/>')}<span>Registry Settings</span></button>
+                    </div>
+                </details>
+            </div>
+            <details class="studio-navigation-group">
+                <summary>${navigationIcon('<use href="#i-work"/>')}<span>Operations</span>${chevron}</summary>
+                <div class="studio-admin-popover" aria-label="Operations">
+                    ${['clients', 'jobs', 'production', 'schedule'].map(view => navigationButton(view, null, 'studio-admin-item')).join('')}
+                </div>
+            </details>
+            ${navigationButton('media')}
+        `;
+
+        const settings = tools.querySelector('[data-studio-registry-settings]');
+        Promise.resolve(window.studioSignedInUserReady || window.json?.('/api/auth/me')).then(payload => {
+            settings.hidden = (payload?.user || payload)?.isAdministrator !== true || Boolean(window.StudioAccess?.pending());
+        }).catch(() => {});
+
+        for (const group of tools.querySelectorAll('.studio-navigation-group')) {
+            const summary = group.querySelector('summary');
+            group.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && group.open) {
+                    event.preventDefault();
+                    group.open = false;
+                    summary.focus();
+                }
+                if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                event.preventDefault();
+                group.open = true;
+                const items = [...group.querySelectorAll('button:not([hidden])')];
+                const direction = event.key === 'ArrowDown' ? 1 : -1;
+                const index = items.indexOf(document.activeElement);
+                items[index < 0 ? (direction > 0 ? 0 : items.length - 1) : (index + direction + items.length) % items.length]?.focus();
+            });
+            document.addEventListener('click', event => {
+                if (!group.contains(event.target)) group.open = false;
+            });
+            window.addEventListener('studio-view-changed', () => { group.open = false; });
+        }
+
+        tools.addEventListener('click', async event => {
+            const button = event.target.closest('[data-studio-side],[data-studio-registry-settings]');
+            if (!button || button.hidden) return;
+            const group = button.closest('.studio-navigation-group');
+            if (group?.open) {
+                group.open = false;
+                group.querySelector('summary').focus();
+            }
+            if (button === settings) {
+                try { await window.StudioRegister.settings(); }
+                catch (error) { alert(error.message); }
+            } else {
+                window.studioNavigate?.(button.dataset.studioSide);
+            }
+        });
+    }
+
     function ensureNavigationToolstrip() {
         const banner = document.querySelector('.topbar');
         if (!banner) return;
@@ -134,13 +205,15 @@
             tools.id = 'studioNavigationTools';
             tools.className = 'studio-navigation-tools';
             tools.setAttribute('aria-label', 'Studio navigation');
-            tools.innerHTML = quickLinks.map(([view,label,icon]) => '<button type="button" data-studio-side="'+view+'"><span aria-hidden="true">'+icon+'</span><span>'+label+'</span></button>').join('');
+            mountPrimaryNavigation(tools);
             const toggle = document.createElement('button');
             toggle.type = 'button';
             toggle.className = 'studio-navigation-toggle';
             toggle.setAttribute('aria-controls', 'studioNavigationPanel');
             toggle.setAttribute('aria-expanded', 'false');
-            toggle.innerHTML = navigationIcon('<path d="M4 6h16M4 12h16M4 18h16"/>') + 'Menu';
+            toggle.setAttribute('aria-label', 'Menu');
+            toggle.title = 'Menu';
+            toggle.innerHTML = navigationIcon('<path d="M4 6h16M4 12h16M4 18h16"/>');
             const panel = document.createElement('div');
             panel.id = 'studioNavigationPanel';
             panel.className = 'studio-navigation-panel';
@@ -152,8 +225,16 @@
             for (const control of [document.getElementById('notificationButton'), document.getElementById('studioMessageBellPanel'), banner.querySelector('.studio-user-identity')]) {
                 if (control) account.append(control);
             }
-            host.append(toggle, panel, account);
-            banner.append(host);
+            const utilities = document.createElement('div');
+            utilities.id = 'studioUtilityToolbar';
+            utilities.className = 'studio-utility-toolbar';
+            utilities.setAttribute('role', 'group');
+            utilities.setAttribute('aria-label', 'Studio status and account');
+            utilities.append(account);
+            const newButton = document.getElementById('topNewButton');
+            if (newButton) utilities.append(newButton);
+            host.append(toggle, panel);
+            banner.append(host, utilities);
 
             const menuOpen = () => toggle.getAttribute('aria-expanded') === 'true';
             const closeMenu = () => {
@@ -172,19 +253,13 @@
                 closeMenu();
             });
             panel.addEventListener('click', event => {
-                if (event.target.closest('[data-studio-side],[data-studio-report-view],[data-studio-admin-view]')) closeMenu();
+                if (event.target.closest('[data-studio-side],[data-studio-registry-settings],[data-studio-report-view],[data-studio-admin-view]')) closeMenu();
             }, true);
             document.addEventListener('click', event => {
                 if (!toggle.contains(event.target) && !panel.contains(event.target)) closeMenu();
             });
             window.addEventListener('studio-view-changed', closeMenu);
             window.matchMedia?.('(max-width: 1024px)').addEventListener('change', closeMenu);
-
-            tools.addEventListener('click', event => {
-                const button = event.target.closest('[data-studio-side]');
-                if (!button) return;
-                window.studioNavigate?.(button.dataset.studioSide);
-            });
         }
         host.querySelectorAll('[data-studio-side]').forEach(button => {
             const active = button.dataset.studioSide === currentView;
@@ -422,8 +497,8 @@
 
     function initializeAttentionDrawer() {
         ensureNavigationToolstrip();
-        const toolstrip = document.getElementById('studioNavigationToolstrip');
-        if (!toolstrip || document.getElementById('studioAttentionTrigger')) return;
+        const utilities = document.getElementById('studioUtilityToolbar');
+        if (!utilities || document.getElementById('studioAttentionTrigger')) return;
         const trigger = document.createElement('button');
         trigger.type = 'button';
         trigger.id = 'studioAttentionTrigger';
@@ -445,7 +520,7 @@
         const statusTools = document.createElement('div');
         statusTools.className = 'studio-navigation-status';
         statusTools.append(sessionsTrigger, trigger);
-        toolstrip.insertBefore(statusTools,toolstrip.querySelector('.studio-navigation-account'));
+        utilities.prepend(statusTools);
         const backdrop = document.createElement('div');
         backdrop.className = 'studio-attention-backdrop';
         backdrop.hidden = true;

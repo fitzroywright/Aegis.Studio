@@ -41,6 +41,17 @@ test('shell CSS contains no malformed empty declarations', () => {
   assert.doesNotMatch(css, /\{\s*;+(?:\s*;)*\s*\}/);
 });
 
+test('the banner centers primary navigation and gives the compact menu a right-side header anchor', () => {
+  const banner = css.match(/^body \.topbar \{([^}]+)\}/m)[1];
+  assert.match(banner, /grid-template-columns: minmax\(0,1fr\) max-content minmax\(0,1fr\)/);
+  assert.match(css, /\.studio-navigation-toolstrip \{\s*grid-column: 2;/);
+  assert.match(css, /\.studio-utility-toolbar \{\s*grid-column: 3;\s*display: flex;\s*justify-content: flex-end;/);
+  const compact = css.slice(css.indexOf('@media (max-width: 1024px)'),css.indexOf('@media (max-width: 600px)'));
+  assert.match(compact, /grid-template-columns: minmax\(0,1fr\) auto auto/);
+  assert.match(compact, /\.studio-navigation-toggle\[aria-expanded="false"\] \+ \.studio-navigation-panel \{\s*display: none;/);
+  assert.match(compact, /\.studio-navigation-panel \{[^}]+inset-inline-end: 8px;/);
+});
+
 
 test('hidden page surfaces remain hidden regardless of page display rules', () => {
   assert.match(css, /\.hidden \{\s*display: none !important;/);

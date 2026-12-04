@@ -45,7 +45,7 @@ for(const view of ['tasks','schedule'])test(`${view} keeps sessions in the share
  assert.ok(w.document.querySelector('#studioAttentionDrawer [data-studio-attention]'));
  assert.doesNotMatch(w.genericView.textContent,/Today[’']s Sessions/);
  assert.ok(w.document.querySelector(view==='tasks'?'[data-task-rows]':'.ps-calendar'),w.genericView.textContent);
- const status=w.document.querySelector('#studioNavigationToolstrip .studio-navigation-status');
+ const status=w.document.querySelector('#studioUtilityToolbar .studio-navigation-status');
  assert.deepEqual([...status.children].map(el=>el.id),['studioSessionsTrigger','studioAttentionTrigger']);
  assert.equal(w.document.querySelectorAll('#studioSessionsTrigger').length,1);
  assert.equal(w.document.querySelectorAll('#studioAttentionTrigger').length,1);
