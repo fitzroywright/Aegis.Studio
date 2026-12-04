@@ -10,7 +10,11 @@ public static class QuotationPdf
         using var output = new MemoryStream();
         using var doc = SKDocument.CreatePdf(output);
         using var textPaint = new SKPaint { Color = new SKColor(27, 33, 41), IsAntialias = true };
-        using var font = new SKFont(SKTypeface.Default, 11);
+        using var fontStream = typeof(QuotationPdf).Assembly.GetManifestResourceStream("Studio.Quotation.Inter-Regular.ttf")
+            ?? throw new InvalidOperationException("The quotation PDF font is missing.");
+        using var typeface = SKTypeface.FromStream(fontStream)
+            ?? throw new InvalidOperationException("The quotation PDF font could not be loaded.");
+        using var font = new SKFont(typeface, 11);
         SKCanvas canvas = doc.BeginPage(595, 842);
         float y = 55;
         void Write(string text, float size = 11)
