@@ -9,3 +9,7 @@ Upstream paths:
 
 The accompanying LICENSE.txt is the upstream SIL Open Font License 1.1.
 Both fonts provide weights 100–900 and optical sizes 14–32.
+
+Inter-Regular.ttf is a static TrueType instance of InterVariable.woff2 at the
+default axis values (weight 400 and optical size 14). Studio embeds it in
+quotation PDFs so their text renders on servers without installed fonts.

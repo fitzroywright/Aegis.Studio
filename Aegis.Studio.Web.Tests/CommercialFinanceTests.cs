@@ -121,6 +121,21 @@ public sealed class CommercialFinanceTests
         Assert.Equal(209m, report.Totals["Customer charges"]);
     }
 
+    [Fact]
+    public void QuotationPdfEmbedsTextFontWithoutAWebRoot()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var content = new QuotationContent(Guid.NewGuid(), Guid.NewGuid(), "Portrait quotation", [], now.AddDays(14), 0);
+        var quotation = new QuotationDocument(Guid.NewGuid(), Guid.NewGuid(), "Q-TEST-001", 2, true,
+            QuotationStatus.Draft, content, new("Anderson family", null, null), new("JMD", 2, now, []),
+            QuotationTemplate.Default, "cashier", now, null, null, null, null, null, null, DiscountAuthority.Cashier, null, 1);
+
+        string pdf = System.Text.Encoding.Latin1.GetString(QuotationPdf.Render(quotation, AppContext.BaseDirectory));
+        Assert.StartsWith("%PDF-", pdf);
+        Assert.Contains("/FontFile2", pdf);
+        Assert.Contains("/ToUnicode", pdf);
+    }
+
     [StudioPostgresFact]
     public void QuotationRevisionsPublicAcceptanceAndConversionAreIdempotent()
     {

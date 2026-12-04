@@ -107,7 +107,7 @@
                     <p>${esc([q.customer.name,q.customer.email,q.customer.phone].filter(Boolean).join(' · '))}</p>
                     <p>Valid through ${date(c.expiresAt)} · ${esc(c.assignedEmployee||q.createdBy)}</p>
                     ${c.appointmentDate||c.startsAt||c.location?`<p>Proposed appointment ${esc(time(c.startsAt)||c.appointmentDate||'')} ${esc(c.location||'')}</p>`:''}
-                    <div class="fd-new-actions"><a class="action" href="${route}/${q.id}/pdf" target="_blank" rel="noopener">${status==='Draft'?'Preview PDF':'View PDF'}</a>
+                    <div class="fd-new-actions"><button class="action" type="button" data-quote-preview>Preview PDF</button>
                     ${actions.map(([key,text])=>`<button class="action" type="button" data-quote-action="${key}">${text}</button>`).join('')}</div>
                     <p role="alert"></p>
                     ${ui.table(['Item','Qty','Unit price','Discount','Total'],c.lines.map((line,i)=>[esc(line.description),q.pricing.lines[i].quantity,
@@ -120,6 +120,7 @@
                     <details><summary>Revision history</summary>${revisions.map(r=>`<p><button type="button" class="link-button" data-revision="${r.id}">Revision ${r.revision} · ${label(r.status)}</button></p>`).join('')}</details>
                     <details><summary>Communication history</summary>${communications.length?communications.map(message=>`<p>${esc(time(message.at))} · ${esc(message.status)}${message.error?' · '+esc(message.error):''}</p>`).join(''):'<p>No quotation notifications.</p>'}
                     ${q.decisionAt?`<p>${esc(time(q.decisionAt))} · ${esc(q.decisionMethod)} · ${esc(q.decisionContext)}</p>`:''}</details></section>`;
+                detail.querySelector('[data-quote-preview]').onclick=()=>void previewPdf(q);
                 detail.querySelectorAll('[data-revision]').forEach(button=>button.onclick=()=>void showDetail(button.dataset.revision));
                 detail.querySelectorAll('[data-quote-action]').forEach(button=>button.onclick=async()=>{
                     button.disabled=true;
@@ -147,6 +148,46 @@
             const next=quotes.find(q=>q.id===token.selected);
             if(next&&next.editVersion+':'+next.status!==before)await showDetail();
         },15000);
+    }
+
+    async function previewPdf(quote){
+        const dialog=studioDialog(`Quotation ${quote.reference} · Revision ${quote.revision}`,
+            `<p data-pdf-status role="status">Loading quotation PDF…</p>
+             <p data-pdf-error role="alert" hidden></p>
+             <iframe class="studio-quotation-pdf" title="Quotation PDF" hidden></iframe>
+             <div class="dialog-actions"><a class="action" data-pdf-download hidden>Download PDF</a></div>`, {size:'wide'});
+        const controller=new AbortController();
+        const status=dialog.querySelector('[data-pdf-status]');
+        let objectUrl;
+        dialog.addEventListener('close',()=>{
+            controller.abort();
+            if(objectUrl)URL.revokeObjectURL(objectUrl);
+        },{once:true});
+
+        try{
+            const response=await fetch(`${route}/${encodeURIComponent(quote.id)}/pdf`,{signal:controller.signal});
+            if(!response.ok)throw await studioResponseError(response);
+            const pdf=await response.blob();
+            if(!pdf.size||pdf.type!=='application/pdf')
+                throw new Error('Studio returned an unreadable quotation PDF.');
+            if(controller.signal.aborted||!dialog.open)return;
+
+            objectUrl=URL.createObjectURL(pdf);
+            const frame=dialog.querySelector('iframe');
+            const download=dialog.querySelector('[data-pdf-download]');
+            frame.src=objectUrl;
+            frame.hidden=false;
+            download.href=objectUrl;
+            download.download=`${quote.reference}-R${quote.revision}.pdf`;
+            download.hidden=false;
+        }catch(error){
+            if(controller.signal.aborted||!dialog.open)return;
+            const output=dialog.querySelector('[data-pdf-error]');
+            studioReportError(output,error);
+            output.hidden=false;
+        }finally{
+            status.hidden=true;
+        }
     }
 
     async function act(q,key){

@@ -29,6 +29,8 @@
                       LogicalName="Demo.Booking.%(Filename)%(Extension)" />
     <Content Include="Demo/Prepare-Kratos-Demo-Photo-Library.sh" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Demo/staff/*.jpg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Remove="wwwroot/fonts/inter/Inter-Regular.ttf" />
+    <EmbeddedResource Include="wwwroot/fonts/inter/Inter-Regular.ttf" LogicalName="Studio.Quotation.Inter-Regular.ttf" />
     <EmbeddedResource Include="Workflow/WorkflowSchema.sql" />
     <EmbeddedResource Include="Crm/CrmSchema.sql" />
     <EmbeddedResource Include="Workers/WorkerSchema.sql" />
