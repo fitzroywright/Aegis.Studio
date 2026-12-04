@@ -505,10 +505,47 @@ export function createIntakeApi(env,readBody,json) {
         if(row?.client_id!==clientId)return [];
         const g=JSON.parse(row.payload);
         const state=g.revoked?'Revoked':galleryIsAvailable(g)?'Published':g.published?'Expired':'Staged';
-        return [{id,state,title:g.title,photoCount:g.items.length,publishedAtUtc:g.publishedAtUtc??null,
+        return [{id,state,title:g.presentation?.title??g.title,photoCount:g.items.length,publishedAtUtc:g.publishedAtUtc??null,
           previewsReady:previewCount.get(id).count===g.items.length}];
       });
       json(res,200,items);return true;
+    }
+    const presentation=route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/presentation$/i);
+    if(presentation&&method==='POST'){
+      authenticate(req,'gallery:publish');
+      const {clientId,settings}=await input(req,1_000_000);
+      const id=presentation[1];
+      const result=store.transaction(()=>{
+        const row=galleryRow.get(id);
+        if(!row||row.client_id!==clientId)fail(404,'gallery_unavailable','This gallery is unavailable for this client.');
+        const gallery=JSON.parse(row.payload);
+        if(gallery.revoked||gallery.previewOnly||gallery.published&&!galleryIsAvailable(gallery))
+          fail(409,'gallery_unavailable','Only current, approved galleries can be configured.');
+        const items=gallery.items.map(({versionId,fileName,collection})=>({versionId,fileName,collection:collection??null}));
+        const ids=items.map(x=>x.versionId), collections=[...new Set(items.map(x=>x.collection).filter(Boolean))];
+        const current=gallery.presentation||{};
+        if(settings!==undefined&&settings!==null){
+          const {title,coverVersionId,coverPosition,downloadsAllowed,photoOrder,collectionOrder,expiresAt}=settings;
+          const matches=(order,values)=>Array.isArray(order)&&order.length===values.length&&
+            new Set(order).size===values.length&&order.every(value=>values.includes(value));
+          if(typeof title!=='string'||!title.trim()||title.trim().length>160||
+            coverVersionId!==null&&!ids.includes(coverVersionId)||!['center','top','bottom'].includes(coverPosition)||
+            typeof downloadsAllowed!=='boolean'||!matches(photoOrder,ids)||!matches(collectionOrder,collections))
+            fail(400,'invalid_gallery_settings','Enter a title and choose the cover and display order from this gallery.');
+          if(expiresAt!==null){
+            const epoch=typeof expiresAt==='string'&&Date.parse(expiresAt);
+            const limit=accessDays>0?Date.now()+accessDays*86400000:Infinity;
+            if(!epoch||epoch<=Date.now()||epoch>limit||gallery.expiresAt&&epoch>Date.parse(gallery.expiresAt))
+              fail(400,'invalid_gallery_expiry','Choose a future expiration within the studio’s access policy and existing gallery expiration.');
+            gallery.expiresAt=new Date(epoch).toISOString();
+          }
+          gallery.presentation={title:title.trim(),coverVersionId,coverPosition,downloadsAllowed,photoOrder,collectionOrder};
+          store.db.prepare('UPDATE galleries SET payload=? WHERE id=?').run(JSON.stringify(gallery),id);
+        }
+        return {settings:{title:gallery.title,coverVersionId:null,coverPosition:'center',downloadsAllowed:true,
+          photoOrder:ids,collectionOrder:collections,...current,...gallery.presentation,expiresAt:gallery.expiresAt??null},items};
+      });
+      json(res,200,result);return true;
     }
     const staffGrant=route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/staff-grant$/i);
     if(staffGrant&&method==='POST'){

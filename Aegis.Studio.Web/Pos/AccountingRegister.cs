@@ -29,6 +29,7 @@ public sealed partial class AccountingStore
                 job_id uuid, kind text not null, tender integer, amount numeric(18,2) not null, actor text not null,
                 reason text, reference text, posted_at_utc timestamptz not null default clock_timestamp(),
                 business_date date);
+            alter table studio_register_entries add column if not exists amount_tendered numeric(18,2);
             create index if not exists ix_studio_register_entries_session on studio_register_entries(session_id,posted_at_utc);
             create index if not exists ix_studio_register_entries_job on studio_register_entries(job_id,posted_at_utc);
             create index if not exists ix_studio_register_entries_date on studio_register_entries(business_date,posted_at_utc);
@@ -108,7 +109,7 @@ public sealed partial class AccountingStore
 
     internal static void PostEntry(NpgsqlConnection c, NpgsqlTransaction tx, Guid id, Guid? sessionId,
         Guid sourceId, Guid? jobId, string kind, TenderKind? tender, decimal amount, string actor,
-        string? reason, string? reference)
+        string? reason, string? reference, decimal? amountTendered = null)
     {
         if (kind is "Deposit" or "Settlement" or "Sale" && tender is TenderKind.Card or TenderKind.BankTransfer or TenderKind.Cheque)
         {
@@ -128,11 +129,11 @@ public sealed partial class AccountingStore
             if ((bool)check.ExecuteScalar()!) throw new InvalidOperationException("This refund reference was already posted.");
         }
         Execute(c, tx, """
-            insert into studio_register_entries(id,session_id,source_id,job_id,kind,tender,amount,actor,reason,reference,business_date)
+            insert into studio_register_entries(id,session_id,source_id,job_id,kind,tender,amount,actor,reason,reference,business_date,amount_tendered)
             select $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,posting.date + case when $11 and exists(
-                select 1 from studio_register_day_closes where business_date=posting.date) then 1 else 0 end
+                select 1 from studio_register_day_closes where business_date=posting.date) then 1 else 0 end,$12::numeric
             from (select current_setting('studio.register_date')::date as date) posting
-            """, id, sessionId, sourceId, jobId, kind, tender.HasValue ? (int)tender.Value : null, amount, actor, reason, reference, !sessionId.HasValue);
+            """, id, sessionId, sourceId, jobId, kind, tender.HasValue ? (int)tender.Value : null, amount, actor, reason, reference, !sessionId.HasValue, amountTendered);
     }
 
     internal void MigrateRegisterHistory()
@@ -290,7 +291,7 @@ public sealed partial class AccountingStore
         using var c = database.OpenConnection();
         using var q = Command(c, null, """
             select e.id,null::uuid,e.id,e.job_id,e.kind,null::integer,e.amount,coalesce(e.recorded_by,''),
-                e.note,e.payment_method,e.created_at_utc,s.id,false,null::uuid,null::uuid
+                e.note,e.payment_method,e.created_at_utc,s.id,false,null::uuid,null::uuid,null::numeric
             from studio_financial_events e left join studio_pos_sales s on s.id=e.id and s.status=2
             where e.job_id=$1 and lower(e.kind) in ('payment','paymentconfirmation','deposit','refund','reversal','pos sale','pos refund')
                 and not exists(select 1 from studio_register_entries p where p.source_id=e.id)
@@ -301,7 +302,7 @@ public sealed partial class AccountingStore
                         where rr.source_kind='Payment' and rr.source_id=p.id and rr.status in ('Pending','Approved'))
                     and p.amount > coalesce((select sum(-re.amount) from studio_register_entries re
                         join studio_register_refund_requests rr on rr.id=re.source_id where rr.source_kind='Payment'
-                        and rr.source_id=p.id and rr.status='Executed'),0)),d.request_id,coalesce(d.operation_id,d.id)
+                        and rr.source_id=p.id and rr.status='Executed'),0)),d.request_id,coalesce(d.operation_id,d.id),p.amount_tendered
             from studio_register_entries p left join studio_pos_sales s on s.id=p.source_id and s.status=2
             left join studio_frontdesk_deposits d on d.id=p.source_id
             where p.job_id=$1 order by 11 desc,1
@@ -312,7 +313,8 @@ public sealed partial class AccountingStore
     internal static IReadOnlyList<RegisterEntry> ReadEntries(NpgsqlConnection c, NpgsqlTransaction? tx, string filter, params object?[] args)
     {
         using var q = Command(c, tx, $"""
-            select id,session_id,source_id,job_id,kind,tender,amount,actor,reason,reference,posted_at_utc
+            select id,session_id,source_id,job_id,kind,tender,amount,actor,reason,reference,posted_at_utc,
+                null::uuid,false,null::uuid,null::uuid,amount_tendered
             from studio_register_entries where {filter} order by posted_at_utc desc,id
             """, args);
         return ReadEntries(q);
@@ -330,7 +332,8 @@ public sealed partial class AccountingStore
                 PosSaleId = r.FieldCount > 11 && !r.IsDBNull(11) ? r.GetGuid(11) : null,
                 CanRequestPaymentRefund = r.FieldCount > 12 && r.GetBoolean(12),
                 BookingId = r.FieldCount > 13 && !r.IsDBNull(13) ? r.GetGuid(13) : null,
-                BookingReceiptId = r.FieldCount > 14 && !r.IsDBNull(14) ? r.GetGuid(14) : null
+                BookingReceiptId = r.FieldCount > 14 && !r.IsDBNull(14) ? r.GetGuid(14) : null,
+                AmountTendered = r.FieldCount > 15 && !r.IsDBNull(15) ? r.GetDecimal(15) : null
             });
         return entries;
     }

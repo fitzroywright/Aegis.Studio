@@ -68,7 +68,7 @@ public sealed record PaymentContext(bool ManagementEnabled, RegisterSession? Ses
         {
             AccountingStore.ValidateAmount(received);
             if (kind != TenderKind.Cash || received < amount)
-                throw new ArgumentException("Cash received must cover the cash payment amount.");
+                throw new ArgumentException("The amount tendered is less than the payment amount.");
         }
     }
 

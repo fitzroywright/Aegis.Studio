@@ -310,9 +310,10 @@ public sealed partial class StudioPosStore
                 ? JsonSerializer.Serialize(summary, PricingConfigurationStore.Json) : null);
         Save(sale, true, snapshot.ClientRequestId, existingConnection: c, existingTransaction: tx);
         var kind = mock ? "MockGallerySale" : snapshot.AppliesToBalance ? "Settlement" : "Sale";
-        foreach (var tender in sale.Tenders)
+        foreach (var (tender, supplied) in tenders.Zip(request.Tenders))
             AccountingStore.PostEntry(c, tx, tender.Id, session?.Id, sale.Id, jobId, kind, tender.Kind,
-                tender.Amount, cashierUserId, null, tender.Reference);
+                tender.Amount, cashierUserId, null, tender.Reference,
+                tender.Kind == TenderKind.Cash ? supplied.CashReceived ?? tender.Amount : null);
         if (jobId is Guid job)
         {
             WriteJobFinancialEvent(c, tx, sale.Id, job, snapshot.AppliesToBalance ? "Payment" : "POS Sale",

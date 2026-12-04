@@ -204,7 +204,7 @@
 .fd-grid-toolbar .fd-date{min-height:var(--studio-compact-button-height);white-space:nowrap}
 .fd-grid-toolbar .fd-received-calendar.mw-today-calendar-tools{flex-wrap:nowrap;gap:6px}
 .fd-grid-toolbar .mw-calendar-view-switch,.fd-grid-toolbar .mw-day-nav{display:flex;align-items:center;gap:0;padding:0;height:var(--studio-compact-button-height);box-sizing:border-box;white-space:nowrap}
-.fd-unified-work .fd-appointment-list > .fd-grid-toolbar :is(.fd-new-actions > button,.mw-calendar-view-switch > button,.mw-day-nav button) {
+.fd-unified-work .fd-appointment-list > .fd-grid-toolbar :is(.fd-new-actions > button,.fd-create-split > button,.mw-calendar-view-switch > button,.mw-day-nav button) {
   height: var(--studio-compact-button-height);
   min-height: var(--studio-compact-button-height);
   padding: var(--studio-compact-button-padding);
@@ -215,6 +215,13 @@
   font-size: var(--studio-compact-button-font-size);
   line-height: var(--studio-compact-button-line-height);
 }
+.fd-create-split{display:inline-flex;white-space:nowrap}
+.fd-create-split button:first-child{border-start-end-radius:0;border-end-end-radius:0}
+.fd-create-split button:last-child{border-start-start-radius:0;border-end-start-radius:0;border-inline-start:1px solid #806123;min-width:34px}
+.fd-create-menu{position:fixed;inset:auto;margin:0;padding:4px;min-width:188px;color:var(--theme-text);background:var(--theme-surface, Canvas);border:1px solid var(--theme-border);border-radius:8px;box-shadow:0 8px 20px #0003}
+.fd-create-menu button{box-sizing:border-box;width:100%;text-align:start;min-height:var(--studio-compact-button-height);padding:4px 9px;border:0;background:transparent;color:inherit}
+.fd-create-menu button:hover,.fd-create-menu button:focus-visible{background:var(--theme-surface-alt, ButtonFace)}
+.fd-create-menu button span{display:inline-block;width:1.35em}
 .fd-grid-toolbar .mw-calendar-view-switch>button.active{background:#234c73;color:#fff;border-color:#234c73}
 .fd-grid-toolbar .mw-calendar-control{position:relative;display:inline-flex;align-items:center;height:var(--studio-compact-button-height)}
 .fd-grid-toolbar input[data-fd-received-anchor]{position:absolute;left:0;bottom:0;width:1px;height:1px;min-width:0;min-height:0;padding:0;margin:0;border:0;opacity:0;pointer-events:none}

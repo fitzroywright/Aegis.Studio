@@ -17,7 +17,7 @@ public static class PricingEndpoints
     public static void MapStudioPricing(this WebApplication app)
     {
         app.MapGet("/api/finance/permissions", (ClaimsPrincipal user, StudioDatabase db) =>
-            Results.Ok(All.Concat([Crm.CrmPermissions.Financials, Crm.CrmPermissions.Send]).Where(permission => Has(db, user, permission)).ToArray())).RequireAuthorization();
+            Results.Ok(All.Concat([Crm.CrmPermissions.Financials, Crm.CrmPermissions.Send, Crm.CrmPermissions.Create]).Where(permission => Has(db, user, permission)).ToArray())).RequireAuthorization();
         var admin = app.MapGroup("/api/admin/taxes-discounts").RequireAuthorization();
         admin.MapGet("", (ClaimsPrincipal user, StudioDatabase db) =>
             Has(db, user, ManageTax) || Has(db, user, ManageDiscounts) || Has(db, user, ManagePromotions)

@@ -267,6 +267,11 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         if (external && due is null)
             due = Math.Max(0, current.Request.RequiredDeposit - current.RecordedDeposit);
         var total = payments.Sum(entry => entry.Payment.Amount);
+        bool receive = payments.Any(entry => entry.Payment.Purpose == "receive");
+        if (receive && payments.Any(entry => entry.Payment.Purpose != "receive"))
+            throw new ArgumentException("Use Receive Payment for every method in this payment.");
+        var depositOutstanding = Math.Max(0, current.Request.RequiredDeposit - current.RecordedDeposit);
+        bool receivedAsSettlement = receive && due.HasValue && total > depositOutstanding;
         if (total > 999999999 || due.HasValue && total > due.Value ||
             (payments.Any(entry => entry.Payment.Purpose == "full") && total != due) ||
             (payments.Any(entry => entry.Payment.Purpose == "partial") && total >= due))
@@ -283,11 +288,12 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         foreach (var entry in payments)
         {
             var payment = entry.Payment;
-            var kind = payment.Purpose is "full" or "partial" ? "Settlement" : "Deposit";
+            var kind = receivedAsSettlement || payment.Purpose is "full" or "partial" ? "Settlement" : "Deposit";
             var notes = entry.Payment.Notes;
             Guid depositId = Guid.NewGuid();
             AccountingStore.PostEntry(connection, tx, depositId, session?.Id, depositId, current.JobId, kind, entry.Method,
-                payment.Amount, user, notes ?? entry.Provider, entry.Reference);
+                payment.Amount, user, notes ?? entry.Provider, entry.Reference,
+                entry.Method == TenderKind.Cash ? payment.CashReceived ?? payment.Amount : null);
             CommercialTemplateStore.Execute(connection, tx, """
                 insert into studio_frontdesk_deposits(id,request_id,amount,currency,provider,reference,recorded_by,deposit_date,notes,operation_id,receipt_summary)
                 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
@@ -314,7 +320,7 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         using var c = database.OpenConnection();
         var booking = Find(c, null, bookingId) ?? throw new KeyNotFoundException("Booking was not found.");
         using var q = CommercialTemplateStore.Command(c, null, """
-            select d.provider,d.amount,d.reference,d.recorded_by,d.created_at_utc,d.receipt_summary::text,s.terminal_id
+            select d.provider,d.amount,d.reference,d.recorded_by,d.created_at_utc,d.receipt_summary::text,s.terminal_id,e.amount_tendered
             from studio_frontdesk_deposits d left join studio_register_entries e on e.id=d.id
             left join studio_register_sessions s on s.id=e.session_id
             where d.request_id=$1 and coalesce(d.operation_id,d.id)=$2
@@ -327,6 +333,8 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         var summary = r.IsDBNull(5) ? null : JsonSerializer.Deserialize<JobPaymentSummary>(r.GetString(5), Finance.PricingConfigurationStore.Json);
         var register = r.IsDBNull(6) ? null : r.GetString(6);
         List<PosReceiptTender> payments = [];
+        decimal? amountTendered = null, changeDue = null;
+        bool historicCash = false;
         do
         {
             var provider = r.GetString(0);
@@ -335,11 +343,22 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
                 "cash" => "Cash", "card" when !actor.StartsWith("Website", StringComparison.Ordinal) => "Card",
                 "banktransfer" or "bank" => "BankTransfer", "cheque" => "Cheque", _ => provider
             };
-            payments.Add(new(method,r.GetDecimal(1),method == "Cash" ? null : r.GetString(2)));
+            var amount = r.GetDecimal(1);
+            if (method == "Cash")
+            {
+                if (r.IsDBNull(7)) historicCash = true;
+                else
+                {
+                    amountTendered = (amountTendered ?? 0) + r.GetDecimal(7);
+                    changeDue = (changeDue ?? 0) + r.GetDecimal(7) - amount;
+                }
+            }
+            payments.Add(new(method,amount,method == "Cash" ? null : r.GetString(2)));
         } while (r.Read());
         return new(operation,operation,booking.JobId,$"DEP-{at:yyyyMMdd}-{operation.ToString("N")[..8].ToUpperInvariant()}",
             booking.Request.ClientName,booking.Request.Title,actor,booking.Request.Currency,[],payments,
-            payments.Sum(p=>p.Amount),at,Settlement:summary,Register:register,HistoricalBalanceUnavailable:summary is null);
+            payments.Sum(p=>p.Amount),at,Settlement:summary,Register:register,HistoricalBalanceUnavailable:summary is null,
+            AmountTendered:historicCash ? null : amountTendered,ChangeDue:historicCash ? null : changeDue);
     }
 
     private static (VerifiedDepositRequest Payment, string Provider, string Reference, string Currency, TenderKind Method)
@@ -350,7 +369,7 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
             string.IsNullOrWhiteSpace(payment.Reference) || payment.Reference.Length > 200)
             throw new ArgumentException("Provider and payment reference are required.");
         if ((payment.Notes?.Length ?? 0) > 4000) throw new ArgumentException("Deposit notes must be at most 4000 characters.");
-        if (payment.Purpose is not (null or "deposit") && (external || payment.Purpose is not ("partial" or "full")))
+        if (payment.Purpose is not (null or "deposit") && (external || payment.Purpose is not ("partial" or "full" or "receive")))
             throw new ArgumentException("Choose a valid payment purpose.");
         string provider = payment.Provider.Trim().ToLowerInvariant();
         var method = provider switch

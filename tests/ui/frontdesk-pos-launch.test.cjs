@@ -24,7 +24,7 @@ function setup(){
     w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
     for(const name of ['studio-dialog.js','studio-payment.js','commercial-finance.js','pos.js','frontdesk-pos.js'])load(w,name);
     const booking={id:'booking-1',jobId:'job-1',status:'Pending',recordedDeposit:25,request:{clientName:'Morgan',title:'Portrait',requiredDeposit:100,currency:'JMD'}};
-    const depositSummary={...summary,status:'Pending',pendingBooking:true,requiredDeposit:100,depositPaid:25,depositOutstanding:75};
+    const depositSummary={...summary,status:'Pending',pendingBooking:true,bookingRequestId:booking.id,requiredDeposit:100,depositPaid:25,depositOutstanding:75};
     w.frontDeskRequests=[booking,{...booking,id:'confirmed',status:'Confirmed'}];
     w.frontDeskJobs=[{id:booking.jobId}];
     w.frontDeskDetails=new Map([[booking.jobId,{}]]);
@@ -46,14 +46,16 @@ const field=(w,input,value,type='input')=>{
     input.dispatchEvent(new w.Event(type,{bubbles:true}));
 };
 
-test('Take Payment opens over Front Desk and begins with one payment for the full outstanding balance',async t=>{
+test('Receive Payment opens over Front Desk and begins with one payment for the full outstanding balance',async t=>{
     const {w,windows}=setup();t.after(()=>w.close());
     const dialog=await w.launchFrontDeskPos('TakePayment',{jobId:'counter-job'});
     await settle();
     assert.ok(dialog.matches('dialog.studio-payment-dialog[open]'));
-    assert.match(dialog.textContent,/Take Payment.*Morgan.*Portrait.*Q-0123/s);
-    assert.match(dialog.textContent,/Discounts.*2,000.*GCT.*2,700.*Outstanding balance.*10,700/s);
+    assert.match(dialog.textContent,/Receive Payment.*Morgan.*Portrait.*Q-0123/s);
+    assert.match(dialog.textContent,/Discounts.*2,000.*GCT.*2,700.*Balance Due.*10,700/s);
     assert.equal(dialog.querySelector('[data-amount]').value,'10700.00');
+    assert.equal(dialog.querySelector('[data-kind]').value,'Cash');
+    assert.equal(dialog.querySelector('[data-cash] input').value,'10700.00');
     assert.equal(dialog.querySelectorAll('.studio-payment-row').length,1);
     assert.equal(dialog.querySelector('[data-split]').checked,false);
     assert.match(dialog.textContent,/Counter A · studio.staff · Open/);
@@ -70,6 +72,11 @@ test('Cash change, partial payment, multiple methods and removal update allocati
     field(w,first.querySelector('[data-amount]'),'5000');
     field(w,first.querySelector('[data-cash] input'),'5500');
     assert.match(first.querySelector('[data-change]').textContent,/500\.00/);
+    field(w,first.querySelector('[data-cash] input'),'4900');
+    assert.match(first.querySelector('[data-cash] input').validationMessage,/less than/);
+    assert.equal(form.querySelector('[type=submit]').disabled,true);
+    first.querySelector('[data-exact-cash]').click();
+    assert.equal(first.querySelector('[data-cash] input').value,'5000');
     assert.match(form.querySelector('[data-payment-remaining]').textContent,/5,700\.00/);
     assert.equal(form.querySelector('[type=submit]').disabled,false);
     form.querySelector('[data-split]').click();
@@ -132,7 +139,7 @@ test('Deposit toolbar offers pending bookings and requires a bank reference',asy
     assert.deepEqual(Array.from(form.elements.bookingId.options,o=>o.value),['','booking-1']);
     field(w,form.elements.bookingId,'booking-1','change');
     await settle();
-    assert.equal(dialog.querySelector('h2').textContent,'Record Deposit');
+    assert.equal(dialog.querySelector('h2').textContent,'Receive Payment');
     assert.equal(form.querySelector('[data-amount]').value,'75.00');
     field(w,form.querySelector('[data-kind]'),'BankTransfer','change');
     assert.equal(form.querySelector('[data-reference] input').required,true);
@@ -208,7 +215,7 @@ test('A duplicate submit is ignored and a failed response retries the same booki
     assert.match(JSON.parse(posts[1][1].body).payments[0].reference,/^[0-9a-f-]{36}$/);
     assert.equal(w.frontDeskRequests[0],updated);
     assert.equal(renders,1);
-    assert.match(dialog.textContent,/Deposit recorded/);
+    assert.match(dialog.textContent,/Payment completed/);
 });
 
 test('Shared navigation does not duplicate the Front Desk content action bar',()=>{const {w}=setup();try{w.fetch=async()=>({ok:true,json:async()=>[]});w.document.body.innerHTML='<nav id="studioBreadcrumb"></nav><div id="studioPageTools"></div><div class="shell"><main></main></div>';w.document.body.dataset.studioView='today';w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-shell-nav.js'),'utf8'));w.document.dispatchEvent(new w.Event('DOMContentLoaded'));for(const view of ['today','frontdesk','jobs','workspaces','media','production','messages','schedule']){w.document.body.dataset.studioView=view;w.StudioShell.sync(view);assert.equal(w.document.querySelectorAll('[data-rail-card="actions"] [data-studio-financial-action],[data-studio-new-client],[data-studio-close-register]').length,0,view);}}finally{w.close();}});
@@ -282,7 +289,7 @@ test('New Sale opens one popup and completes a walk-in sale with the receipt in 
     assert.equal(JSON.parse(created[1].body).lines[0].quantity,2);
     assert.equal(JSON.parse(created[1].body).expectedTotal,1500);
     assert.equal(completed[1].headers['X-Studio-Pos-Launch'],'sale-token');
-    assert.deepEqual(JSON.parse(completed[1].body).tenders,[{kind:'Cash',amount:1500,reference:null,cashReceived:null,operationId:JSON.parse(completed[1].body).tenders[0].operationId}]);
+    assert.deepEqual(JSON.parse(completed[1].body).tenders,[{kind:'Cash',amount:1500,reference:null,cashReceived:1500,operationId:JSON.parse(completed[1].body).tenders[0].operationId}]);
     assert.equal(w.document.querySelectorAll('dialog[open]').length,1);
     dialog.querySelector('[data-receipt]').click();
     await settle();

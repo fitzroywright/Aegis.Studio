@@ -2,6 +2,8 @@ import { createIntakeApi } from './intake-api.mjs';
 import { galleryIsAvailable } from './intake-store.mjs';
 import { ClientAuthentication } from './client-auth.mjs';
 import http from 'node:http';
+import archiver from 'archiver';
+import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -202,7 +204,7 @@ export function createServer(env = process.env) {
       if(req.method==='GET'&&url.pathname==='/api/client-galleries'){
         if(!user||!user.clientId){json(res,401,{message:'Verified client identity linking is required.'});return;}
         const rows=intake.store.db.prepare('SELECT id,payload FROM galleries WHERE client_id=?').all(user.clientId);
-        json(res,200,{items:rows.map(x=>JSON.parse(x.payload)).filter(x=>galleryIsAvailable(x)).map(x=>({reference:x.id,title:x.title,expiresAt:x.expiresAt??null}))});return;
+        json(res,200,{items:rows.map(x=>JSON.parse(x.payload)).filter(x=>galleryIsAvailable(x)).map(x=>({reference:x.id,title:x.presentation?.title??x.title,expiresAt:x.expiresAt??null}))});return;
       }
       if(req.method==='POST'&&url.pathname==='/api/v1/client-link-proofs/redeem'){
         requireSameOrigin(req,url);
@@ -219,11 +221,12 @@ export function createServer(env = process.env) {
       const galleryPath=staffPath ? '/api/galleries/'+staffPath[1]+staffPath[2].slice(3) : url.pathname;
       const galleryPage = galleryPath.match(/^\/api\/galleries\/([0-9a-f-]{36})$/i);
       const galleryItem = galleryPath.match(/^\/api\/galleries\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/(preview|thumbnail|download)$/i);
+      const archiveDownload = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/download$/i);
       const selection = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/selections\/([0-9a-f-]{36})$/i);
       const submit = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/selections\/submit$/i);
       const checkout = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/checkout(?:\/([0-9a-f-]{36}))?$/i);
-      if(galleryPage||galleryItem||selection||submit||checkout){
-        const galleryId=(galleryPage||galleryItem||selection||submit||checkout)[1];
+      if(galleryPage||galleryItem||archiveDownload||selection||submit||checkout){
+        const galleryId=(galleryPage||galleryItem||archiveDownload||selection||submit||checkout)[1];
         let gallery;
         if(staffPath){
           const session=String(req.headers.cookie||'').match(/(?:^|; *)StudioStaffGallery=([0-9a-f]{64})(?:;|$)/)?.[1];
@@ -234,7 +237,10 @@ export function createServer(env = process.env) {
           const row=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
           if(!row||row.client_id!==user.clientId){json(res,404,{message:'Gallery not found.'});return;}
           gallery=JSON.parse(row.payload);
-          if(!galleryIsAvailable(gallery)){json(res,404,{message:'Gallery is unavailable.'});return;}
+          if(!galleryIsAvailable(gallery)){
+            const expired=gallery.published&&gallery.expiresAt&&Date.parse(gallery.expiresAt)<=Date.now();
+            json(res,expired?410:404,{message:expired?'This gallery has expired. Contact the studio if you need access again.':'This gallery is unavailable. Contact the studio to check your gallery link.'});return;
+          }
         }
         const isDemo = !staffPath && galleryId === mockGallery;
         const mockPath = '/api/public/v1/mock-gallery/' + galleryId + '/' + user?.clientId;
@@ -252,14 +258,17 @@ export function createServer(env = process.env) {
           const after = url.searchParams.get('after');
           const hasPage = requestedLimit !== null || after !== null;
           const limit = requestedLimit === null ? 48 : Number(requestedLimit);
-          const start = after === null ? 0 : gallery.items.findIndex(item => item.versionId === after) + 1;
+          const settings=gallery.presentation||{};
+          const byId=new Map(gallery.items.map(item=>[item.versionId,item]));
+          const ordered=settings.photoOrder?settings.photoOrder.map(id=>byId.get(id)):gallery.items;
+          const start = after === null ? 0 : ordered.findIndex(item => item.versionId === after) + 1;
           if (hasPage && (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || (after !== null && start === 0))) {
             json(res,400,{message:'Invalid gallery page.'});return;
           }
-          const items = hasPage ? gallery.items.slice(start, start + limit) : gallery.items;
-          const nextCursor = hasPage && start + limit < gallery.items.length ? items.at(-1).versionId : null;
+          const items = hasPage ? ordered.slice(start, start + limit) : ordered;
+          const nextCursor = hasPage && start + limit < ordered.length ? items.at(-1).versionId : null;
           const selected=new Set(staffPath?[]:intake.store.db.prepare('SELECT id FROM selections WHERE gallery_id=? AND selected=1').all(galleryId).map(x=>x.id));
-          const finalDeliveryAvailable=!staffPath && !isDemo && await authorizeDownload(galleryId,user.clientId).catch(()=>false);
+          const finalDeliveryAvailable=settings.downloadsAllowed!==false && !staffPath && !isDemo && await authorizeDownload(galleryId,user.clientId).catch(()=>false);
           let demoCheckout = null;
           if(isDemo){
             try {
@@ -267,14 +276,61 @@ export function createServer(env = process.env) {
               if(response.ok) demoCheckout = await response.json();
             } catch { /* Protected proofs remain available during a Studio outage. */ }
           }
-          json(res,200,{reference:galleryId,publicationId:galleryId,title:gallery.title,expiresAt:gallery.expiresAt??null,finalDeliveryAvailable, ...(isDemo ? {demoCheckout} : {}),
-            items:items.map(x=>({...x,selected:selected.has(x.versionId)})),
+          json(res,200,{reference:galleryId,publicationId:galleryId,title:settings.title??gallery.title,
+            clientName:gallery.clientName??null,sessionDate:gallery.sessionDate??null,staffPreview:Boolean(staffPath&&!gallery.published),coverVersionId:settings.coverVersionId??ordered[0]?.versionId,
+            coverPosition:settings.coverPosition??'center',photoCount:ordered.length,
+            collections:settings.collectionOrder??[...new Set(ordered.map(item=>item.collection).filter(Boolean))],
+            expiresAt:gallery.expiresAt??null,finalDeliveryAvailable, ...(isDemo ? {demoCheckout} : {}),
+            items:items.map(({versionId,fileName,collection})=>({versionId,fileName,collection:collection??null,selected:selected.has(versionId)})),
             ...(hasPage && after === null ? {selectedVersions:[...selected]} : {}),nextCursor});return;
+        }
+        if(archiveDownload&&req.method==='GET'){
+          const permitted=()=>{
+            const row=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
+            if(row?.client_id!==user.clientId||clientAuth.current(req)?.clientId!==user.clientId)return false;
+            const current=JSON.parse(row.payload);
+            return galleryIsAvailable(current)&&current.presentation?.downloadsAllowed!==false;
+          };
+          if(isDemo||gallery.presentation?.downloadsAllowed===false||!await authorizeDownload(galleryId,user.clientId)||!permitted()){
+            json(res,403,{code:'gallery_download_unavailable',message:'This gallery is not available for download.'});return;
+          }
+          const archive=archiver('zip',{store:true});
+          const downloadClosed=new AbortController();
+          res.once('close',()=>downloadClosed.abort());
+          res.writeHead(200,{'Content-Type':'application/zip','Cache-Control':'private, no-store',
+            'X-Content-Type-Options':'nosniff','Content-Disposition':'attachment; filename="Studio-Gallery.zip"'});
+          const transfer=pipeline(archive,res);
+          // Observe early disconnects while a source photograph is being opened.
+          transfer.catch(()=>{});
+          try{
+            for(const [index,item] of gallery.items.entries()){
+              if(res.destroyed||!permitted()||!await authorizeDownload(galleryId,user.clientId,item.versionId))
+                throw new Error('Gallery access changed during download.');
+              const original=await intake.mediaStorage.get(galleryId,item.versionId,'original')??
+                intake.store.db.prepare('SELECT content,type FROM media WHERE gallery_id=? AND id=?').get(galleryId,item.versionId);
+              if(!original?.stream&&!original?.content?.length)throw new Error('A gallery original was unavailable.');
+              if(res.destroyed||!permitted()){
+                original.stream?.destroy();
+                throw new Error('Gallery access changed during download.');
+              }
+              const extension={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[original.type]||'photo';
+              const saved=once(archive,'entry',{signal:AbortSignal.any([AbortSignal.timeout(120000),downloadClosed.signal])});
+              archive.append(original.stream??Buffer.from(original.content),{name:`Photograph-${index+1}.${extension}`});
+              await saved;
+            }
+            await archive.finalize();
+            await transfer;
+          }catch(error){
+            archive.destroy(error);
+            await transfer.catch(()=>{});
+          }
+          return;
         }
         if(galleryItem&&req.method==='GET'){
           const version=galleryItem[2];
           if(!gallery.items.some(x=>x.versionId===version)){json(res,404,{message:'Photograph not found.'});return;}
           if(galleryItem[3]==='download'){
+            if(gallery.presentation?.downloadsAllowed===false){json(res,403,{message:'Downloads are disabled for this gallery.'});return;}
             let authorized, hash;
             try {
               if(isDemo){
@@ -289,7 +345,7 @@ export function createServer(env = process.env) {
             if(!authorized){json(res,403,{message:'This photograph is not available for download.'});return;}
             const latest=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
             if(!latest || latest.client_id!==user.clientId || clientAuth.current(req)?.clientId!==user.clientId ||
-                !galleryIsAvailable(JSON.parse(latest.payload))){
+                !galleryIsAvailable(JSON.parse(latest.payload)) || JSON.parse(latest.payload).presentation?.downloadsAllowed===false){
               json(res,404,{message:'Gallery is unavailable.'});return;
             }
             const legacy=intake.store.db.prepare('SELECT content,type FROM media WHERE gallery_id=? AND id=?').get(galleryId,version);
@@ -330,7 +386,13 @@ export function createServer(env = process.env) {
       }
       json(res, 404, { message: 'Not found.' });
     } catch (error) {
-      if (!res.headersSent) json(res, error.status || 503, { code:error.code || 'service_unavailable', message: error.status ? error.message : 'Public service unavailable. Retry using the same request key.',fieldErrors:error.fields || {},correlationId:randomUUID() },error.status===429?{'Retry-After':'60'}:{});
+      if (!res.headersSent) {
+        const correlationId=randomUUID();
+        if(!error.status||error.status>=500)console.error('Public site request failed',{correlationId,errorType:error.name,code:error.code||'service_unavailable'});
+        json(res,error.status||503,{code:error.code||'service_unavailable',message:error.status?error.message:
+          'The website could not complete this request. Share the reference with the studio if you need help.',
+          fieldErrors:error.fields||{},correlationId},error.status===429?{'Retry-After':'60'}:{});
+      }
       else res.end();
     }
   });

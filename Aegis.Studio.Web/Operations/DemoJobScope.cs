@@ -14,6 +14,12 @@ internal static class DemoJobScope
              and (b.id::text like 'de000000-%' or b.id::text like 'de100000-%' or b.external_booking_id like 'DEMO-%')))
         """;
 
+    internal static bool ContainsNonDemoJobs(NpgsqlConnection connection)
+    {
+        using var command = new NpgsqlCommand("select exists(select 1 from studio_jobs j where " + Predicate + " is not true)", connection);
+        return command.ExecuteScalar() is true;
+    }
+
     internal static List<(Guid Id, string Title)> Read(NpgsqlConnection connection)
     {
         using var command = new NpgsqlCommand("select j.id,j.title from studio_jobs j where " + Predicate + " order by j.id", connection);

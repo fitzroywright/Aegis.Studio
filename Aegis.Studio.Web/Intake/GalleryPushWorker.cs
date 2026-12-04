@@ -96,9 +96,9 @@ public sealed class GalleryPushWorker(StudioDatabase database,IFileStorage stora
         if(publications is not null)WorkflowStore.Sql(c,null,"select pg_advisory_lock(72919349)");
         if(publications is not null || (bool)WorkflowStore.Scalar(c,null,"select pg_try_advisory_lock(72919349)")!)try
         {
-            var work=new List<(Guid Id,Guid Job,Guid Client,Guid Workspace,string ClientName,string ClientEmail,string Title,string Manifest)>();
+            var work=new List<(Guid Id,Guid Job,Guid Client,Guid Workspace,string ClientName,string ClientEmail,string Title,string Manifest,string? SessionDate)>();
             using(var q=WorkflowStore.Command(c,null,"""
-              select p.id,p.job_id,j.client_id,j.workspace_id,coalesce(c.display_name,j.client_name),coalesce(c.email,''),j.title,s.manifest::text from studio_workflow_publications p
+              select p.id,p.job_id,j.client_id,j.workspace_id,coalesce(c.display_name,j.client_name),coalesce(c.email,''),j.title,s.manifest::text,to_char(j.event_date,'YYYY-MM-DD') from studio_workflow_publications p
               join studio_workflow_submissions s on s.id=p.submission_id join studio_jobs j on j.id=p.job_id
               left join studio_clients c on c.id=j.client_id
               left join studio_gallery_exports e on e.publication_id=p.id
@@ -107,15 +107,15 @@ public sealed class GalleryPushWorker(StudioDatabase database,IFileStorage stora
                 where newer.job_id=j.id and newer.kind='Finished' and newer.revision>s.revision)
               and (($1::uuid[] is null and p.provider<>'DemoSynthetic') or p.id=any($1))
               and coalesce(e.state,'Pending') not in ('Published','Revoked','PendingReview') order by coalesce(e.updated_at_utc,p.created_at_utc),p.id limit 10
-              """,(object?)publications??DBNull.Value))using(var r=q.ExecuteReader())while(r.Read())work.Add((r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetGuid(3),r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7)));
+              """,(object?)publications??DBNull.Value))using(var r=q.ExecuteReader())while(r.Read())work.Add((r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),r.GetGuid(3),r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7),r.IsDBNull(8)?null:r.GetString(8)));
             foreach(var p in work)
             {
                 try
                 {
-                    var media=new List<(Guid Version,string Name,string Path,string Type)>();
-                    using(var q=WorkflowStore.Command(c,null,"select v.id,v.file_name,v.stored_path,v.content_type from jsonb_array_elements($2::jsonb) x join studio_asset_versions v on v.id=(x->>'versionId')::uuid and v.job_id=$1",p.Job,p.Manifest))using(var r=q.ExecuteReader())while(r.Read())media.Add((r.GetGuid(0),r.GetString(1),r.GetString(2),r.GetString(3)));
+                    var media=new List<(Guid Version,string Name,string Path,string Type,string? Collection)>();
+                    using(var q=WorkflowStore.Command(c,null,"select v.id,v.file_name,v.stored_path,v.content_type,nullif(col.collection_name,'Unclassified') from jsonb_array_elements($2::jsonb) x join studio_asset_versions v on v.id=(x->>'versionId')::uuid and v.job_id=$1 left join studio_job_asset_collections col on col.job_id=v.job_id and col.asset_key=v.asset_key",p.Job,p.Manifest))using(var r=q.ExecuteReader())while(r.Read())media.Add((r.GetGuid(0),r.GetString(1),r.GetString(2),r.GetString(3),r.IsDBNull(4)?null:r.GetString(4)));
                     if(media.Count==0||media.Count!=JsonSerializer.Deserialize<JsonElement>(p.Manifest).GetArrayLength())throw new InvalidOperationException("Pinned media unavailable.");
-                    var staged=await site.PostJson("/api/v1/galleries",new{id=p.Id,clientId=p.Client.ToString("D"),title=p.Title,finalDeliveryAvailable=true,items=media.Select(m=>new{versionId=m.Version,fileName=m.Name}).ToArray()},ct);
+                    var staged=await site.PostJson("/api/v1/galleries",new{id=p.Id,clientId=p.Client.ToString("D"),title=p.Title,clientName=p.ClientName,sessionDate=p.SessionDate,finalDeliveryAvailable=true,items=media.Select(m=>new{versionId=m.Version,fileName=m.Name,collection=m.Collection}).ToArray()},ct);
                     var stored=staged.TryGetProperty("storedVersionIds",out var versions)?versions.EnumerateArray().Select(x=>x.GetGuid()).ToHashSet():new HashSet<Guid>();
                     foreach(var m in media.Where(m=>!stored.Contains(m.Version))){await using var file=await storage.OpenReadAsync("VersionStore/"+m.Path,ct);await site.PutFile($"/api/v1/galleries/{p.Id:D}/media/{m.Version:D}",file,m.Type,ct);}
                     // The review conversation and export state commit together. A retry reuses the conversation.

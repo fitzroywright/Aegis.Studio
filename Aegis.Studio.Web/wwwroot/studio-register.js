@@ -64,9 +64,10 @@
     async function history(title, url, jobId) {
         const entries = await json(url);
         const dialog = studioDialog(title, '<div class="studio-compact-form"><label>Search transactions<input type="search" data-transaction-search placeholder="Search by method, amount or reference" autofocus></label>' + grid(
-            ['Date','Type','Method','Amount','Recorded by','Reason / reference', ...(jobId ? ['Register session','Actions'] : [])],
+            ['Date','Type','Method','Amount','Amount Tendered','Change Due','Recorded by','Reason / reference', ...(jobId ? ['Register session','Actions'] : [])],
             entries.map(row => cells([
                 esc(stamp(row.postedAtUtc)), esc(label(row.kind)), esc(window.StudioPayment?.labels[row.tender] || row.tender || '—'), amount(row.amount),
+                row.amountTendered==null?'—':amount(row.amountTendered), row.changeDue==null?'—':amount(row.changeDue),
                 esc(row.actor || '—'), esc([row.reason,row.reference].filter(Boolean).join(' / ') || '—'),
                 ...(jobId ? [
                     row.sessionId ? esc(row.sessionId) : '—',

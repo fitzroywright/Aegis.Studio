@@ -123,7 +123,7 @@ public static class DemoDataEndpoints
         DemoJobPhotoPopulation.Seed(database,storage,login,report);
         DemoSessionPlans.Seed(database,login,report);
         Aegis.Studio.Web.Crm.CrmDemo.Seed(database,login);
-        DemoClientGalleries.Seed(database,storage);
+        DemoClientGalleries.Seed(database);
         DemoDatasetFinalizer.Complete(database,storage,login,report);
         DemoClientGalleries.Validate(database,report);
         SeedDistinctStaffPhotos(database,report);

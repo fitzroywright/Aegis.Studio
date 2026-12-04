@@ -10,7 +10,7 @@ namespace Aegis.Studio.Web.Pos;
 public sealed record JobPaymentSummary(string Customer, string Description, string? Reference, string Status,
     Guid WorkspaceId, string Currency, PriceSnapshot? Pricing, PublicBookingTax? BookingTax,
     decimal? TotalCharges, decimal Paid, decimal Refunds, decimal? RequiredDeposit, decimal? DepositPaid,
-    bool PendingBooking, decimal? LedgerDiscount = null, bool IncompletePricing = false)
+    bool PendingBooking, decimal? LedgerDiscount = null, bool IncompletePricing = false, Guid? BookingRequestId = null)
 {
     public decimal? Balance => TotalCharges is decimal total ? Math.Max(0, total - Paid) : null;
     public decimal? DepositOutstanding => RequiredDeposit is decimal required ? Math.Max(0, required - (DepositPaid ?? 0)) : null;
@@ -28,7 +28,8 @@ public sealed record JobPaymentSummary(string Customer, string Description, stri
             select j.client_name,j.title,v.intake_reference,j.status,j.workspace_id,r.status,r.payload::text,
                 r.id,coalesce(f.charges,0),coalesce(f.paid,0),coalesce(f.refunds,0),coalesce(f.discount,0),
                 coalesce(f.priced,false),coalesce(f.has_charge,false),coalesce(d.deposit,0),
-                f.sales,f.sale_refunds,{(includeSales ? "s.snapshots,s.incomplete" : "null::text,false")}
+                f.sales,f.sale_refunds,{(includeSales ? "s.snapshots,s.incomplete" : "null::text,false")},
+                f.charge_snapshots,coalesce(f.unpriced_charge,false)
             from studio_jobs j
             left join studio_conversations v on v.id=j.conversation_id
             left join lateral (
@@ -44,7 +45,10 @@ public sealed record JobPaymentSummary(string Customer, string Description, stri
                     -sum(amount) filter(where lower(kind) in ('refund','reversal')) refunds,
                     -sum(amount) filter(where lower(kind)='discount') discount,
                     bool_or(lower(kind) in ('charge','adjustment','discount')) priced,
-                    bool_or(lower(kind)='charge') has_charge
+                    bool_or(lower(kind)='charge') has_charge,
+                    jsonb_agg(pricing_snapshot order by created_at_utc,id)
+                        filter(where lower(kind)='charge' and pricing_snapshot is not null)::text charge_snapshots,
+                    bool_or(pricing_snapshot is null) filter(where lower(kind)='charge') unpriced_charge
                 from studio_financial_events where job_id=j.id
             ) f on true
             left join lateral (
@@ -66,12 +70,14 @@ public sealed record JobPaymentSummary(string Customer, string Description, stri
             publishedTotal.HasValue && row.GetBoolean(12))
             total = publishedTotal + ledgerTotal;
         if (!row.IsDBNull(15)) total = (total ?? 0) + row.GetDecimal(15);
+        var snapshots = new List<PriceSnapshot>();
+        if (pricing is not null) snapshots.Add(pricing);
+        if (!row.IsDBNull(19))
+            snapshots.AddRange(JsonSerializer.Deserialize<PriceSnapshot[]>(row.GetString(19), Finance.PricingConfigurationStore.Json)!);
         if (!row.IsDBNull(17) && (publishedTotal is null || pricing is not null))
-        {
-            var sales = JsonSerializer.Deserialize<PriceSnapshot[]>(row.GetString(17), Finance.PricingConfigurationStore.Json)!;
-            if (pricing is not null) sales = [pricing, ..sales];
-            pricing = sales[0] with { Lines = sales.SelectMany(sale => sale.Lines).ToArray() };
-        }
+            snapshots.AddRange(JsonSerializer.Deserialize<PriceSnapshot[]>(row.GetString(17), Finance.PricingConfigurationStore.Json)!);
+        if (snapshots.Count > 0)
+            pricing = snapshots[0] with { Lines = snapshots.SelectMany(snapshot => snapshot.Lines).ToArray() };
         var paid = row.GetDecimal(9);
         var refunds = row.GetDecimal(10);
         var reference = request?.QuotationReference ?? (row.IsDBNull(2) ? null : row.GetString(2));
@@ -80,6 +86,7 @@ public sealed record JobPaymentSummary(string Customer, string Description, stri
         return new(row.GetString(0), row.GetString(1), reference, row.GetString(3), row.GetGuid(4),
             request?.Currency ?? "JMD", pricing, booked?.Tax, total, paid, refunds + (row.IsDBNull(16) ? 0 : row.GetDecimal(16)), request?.RequiredDeposit,
             request is null ? null : Math.Max(0, row.GetDecimal(14) - refunds),
-            !row.IsDBNull(5) && row.GetString(5) is not ("Confirmed" or "Cancelled"), row.GetDecimal(11), row.GetBoolean(18) || (pricing is not null && publishedTotal is null && row.GetBoolean(13)));
+            !row.IsDBNull(5) && row.GetString(5) is not ("Confirmed" or "Cancelled"), row.GetDecimal(11), row.GetBoolean(18) || (publishedTotal is null && row.GetBoolean(20)),
+            row.IsDBNull(7) ? null : row.GetGuid(7));
     }
 }

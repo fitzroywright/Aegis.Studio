@@ -23,7 +23,10 @@ public sealed class DemoJobScopeTests
             Run("insert into studio_jobs values($1,'Graduation Portrait',$2)", realJob, Guid.NewGuid());
             Run("insert into studio_bookings values($1,$2,'DEMO-FULL-404')", Guid.NewGuid(), bookingJob);
             Run("insert into studio_frontdesk_requests values($1,$2,'demo-seed')", Guid.NewGuid(), frontDeskJob);
+            Assert.True(DemoJobScope.ContainsNonDemoJobs(connection));
             var ids = DemoJobScope.Read(connection).Select(j => j.Id).ToHashSet();
+            Run("delete from studio_jobs where id=$1", realJob);
+            Assert.False(DemoJobScope.ContainsNonDemoJobs(connection));
             Assert.Equal(4, ids.Count);
             Assert.Contains(seeded, ids); Assert.Contains(conversationJob, ids); Assert.Contains(bookingJob, ids); Assert.Contains(frontDeskJob, ids);
             Assert.DoesNotContain(realJob, ids);

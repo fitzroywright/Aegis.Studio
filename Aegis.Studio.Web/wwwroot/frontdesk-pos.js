@@ -29,7 +29,7 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
             ?'This booking is no longer eligible for deposits.':summary.balance===0?'This booking has no outstanding balance.':''};
     };
     return openPaymentCollection({
-        title:'Record Deposit',action:'Record Deposit',selection:selected?.id,picker,showDeposit:true,refresh,
+        title:'Receive Payment',action:'Complete Payment',selection:selected?.id,picker,showDeposit:true,refresh,
         extra:`<details class="studio-payment-tax-details"><summary>Deposit date and notes</summary>
             <label>Deposit date<input name="depositDate" type="date" value="${frontDeskDateKey(new Date())}" required></label>
             <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label></details>`,
@@ -43,12 +43,12 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
             const updated=await paymentWrite(`/api/frontdesk/booking-requests/${id}/deposits/batch`,{
                 operationId:attempt.id,terminalId:context.session?.terminalId,sessionId:context.session?.id,
                 payments:payments.map(payment=>({amount:payment.amount,currency:summary.currency,provider:payment.kind,
-                    reference:payment.reference||payment.operationId,cashReceived:payment.cashReceived,depositDate:details.depositDate,notes:details.notes?.trim()||null}))
+                    reference:payment.reference||payment.operationId,cashReceived:payment.cashReceived,purpose:'receive',depositDate:details.depositDate,notes:details.notes?.trim()||null}))
             },attempt.launch);
             return {updated,receiptId:attempt.id};
         },
         success:({updated,receiptId},dialog)=>{
-            offerPaymentReceipt(dialog,current=>showBookingReceipt(updated.id,receiptId,current),'Deposit recorded.');
+            offerPaymentReceipt(dialog,current=>showBookingReceipt(updated.id,receiptId,current),'Payment completed.');
             void refreshFrontDeskDeposit(updated);
         }
     });
@@ -450,7 +450,7 @@ async function pickFrontDeskFinancialAction(action,bookingId){
     if(action==='NewSale')return openFrontDeskNewSale();
     if(action==='WalkInSales')return openFrontDeskWalkInSales();
     const jobs=frontDeskJobs.filter(j=>!frontDeskSelectedClientId||j.clientId===frontDeskSelectedClientId);
-    const d=studioDialog(action==='TakePayment'?'Take Payment':action==='IssueRefund'?'Request refund':'Payment history',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'transaction'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><div role="alert"></div></form>`);
+    const d=studioDialog(action==='TakePayment'?'Receive Payment':action==='IssueRefund'?'Request refund':'Payment history',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'transaction'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><div role="alert"></div></form>`);
     const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(action==='IssueRefund'){await pickFrontDeskSale(action,id);}else if(action==='PaymentHistory'){await window.StudioRegister.paymentHistory(id);}else{const request=frontDeskRequests.find(b=>String(b.jobId)===String(id)&&!['Confirmed','Cancelled'].includes(b.status));await takeFrontDeskPayment({jobId:id,request});}d.close();}catch(error){studioReportError(form.querySelector('[role=alert]'),error);button.disabled=false;}};
 }
 async function pickFrontDeskSale(action,jobId){

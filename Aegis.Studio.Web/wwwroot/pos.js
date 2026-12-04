@@ -10,13 +10,22 @@ function paymentWrite(url,body,launch){
     },body:JSON.stringify(body)});
 }
 
-function openPosBalancePayment(jobId, launch=null){
+async function openPosBalancePayment(jobId, launch=null){
+    const initial=await json(`/api/jobs/${jobId}/payment-summary`);
+    if(initial.pendingBooking&&initial.bookingRequestId)
+        return openFrontDeskDeposit(initial.bookingRequestId,[
+            {id:initial.bookingRequestId,jobId,status:initial.status}
+        ]);
+    return openBalancePayment(jobId,launch,initial);
+}
+
+function openBalancePayment(jobId,launch,initial){
     return openPaymentCollection({
-        title:'Take Payment', action:'Record Payment', selection:jobId,
+        title:'Receive Payment', action:'Complete Payment', selection:jobId,
         load:async id=>{
-            const [summary,context]=await Promise.all([json(`/api/jobs/${id}/payment-summary`),
+            const [summary,context]=await Promise.all([initial??json(`/api/jobs/${id}/payment-summary`),
                 json(`/api/pos/payment-context?jobId=${encodeURIComponent(id)}`)]);
-            return {summary,context,rejection:summary.pendingBooking?'Record this payment as a booking deposit.':
+            return {summary,context,rejection:summary.pendingBooking?'Open the linked booking to receive this payment.':
                 ['Cancelled','Archived'].includes(summary.status)?'This job is no longer eligible for payments.':
                 !summary.balance?'This job has no outstanding balance.':''};
         },
@@ -63,6 +72,8 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
         <fieldset>${picker}<div data-billing></div><div data-payment-entry hidden></div>${extra}</fieldset>
         <p role="status"></p><div role="alert"></div>
         <footer class="dialog-actions"><small class="studio-payment-register"></small>
+        <a class="action" href="/?studio=register" target="_blank" rel="noopener" data-open-payment-register hidden>Open Register</a>
+        <button type="button" class="action" data-check-payment-register hidden>Check Register</button>
         <button type="button" data-cancel>Cancel</button><button type="submit" class="primary" disabled>${esc(action)}</button></footer>
     </form>`);
     dialog.classList.add('studio-payment-dialog');
@@ -70,6 +81,23 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
     const contextHost=form.querySelector('[data-payment-context]'),billing=form.querySelector('[data-billing]');
     const entryHost=form.querySelector('[data-payment-entry]'),register=form.querySelector('.studio-payment-register');
     const pickerControl=form.elements.bookingId;
+    const openRegister=form.querySelector('[data-open-payment-register]'),checkRegister=form.querySelector('[data-check-payment-register]');
+    function showRegister(){
+        register.textContent=StudioPayment.registerLabel(context);
+        openRegister.hidden=checkRegister.hidden=!context?.managementEnabled||!!context.session;
+    }
+    checkRegister.onclick=async()=>{
+        if(!context||busy)return;
+        checkRegister.disabled=true;
+        const version=revision;
+        try{
+            const current=await load(pickerControl?.value||selection);
+            if(!dialog.open||version!==revision)return;
+            context=current.context;
+            entry.setContext(context);showRegister();paint();
+        }catch(error){studioReportError(alert,error);}
+        finally{checkRegister.disabled=false;}
+    };
     const button=form.querySelector('[type=submit]'),cancel=form.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
     const status=form.querySelector('[role=status]'),alert=form.querySelector('[role=alert]');
     let entry,context,summary,busy=false,attempt=null,rejected=false,revision=0,timer;
@@ -111,6 +139,7 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
         billing.innerHTML='';
         entryHost.hidden=contextHost.hidden=true;
         register.textContent='';
+        openRegister.hidden=checkRegister.hidden=true;
         paint();
         status.textContent=id?'Loading payment details…':'';
         if(!id)return;
@@ -122,7 +151,7 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
             contextHost.hidden=false;
             contextHost.innerHTML=`<strong>${esc(summary.customer)}</strong><span>${esc(summary.description)}</span>
                 ${summary.reference?`<small>${esc(summary.reference)}</small>`:''}`;
-            register.textContent=StudioPayment.registerLabel(context);
+            showRegister();
             entry=StudioPayment.entry(entryHost,paint);
             entry.setContext(context);
             showSummary(summary,value.suggested,true);
@@ -195,9 +224,10 @@ function showPaymentReceipt(receipt,currentDialog,{saleId,justCompleted=false}={
             ${StudioCommercialUI.priceSummary(settlement?.pricing||receipt.pricing,
                 {...settlement,currency:receipt.currency,totalCharges:settlement?.totalCharges??receipt.pricing?.total??
                     (receipt.historicalBalanceUnavailable?null:receipt.total),paid:settlement?.paid??(receipt.historicalBalanceUnavailable?null:0),
-                    balance:receipt.balance,balanceLabel:'Remaining balance'})}
+                    balance:receipt.balance,balanceLabel:'Balance Due'})}
             <div class="receipt-total">Payment ${amount(receipt.total)}</div>
             <div class="receipt-tenders">${receipt.tenders.map(payment => `${esc(StudioPayment.labels[payment.kind]||payment.kind)}: ${amount(payment.amount)}${payment.reference ? ' · ' + esc(payment.reference) : ''}`).join('<br>')}</div>
+            ${receipt.amountTendered!=null?StudioCommercialUI.moneyRows([['Amount Tendered',receipt.amountTendered],['Change Due',receipt.changeDue]],receipt.currency):''}
             <div class="receipt-footer">Cashier: ${esc(receipt.cashierUserId)}${receipt.register?`<br>Register: ${esc(receipt.register)}`:''}<br>Thank you.</div>
         </div>
         <div class="dialog-actions"><button type="button" data-receipt-close>Close</button><button type="button" hidden class="action" data-receipt-email>Email Receipt</button><button type="button" class="primary" data-receipt-print>Print Receipt</button></div><p role="status" data-receipt-status></p>`;

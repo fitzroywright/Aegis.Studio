@@ -360,8 +360,16 @@ export class IntakeStore {
     const payload=normalize(p);
     return this.transaction(()=>{
       const old=this.db.prepare('SELECT payload FROM galleries WHERE id=?').get(p.id);
-      if(old){if(fingerprint(normalize(JSON.parse(old.payload)))!==fingerprint(payload))fail(409,'gallery_conflict','A publication ID cannot be reused for different metadata.');}
-      else this.db.prepare('INSERT INTO galleries VALUES(?,?,?)').run(p.id,p.clientId,JSON.stringify({...payload,published:false}));
+      if(old&&fingerprint(normalize(JSON.parse(old.payload)))!==fingerprint(payload))
+        fail(409,'gallery_conflict','A publication ID cannot be reused for different metadata.');
+      if(!old){
+        const label=value=>typeof value==='string'?value.trim().slice(0,160):'';
+        const details=new Map(p.items.map(x=>[x.versionId,label(x.collection)]));
+        const sessionDate=typeof p.sessionDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(p.sessionDate)?p.sessionDate:null;
+        const items=payload.items.map(item=>({...item,collection:details.get(item.versionId)||null}));
+        this.db.prepare('INSERT INTO galleries VALUES(?,?,?)').run(p.id,p.clientId,
+          JSON.stringify({...payload,items,clientName:label(p.clientName)||null,sessionDate,published:false}));
+      }
       return {reference:p.id,provider:'PublicSite',storedVersionIds:this.db.prepare('SELECT id FROM media WHERE gallery_id=?').all(p.id).map(x=>x.id)};
     });
   }

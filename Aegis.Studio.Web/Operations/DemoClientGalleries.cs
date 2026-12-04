@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Aegis.Studio.Web.Crm;
 using Aegis.Studio.Web.FrontDesk;
@@ -64,9 +63,8 @@ internal static class DemoClientGalleries
         return url;
     }
 
-    internal static void Seed(StudioDatabase database, IFileStorage storage)
+    internal static void Seed(StudioDatabase database)
     {
-        var assembly = typeof(DemoClientGalleries).Assembly;
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         WorkflowStore.Sql(c,tx,"select set_config('studio.demo_seed','true',true)");
@@ -74,33 +72,24 @@ internal static class DemoClientGalleries
         {
             Guid job = DemoDataExpansion.Id(41,jobNumber);
             Guid submission = Guid.NewGuid();
-            var manifest = new List<object>();
-            for (int number = 1; number <= ProofCount; number++)
-            {
-                string fileName = $"demo-proof-{number}.png";
-                using var resource = assembly.GetManifestResourceStream("Demo.Gallery."+fileName)
-                    ?? throw new InvalidOperationException("A bundled synthetic demo photograph is missing.");
-                using var image = new MemoryStream();
-                resource.CopyTo(image);
-                image.Position=0;
-                var asset = Guid.NewGuid();
-                var version = Guid.NewGuid();
-                string assetKey = $"demo-client-gallery/{fileName}";
-                string path = $"{job:N}/{version:N}/{fileName}";
-                storage.StoreAsync(new StorageWriteRequest("VersionStore/"+path,image,"image/png",fileName,"Studio",
-                    new Dictionary<string,string> { ["Demo"]="true", ["JobId"]=job.ToString("D") })).GetAwaiter().GetResult();
-                string sha256 = Convert.ToHexString(SHA256.HashData(image.ToArray())).ToLowerInvariant();
-                WorkflowStore.Sql(c,tx,"""
-                    insert into studio_asset_versions(id,job_id,asset_key,version_number,file_name,content_type,size_bytes,sha256,
-                        stored_path,created_by,created_at_utc,demo_source)
-                    values($1,$2,$3,1,$4,'image/png',$5,$6,$7,$8,now(),'{"demo":true,"source":"Bundled synthetic demo proof"}')
-                    """,version,job,assetKey,fileName,image.Length,sha256,path,Actor);
-                WorkflowStore.Sql(c,tx,"""
-                    insert into studio_media_assets(id,job_id,gallery_id,asset_key,production_status,approved_version_id)
-                    values($1,$2,$2,$3,$4,$5::uuid)
-                    """,asset,job,assetKey,approved?"Ready":"Needs Approval",(object?)(approved?version:null)??DBNull.Value);
-                manifest.Add(new { assetId=asset, versionId=version, sha256 });
-            }
+            string title = (string)WorkflowStore.Scalar(c,tx,"select title from studio_jobs where id=$1",job)!;
+            var manifest = new List<(Guid Asset, Guid Version, string Sha256)>();
+            using (var command = WorkflowStore.Command(c, tx, """
+                select id,version,sha256 from (
+                    select distinct on (v.sha256) a.id,v.id version,v.sha256,a.asset_key
+                    from studio_media_assets a join studio_asset_versions v on v.job_id=a.job_id and v.asset_key=a.asset_key
+                    where a.job_id=$1 and v.demo_source->>'source' like $2
+                    order by v.sha256,v.version_number desc,a.asset_key
+                ) selected order by asset_key limit 12
+                """, job, "aegis-demo-resource://" + DemoDataExpansion.PhotoCategory(title) + "/%"))
+            using (var reader = command.ExecuteReader()) while (reader.Read())
+                manifest.Add((reader.GetGuid(0),reader.GetGuid(1),reader.GetString(2)));
+            if (manifest.Count == 0)
+                throw new InvalidOperationException($"The approved demo library has no prepared photographs for '{title}'.");
+            foreach (var photo in manifest)
+                WorkflowStore.Sql(c,tx,
+                    "update studio_media_assets set production_status=$2,approved_version_id=$3::uuid where id=$1",
+                    photo.Asset,approved?"Ready":"Needs Approval",approved?(object)photo.Version:DBNull.Value);
             if (!approved)
             {
                 WorkflowStore.SetStage(c, tx, job, "Awaiting Approval");
@@ -119,7 +108,7 @@ internal static class DemoClientGalleries
                 insert into studio_workflow_submissions(id,job_id,kind,revision,manifest,submitted_by,status,reviewed_by,reviewed_at_utc)
                 select $1,$2,'Finished',coalesce(max(revision),0)+1,$3::jsonb,$4,'Approved',$4,now()
                 from studio_workflow_submissions where job_id=$2 and kind='Finished'
-                """,submission,job,JsonSerializer.Serialize(manifest),Actor);
+                """,submission,job,JsonSerializer.Serialize(manifest.Select(photo => new { assetId=photo.Asset, versionId=photo.Version, sha256=photo.Sha256 })),Actor);
             WorkflowStore.Sql(c,tx,"""
                 insert into studio_workflow_publications(id,job_id,submission_id,reference,provider,actor)
                 values($1,$2,$3,$4,'DemoSynthetic',$5)
@@ -157,7 +146,7 @@ internal static class DemoClientGalleries
         WorkflowStore.Sql(c, tx, """
             insert into studio_global_operational_role_permissions(role_id,permission_key)
             select $1,unnest($2::text[]) on conflict do nothing
-            """, FrontDeskCrmRoleId, GlobalOperationalRoleStore.FrontDeskCrmPermissions);
+            """, FrontDeskCrmRoleId, GlobalOperationalRoleStore.FrontDeskCrmPermissions.Append(Finance.FinancialPermissions.CreateQuotes).ToArray());
         WorkflowStore.Sql(c, tx, """
             insert into studio_global_operational_role_members(role_id,user_name,display_name,is_active,created_at_utc,updated_at_utc)
             values($1,$2,'Demo Front Desk',true,now(),now())
@@ -233,7 +222,7 @@ internal static class DemoClientGalleries
             }
             if (gallery is null || gallery.JobId != job || gallery.HasPublication != approved ||
                 gallery.Status != (approved ? "Preparing" : "Awaiting Approval") ||
-                (approved ? gallery.PhotoCount != ProofCount : gallery.PhotoCount < ProofCount))
+                gallery.PhotoCount < 1)
                 throw new InvalidOperationException($"Demo gallery '{title}' is missing from Front Desk or has the wrong review state.");
         }
     }
@@ -276,9 +265,16 @@ internal static class DemoClientGalleries
                 select state from studio_gallery_exports
                 where publication_id=$1 and job_id=$2 and client_id=$3 and last_error is null
                 """, publication, job, client) as string;
+            var count = (int)WorkflowStore.Scalar(c, null, """
+                select jsonb_array_length(s.manifest) from studio_workflow_submissions s
+                join studio_workflow_publications p on p.submission_id=s.id where p.id=$1
+                """, publication)!;
             if (export != expectedExport || !GalleryPushWorker.CanPublish(database, publication) ||
-                website is null || website.Id != publication || website.State != expected || website.PhotoCount != ProofCount)
-                throw new InvalidOperationException($"The Public Site did not confirm demo gallery {jobNumber} as {expected} with {ProofCount} photographs.");
+                website is null || website.Id != publication || website.State != expected || website.PhotoCount != count ||
+                website.PreviewsReady != true)
+                throw new InvalidOperationException($"The Public Site did not confirm demo gallery {jobNumber} as {expected} with all {count} photographs ready.");
+            _ = await FrontDeskClientGalleries.StaffUrl(site, FrontDeskClientGalleries.WebsiteOrigin(configuration),
+                client, publication, expected == "Staged", CancellationToken.None);
         }
     }
 }

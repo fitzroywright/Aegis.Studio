@@ -94,6 +94,8 @@ public sealed record RegisterEntry(
     public bool CanRequestPaymentRefund { get; init; }
     public Guid? BookingId { get; init; }
     public Guid? BookingReceiptId { get; init; }
+    public decimal? AmountTendered { get; init; }
+    public decimal? ChangeDue => AmountTendered - Amount;
 }
 
 public sealed record CashMovementRequest(Guid OperationId, string Kind, decimal Amount, string Reason, string Reference);

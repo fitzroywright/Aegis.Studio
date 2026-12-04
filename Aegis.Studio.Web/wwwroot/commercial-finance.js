@@ -44,7 +44,7 @@
         }
         const [singleDiscount]=allocated;
         const discounts=allocated.size===1?[[singleDiscount[0],-singleDiscount[1]]]:
-            [['Discounts',snapshot?(-snapshot.discount||0):payment?.ledgerDiscount?-payment.ledgerDiscount:null],
+            [['Discounts',snapshot?(-snapshot.discount||0):payment?.ledgerDiscount?-payment.ledgerDiscount:booking?.recorded?0:null],
                 ...[...allocated].map(([label,amount])=>[label,-amount])];
         const rows=[['Original subtotal',snapshot?.original??(booking?.netMinor!=null?booking.netMinor/100:null)],
             ...discounts,
@@ -60,17 +60,19 @@
         const pricedTotal=snapshot?.total??(booking?(booking.netMinor+booking.taxMinor)/100:null);
         if(pricedTotal!==null&&total!==null&&total!==pricedTotal)
             totals.push(['Adjustments to recorded charges',total-pricedTotal]);
-        if(!hideTotal)totals.push(['Total charges',total,true]);
+        if(!hideTotal)totals.push(['Total Amount',total,true]);
         if(payment){
             const paid=payment.paid;
-            if(paid!=null)totals.push([payment.paidLabel||'Previously paid',payment.paidLabel==='Paid'||paid===0?paid:-paid]);
+            if(paid!=null)totals.push([payment.paidLabel||'Paid to Date',payment.paidLabel==='Paid'||paid===0?paid:-paid]);
             if(payment.refunds)totals.push(['Refunds',payment.refunds]);
-            totals.push([payment.balanceLabel||'Outstanding balance',payment.balance,true]);
+            totals.push([payment.balanceLabel||'Balance Due',payment.balance,true]);
         }
         const incomplete=payment?.incompletePricing||tax===null||snapshot?.taxBreakdown?.some(t=>t.tax.treatment===0||t.tax.treatment==='Unrecorded')||booking?.recorded===false;
-        return moneyRows(rows,currency)+taxDetails+moneyRows(totals,currency)+
-            (incomplete?'<small class="muted">Historical tax details are unavailable for some or all charges.</small>':'')+
-            (booking?.recorded&&!rates.length?'<small class="muted">Historical tax rates and categories are unavailable.</small>':'');
+        const known=rows.filter(([,amount])=>amount!=null);
+        const history=incomplete||booking?.recorded&&!rates.length
+            ?'<small class="muted">This transaction has incomplete historical tax or discount records. The amount due uses the recorded charges and payments.</small>':'';
+        return (known.length?moneyRows(known,currency):'')+taxDetails+
+            moneyRows(totals.filter(([label,amount])=>label!=='Total tax'||amount!=null),currency)+history;
     }
     async function edit(title,fields,save){
         const dialog=studioDialog(title,`<form class="commercial-form">${fields}<p role="alert"></p><footer><button type="submit" class="primary">Save</button></footer></form>`);

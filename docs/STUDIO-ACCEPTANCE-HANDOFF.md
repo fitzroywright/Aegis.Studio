@@ -137,7 +137,7 @@ The gallery manifest is stored under `studio/client-galleries/{jobId-without-hyp
 
 ## Commercial management
 
-The release adds configured tax, promotions, discount approvals, quotation revisions and customer review links, and commercial reports. New Sale remains a compact Front Desk dialog. Studio records the server calculation at checkout or quotation save, including item prices, allocated discounts, and each applicable tax rate. Older sales without a financial snapshot show tax treatment as unrecorded.
+The release adds configured tax, promotions, discount approvals, quotation revisions and customer review links, and commercial reports. New Walk-in Sale remains a compact Front Desk dialog. Studio records the server calculation at checkout or quotation save, including item prices, allocated discounts, and each applicable tax rate. Older sales without a financial snapshot show tax treatment as unrecorded.
 
 ### Taxes, Products and Services
 
@@ -152,8 +152,8 @@ Studio uses decimal arithmetic and rounds away from zero at the currency precisi
 
 - Configure reusable rules in **Discount Rules** and offers and codes in **Promotions and Coupons**. Use product, category, customer, workspace and purchase criteria to restrict eligibility. Select an authority level and stacking policy. Coupon usage is recorded on completed checkout or quotation acceptance.
 - Set **Authorization Limits** for cashiers, supervisors and managers. Assign **Apply Discounts**, **Approve Discounts** and **Override Pricing** through **Staff and Roles** as needed. Manager-level approval also requires register management authority.
-- In **Front Desk → New Sale**, apply a line or transaction discount, select a promotion, or enter a coupon. Check the server-calculated totals before taking payment. For approval, the cashier requests authorization and a different employee reviews the draft from **Register → Discount Approvals**. The completed sale records both employees.
-- Use **Take Payment** for money received against an existing job or booking balance. This posts a settlement or deposit. Checkout receipts use the original charge snapshot. For job-linked receipts, authorized staff can queue email through the workspace outbox.
+- In **Front Desk → New Walk-in Sale**, apply a line or transaction discount, select a promotion, or enter a coupon. Check the server-calculated totals before receiving payment. For approval, the cashier requests authorization and a different employee reviews the draft from **Register → Discount Approvals**. The completed sale records both employees.
+- Use **Receive Payment** for money received against an existing job or booking balance. This posts a settlement or deposit. Checkout receipts use the original charge snapshot. For job-linked receipts, authorized staff can queue email through the workspace outbox.
 - Use the existing gated refund workflow. Select quantities to reverse and confirm the original tender allocation. Refunds create separate reversal records. Further refunds are limited to the remaining units and tenders.
 
 ### Quotations
@@ -186,3 +186,12 @@ Studio checkout uses the signed-in employee's active register session. The defau
 - Under `Studio:Payments:Locations:<workspace GUID>`, use `Methods`, `RegisterManagementEnabled`, or `CashEnabled` to control a checkout location.
 - Under `Studio:Payments:Registers:<register name>`, use `Methods` or `CashEnabled` to limit the methods at that register. Setting `CashEnabled` to `false` removes Cash from the selection and rejects direct Cash submissions.
 - In a disposable demo environment, set `Studio:Payments:Registers:Demo Reception:CashEnabled` to `false` for a cashless register, or set the organization `RegisterManagementEnabled` to `false` for the session-free workflow. The seeded commercial dataset includes split payments and historical tax scenarios.
+
+
+## Version 1 gallery and payments
+
+Use **New Walk-in Sale** as the main Front Desk action. Its menu opens **New Enquiry**, **New Booking**, **New Client** and **New Quote** according to staff permissions. Use **Receive Payment** for booking deposits, instalments and balance payments. **Request Deposit** remains the action for inviting the customer to pay.
+
+Studio applies two additive PostgreSQL schema changes during initialization. The financial event ledger gains an optional pricing snapshot and register transactions gain the amount tendered for cash payments. Existing records without those details retain their historical totals. Register reconciliation uses net cash retained, while receipts and history show the recorded tender and change.
+
+Deploy the reference site and Public Site API before Studio. Check that `PublicSite:WebBaseUrl` identifies the browser-facing HTTPS origin and `PublicSite:BaseUrl` identifies the integration API. Test with a linked customer account and a disposable demo publication. Leave deployed demo data in place until an administrator initiates its regeneration using the approved local photo library.

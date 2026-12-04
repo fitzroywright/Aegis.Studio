@@ -2,18 +2,21 @@ const staffGallery = location.pathname.match(/^\/staff-gallery\/([0-9a-f-]{36})\
 const staffGrant = staffGallery ? new URLSearchParams(location.hash.slice(1)).get('grant') : null;
 if(staffGrant)history.replaceState(null,'',location.pathname+'#galleries');
 const linkedGallery = new URLSearchParams(location.search).get('gallery');
+if(staffGallery)document.documentElement.setAttribute('data-private-gallery','');
 if(!staffGallery && /^[0-9a-f-]{36}$/i.test(linkedGallery||''))sessionStorage.setItem('studio-requested-gallery',linkedGallery);
 
 // Hash navigation keeps a single canonical instance of every service interface.
 const pages = [...document.querySelectorAll('[data-page]')];
 function showPage() {
-  const requested = staffGallery ? 'galleries' : location.hash.slice(1);
+  const requested = staffGallery || location.hash === '#photographs' ? 'galleries' : location.hash.slice(1);
   const active = pages.find(page => page.id === requested)?.id || 'home';
   for (const page of pages) page.hidden = page.id !== active;
+  document.body.classList.toggle('private-gallery-page', active === 'galleries' && document.documentElement.hasAttribute('data-private-gallery'));
   for (const link of document.querySelectorAll('.topbar nav a')) {
     if (link.hash === '#' + active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  if (active === 'galleries' && document.body.classList.contains('private-gallery-page') && document.querySelector('#gallery-cover:not([hidden])')) return;
   document.title = active === 'home' ? 'Bryan’s Studios — More Than Photographs' :
     ({ booking: 'Book a Session', galleries: 'Client Galleries', workday: 'WorkDay' }[active] + ' — Bryan’s Studios');
 }
@@ -24,6 +27,7 @@ document.querySelector('.skip-link').addEventListener('click', event => {
 });
 window.addEventListener('hashchange', () => {
   showPage();
+  if(location.hash==='#photographs'){$('photographs').scrollIntoView();$('photographs').focus({preventScroll:true});return;}
   window.scrollTo({ top: 0, behavior: 'instant' });
   document.getElementById('main-content').focus({ preventScroll: true });
 });
@@ -33,12 +37,23 @@ const state = { user: null, selected: new Set(), selectionKey: crypto.randomUUID
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }, credentials: 'same-origin' });
   const contentType = response.headers.get('content-type') || '';
-  if (!response.ok) { let message = `Request failed (${response.status}).`; const details=contentType.includes('json')?await response.json():{}; throw Object.assign(new Error(details.message||message),{code:details.code,retryAfter:Number(response.headers.get('Retry-After')) || 0}); }
+  if (!response.ok) {
+    const details=contentType.includes('json')?await response.json():{};
+    const message=details.message||'The gallery website could not complete this request.';
+    throw Object.assign(new Error(details.correlationId?`${message} Reference ${details.correlationId}.`:message),
+      {code:details.code,status:response.status,retryAfter:Number(response.headers.get('Retry-After'))||0});
+  }
   return contentType.includes('json') ? response.json() : response;
 }
 function showAuth(user) {
   state.user=user;
   $('gallery-grid').replaceChildren();
+  $('gallery-cover').hidden=true;
+  $('gallery-navigation').hidden=true;
+  $('gallery-empty').hidden=true;
+  document.documentElement.toggleAttribute('data-private-gallery',Boolean(user?.staffPreview));
+  showPage();
+  $('sign-out').hidden=Boolean(user?.staffPreview);
   $('demo-checkout').hidden=true;
   $('load-more-photos').hidden=true;
   $('client-gallery-picker').hidden=true;
@@ -48,8 +63,7 @@ function showAuth(user) {
   $('signed-in').hidden=!user;
   $('client-link-form').hidden=!user||Boolean(user.linked);
   if(!user)return;
-  $('client-name').textContent=(user.name||'Client').split(' ')[0];
-  $('gallery-title').textContent=user.provider+' · '+(user.email||'Verified identity');
+  $('gallery-title').textContent='Your photographs';
   $('gallery-status').textContent=user.linked?'Loading your published galleries…':
     'Your identity is verified. Connect your Studio Client ID with a one-time proof from Bryan\'s Front Desk.';
   if(user.staffPreview){
@@ -60,78 +74,258 @@ function showAuth(user) {
 }
 async function openGallery(reference) {
   const user=state.user;
-  const request = Symbol();
-  state.galleryRequest = request;
+  const request=Symbol();
+  state.galleryRequest=request;
   const current=()=>state.user===user&&user?.galleryReference===reference&&state.galleryRequest===request;
-  const galleryApi = user.staffPreview ? `/staff-gallery/${reference}/api` : `/api/galleries/${reference}`;
-  const pagePath = galleryApi+'?limit=48';
-  $('gallery-status').textContent = 'Loading your private gallery…'; $('gallery-grid').replaceChildren(); state.selected.clear();
-  $('submit-selections').hidden=true;
-  $('demo-checkout').hidden=true;
-  $('load-more-photos').hidden=true;
-  try {
+  const galleryApi=user.staffPreview?'/staff-gallery/'+reference+'/api':'/api/galleries/'+reference;
+  const pagePath=galleryApi+'?limit=48';
+  const grid=$('gallery-grid'), viewer=$('gallery-viewer'), more=$('load-more-photos'), status=$('gallery-status');
+  if(viewer.open)viewer.close();
+  document.documentElement.setAttribute('data-private-gallery','');
+  showPage();
+  status.textContent='Loading your photographs…';
+  grid.replaceChildren();
+  state.selected.clear();
+  for(const id of ['gallery-cover','gallery-navigation','gallery-empty','demo-checkout','submit-selections','load-more-photos'])
+    $(id).hidden=true;
+
+  try{
     const page=await api(pagePath,{signal:AbortSignal.timeout(15000)});
     if(!current())return;
-    state.selected = new Set(page.selectedVersions ?? []);
-    $('gallery-title').textContent = page.title;
-    $('gallery-status').textContent = page.finalDeliveryAvailable ? 'Your finished photographs are ready.' : 'Your proofs are ready. Choose the photographs you love.';
-    if(user.staffPreview)$('gallery-status').textContent='Studio staff preview · Read only';
-    if ('demoCheckout' in page && !page.demoCheckout) $('gallery-status').textContent += ' Demo checkout is temporarily unavailable.';
-    if (page.expiresAt) {
-      const expiry = new Intl.DateTimeFormat(undefined, { dateStyle:'medium', timeStyle:'short', timeZone:'America/Jamaica' });
-      $('gallery-status').textContent += ' Access ends ' + expiry.format(new Date(page.expiresAt)) + ' Jamaica time.';
+    const media=(item,kind)=>galleryApi+'/items/'+encodeURIComponent(item.versionId)+'/'+kind;
+    const allowedDownload=item=>!user.staffPreview&&(page.finalDeliveryAvailable||page.demoCheckout?.purchasedVersions.includes(item.versionId));
+    state.selected=new Set(page.selectedVersions??[]);
+    state.selectionKey=crypto.randomUUID();
+    $('gallery-title').textContent=page.title;
+    document.title=page.title+' — Bryan’s Studios';
+    const client=$('gallery-client'), date=$('gallery-date'), cover=$('gallery-cover-image');
+    client.textContent=page.clientName||'';
+    client.hidden=!page.clientName||page.title.toLocaleLowerCase().includes(page.clientName.toLocaleLowerCase());
+    const dateValue=Date.parse(page.sessionDate);
+    date.hidden=!Number.isFinite(dateValue);
+    date.textContent=date.hidden?'':new Date(dateValue).toLocaleDateString('en-JM',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+    cover.hidden=true;
+    cover.removeAttribute('src');
+    const coverItem=page.coverVersionId?{versionId:page.coverVersionId}:page.items[0];
+    $('gallery-cover').dataset.position=page.coverPosition||'center';
+    if(coverItem){
+      cover.onload=()=>{if(current())cover.hidden=false;};
+      cover.onerror=()=>{if(current())cover.hidden=true;};
+      cover.src=media(coverItem,'preview');
     }
-    const addToCart = page.demoCheckout ? configureDemoCheckout(reference, page.demoCheckout, current) : null;
-    function renderItems(items) {
-      for (const item of items) {
-        const card = document.createElement('article'); card.className = 'proof';
-        const image = document.createElement('img'); image.alt = item.fileName;
-        image.loading = $('gallery-grid').childElementCount < 3 ? 'eager' : 'lazy';
-        image.src = `${galleryApi}/items/${item.versionId}/thumbnail`;
-        card.append(image); $('gallery-grid').append(card);
-        if(user.staffPreview)continue;
-        const select = document.createElement('button'); select.type = 'button'; select.textContent = item.selected ? 'Selected ✓' : 'Choose photo'; select.setAttribute('aria-pressed', String(item.selected));
-        if (item.selected) state.selected.add(item.versionId);
-        select.onclick = async () => {
-          select.disabled = true; const selected = select.getAttribute('aria-pressed') !== 'true';
-          try { await api(`/api/galleries/${reference}/selections/${item.versionId}`, { method: 'PUT', body: JSON.stringify({ selected }) }); select.setAttribute('aria-pressed', String(selected)); select.textContent = selected ? 'Selected ✓' : 'Choose photo'; if (selected) state.selected.add(item.versionId); else state.selected.delete(item.versionId); state.selectionKey = crypto.randomUUID(); $('submit-selections').hidden = state.selected.size === 0; }
-          catch (error) { $('gallery-status').textContent = error.message; } finally { select.disabled = false; }
-        };
-        card.append(select);
-        const purchased = page.demoCheckout?.purchasedVersions.includes(item.versionId);
-        if (addToCart && page.demoCheckout.eligibleVersions.includes(item.versionId) && !purchased) {
-          const add = document.createElement('input'); add.type='checkbox';
-          const label = document.createElement('label'); label.className='purchase-photo';
-          label.append(add, ' Purchase photo');
-          add.onchange = () => addToCart(item.versionId, add.checked);
-          card.append(label);
-        }
-        if (page.finalDeliveryAvailable || purchased) { const download = document.createElement('button'); download.type = 'button'; download.textContent = 'Download'; download.onclick = async () => { try { const file = await api(`/api/galleries/${reference}/items/${item.versionId}/download`); const link = document.createElement('a'); link.href = URL.createObjectURL(await file.blob()); link.download = item.fileName; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000); } catch (error) { $('gallery-status').textContent = error.message; } }; card.append(download); }
-      }
-      $('submit-selections').hidden = state.selected.size === 0;
-    }
+    $('gallery-cover').hidden=false;
+    const archive=$('gallery-download');
+    archive.href=galleryApi+'/download';
+    archive.hidden=!page.finalDeliveryAvailable;
+    $('gallery-navigation').hidden=false;
+    const activity=[];
+    if(page.staffPreview)activity.push('Staff Preview — Read Only');
+    if(page.expiresAt)activity.push('Access ends '+new Date(page.expiresAt).toLocaleString('en-JM',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Jamaica'})+' Jamaica time.');
+    status.textContent=activity.join(' · ');
+    const addToCart=page.demoCheckout?configureDemoCheckout(reference,page.demoCheckout,current):null;
+    const records=[];
+    const collections=new Set(page.collections||[]);
+    const collection=$('gallery-collection'), favouriteToggle=$('gallery-favourites'), empty=$('gallery-empty');
+    const photo=$('gallery-viewer-photo'), fav=$('gallery-viewer-favourite'), zoom=$('gallery-viewer-zoom');
+    const play=$('gallery-viewer-play'), fullscreen=$('gallery-viewer-fullscreen');
+    let onlyFavourites=false, cursor=page.nextCursor, loading=false, interval=null, active=null, opener=null;
+    let touchX=null, touchY=null;
+    collection.replaceChildren(new Option('All collections',''));
+    favouriteToggle.hidden=user.staffPreview;
 
-    renderItems(page.items);
-    const more = $('load-more-photos');
-    let cursor = page.nextCursor;
-    more.hidden = !cursor;
-    more.disabled = false;
-    more.onclick = async () => {
-      if (!cursor || more.disabled) return;
-      more.disabled = true;
-      try {
-        const next = await api(pagePath + '&after=' + encodeURIComponent(cursor), {signal:AbortSignal.timeout(15000)});
-        if (!current()) return;
+    function matches(record){
+      return (!collection.value||record.item.collection===collection.value)&&(!onlyFavourites||state.selected.has(record.item.versionId));
+    }
+    function syncFavourite(button,item){
+      const selected=state.selected.has(item.versionId);
+      button.setAttribute('aria-pressed',String(selected));
+      button.textContent=selected?'♥ Favourite':'♡ Favourite';
+    }
+    function updateGrid(){
+      for(const record of records){
+        record.card.hidden=!matches(record);
+        if(record.favourite)syncFavourite(record.favourite,record.item);
+      }
+      const count=page.photoCount??(cursor?'':records.length);
+      $('gallery-count').textContent=count===''?'':count;
+      $('gallery-favourite-count').textContent=state.selected.size;
+      $('gallery-all').setAttribute('aria-pressed',String(!onlyFavourites&&!collection.value));
+      favouriteToggle.setAttribute('aria-pressed',String(onlyFavourites));
+      $('submit-selections').hidden=user.staffPreview||state.selected.size===0;
+      const visible=records.some(matches);
+      $('gallery-slideshow').hidden=!visible;
+      empty.hidden=visible;
+      empty.textContent=cursor?'Load more photographs to see additional results.':
+        onlyFavourites?'Select photographs to add them to your favourites.':'No photographs are available in this view.';
+      more.hidden=!cursor;
+      more.disabled=loading;
+    }
+    async function toggleFavourite(item,button){
+      button.disabled=true;
+      const selected=!state.selected.has(item.versionId);
+      try{
+        await api(galleryApi+'/selections/'+encodeURIComponent(item.versionId),{method:'PUT',body:JSON.stringify({selected})});
+        if(!current())return;
+        if(selected)state.selected.add(item.versionId);else state.selected.delete(item.versionId);
+        state.selectionKey=crypto.randomUUID();
+        syncFavourite(fav,item);
+        updateGrid();
+      }catch(error){(viewer.open?$('gallery-viewer-status'):status).textContent=error.message;}
+      finally{button.disabled=false;}
+    }
+    async function download(item){
+      try{
+        const file=await api(media(item,'download'));
+        const link=document.createElement('a');
+        link.href=URL.createObjectURL(await file.blob());
+        link.download=item.fileName;
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+      }catch(error){$('gallery-viewer-status').textContent=error.message;}
+    }
+    function renderItems(items){
+      for(const item of items){
+        if(item.collection&&!collections.has(item.collection))collections.add(item.collection);
+        const card=document.createElement('article');
+        card.className='proof';
+        const open=document.createElement('button'), image=document.createElement('img');
+        open.type='button';
+        open.className='private-gallery-open';
+        open.setAttribute('aria-label','View photograph '+(records.length+1));
+        image.alt='';
+        image.loading=records.length<3?'eager':'lazy';
+        image.decoding='async';
+        image.src=media(item,'thumbnail');
+        open.append(image);
+        card.append(open);
+        const record={item,card,open};
+        open.onclick=()=>openViewer(record);
+        image.onerror=()=>{
+          open.classList.add('private-gallery-missing');
+          image.remove();
+          open.textContent='Photograph unavailable';
+          open.disabled=true;
+        };
+        if(!user.staffPreview){
+          const button=document.createElement('button');
+          button.type='button';button.className='private-gallery-favourite';
+          button.onclick=()=>toggleFavourite(item,button);
+          record.favourite=button;
+          card.append(button);
+          if(addToCart&&page.demoCheckout.eligibleVersions.includes(item.versionId)&&!page.demoCheckout.purchasedVersions.includes(item.versionId)){
+            const add=document.createElement('input'), label=document.createElement('label');
+            add.type='checkbox';label.className='purchase-photo';label.append(add,' Purchase photo');
+            add.onchange=()=>addToCart(item.versionId,add.checked);
+            card.append(label);
+          }
+        }
+        records.push(record);
+        grid.append(card);
+      }
+      for(const name of collections)if(!Array.from(collection.options).some(option=>option.value===name))collection.add(new Option(name,name));
+      $('gallery-collections').hidden=collections.size===0;
+    }
+    function stopSlideshow(){
+      clearInterval(interval);
+      interval=null;
+      play.setAttribute('aria-pressed','false');
+      play.textContent='Slideshow';
+    }
+    function toggleSlideshow(){
+      if(interval){stopSlideshow();return;}
+      interval=setInterval(()=>void move(1,true),3500);
+      play.setAttribute('aria-pressed','true');
+      play.textContent='Pause slideshow';
+    }
+    function showPhotograph(record){
+      const available=records.filter(matches), item=record.item, index=available.indexOf(record);
+      active=record;
+      $('gallery-viewer-count').textContent=(index<0?records.indexOf(record)+1:index+1)+' / '+available.length+(cursor?'+':'');
+      $('gallery-viewer-prev').disabled=index<=0;
+      $('gallery-viewer-next').disabled=index+1>=available.length&&!cursor;
+      $('gallery-viewer-status').textContent='';
+      photo.alt='Photograph '+(records.indexOf(record)+1);
+      photo.classList.remove('zoomed');
+      zoom.setAttribute('aria-pressed','false');
+      photo.onerror=()=>{if(current()&&active===record)$('gallery-viewer-status').textContent='This photograph could not be displayed.';};
+      photo.src=media(item,'preview');
+      fav.hidden=user.staffPreview;
+      syncFavourite(fav,item);
+      $('gallery-viewer-download').hidden=!allowedDownload(item);
+    }
+    function openViewer(record){
+      opener=record.open;
+      showPhotograph(record);
+      viewer.showModal();
+    }
+    async function move(direction,loop=false){
+      if(!active||!viewer.open||loading)return;
+      const record=active;
+      let available=records.filter(matches), index=available.indexOf(record), next=available[index+direction];
+      if(!next&&direction>0&&cursor){
+        await loadMore();
+        if(!current()||!viewer.open||active!==record)return;
+        available=records.filter(matches);
+        index=available.indexOf(record);
+        next=available[index+direction];
+      }
+      if(!next&&loop)next=available[0];
+      if(next)showPhotograph(next);
+    }
+    async function loadMore(){
+      if(!cursor||loading)return;
+      loading=true;more.disabled=true;
+      try{
+        const next=await api(pagePath+'&after='+encodeURIComponent(cursor),{signal:AbortSignal.timeout(15000)});
+        if(!current())return;
+        cursor=next.nextCursor;
         renderItems(next.items);
-        cursor = next.nextCursor;
-        more.hidden = !cursor;
-      } catch(error) { if (current()) $('gallery-status').textContent = error.message; }
-      finally { if (current()) more.disabled = false; }
+      }catch(error){if(current())(viewer.open?$('gallery-viewer-status'):status).textContent=error.message;}
+      finally{loading=false;if(current())updateGrid();}
+    }
+    $('gallery-all').onclick=()=>{collection.value='';onlyFavourites=false;updateGrid();};
+    collection.onchange=()=>{onlyFavourites=false;updateGrid();};
+    favouriteToggle.onclick=()=>{collection.value='';onlyFavourites=!onlyFavourites;updateGrid();};
+    $('gallery-slideshow').onclick=()=>{const first=records.find(matches);if(first){openViewer(first);toggleSlideshow();}};
+    $('gallery-viewer-close').onclick=()=>viewer.close();
+    $('gallery-viewer-prev').onclick=()=>void move(-1);
+    $('gallery-viewer-next').onclick=()=>void move(1);
+    $('gallery-viewer-download').onclick=()=>{if(active&&allowedDownload(active.item))void download(active.item);};
+    fav.onclick=()=>{if(active&&!user.staffPreview)void toggleFavourite(active.item,fav);};
+    zoom.onclick=()=>zoom.setAttribute('aria-pressed',String(photo.classList.toggle('zoomed')));
+    fullscreen.onclick=()=>{
+      const expanded=viewer.toggleAttribute('data-expanded');
+      fullscreen.setAttribute('aria-pressed',String(expanded));
+      fullscreen.textContent=expanded?'Exit full screen':'Full screen';
     };
-  } catch {
+    play.onclick=toggleSlideshow;
+    viewer.onkeydown=event=>{
+      if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();void move(event.key==='ArrowRight'?1:-1);}
+    };
+    photo.ontouchstart=event=>{touchX=event.touches[0].clientX;touchY=event.touches[0].clientY;};
+    photo.ontouchend=event=>{
+      if(touchX===null||photo.classList.contains('zoomed'))return;
+      const dx=event.changedTouches[0].clientX-touchX, dy=event.changedTouches[0].clientY-touchY;
+      if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy))void move(dx<0?1:-1);
+      touchX=touchY=null;
+    };
+    viewer.onclose=()=>{
+      stopSlideshow();
+      if(viewer.hasAttribute('data-expanded'))fullscreen.click();
+      photo.removeAttribute('src');active=null;
+      if(!opener?.closest('article')?.hidden)opener?.focus();
+      else $('gallery-favourites').focus();
+    };
+    more.onclick=loadMore;
+    renderItems(page.items);
+    updateGrid();
+  }catch(error){
     if(!current())return;
-    $('gallery-status').textContent=user.staffPreview?'This preview is unavailable. Open a new staff preview from Studio.':'This gallery could not be loaded. Please try again.';
-    $('retry-gallery-list').hidden=Boolean(user.staffPreview);
+    status.textContent=user.staffPreview?'This preview is unavailable. Open a new staff preview from Studio.':
+      error.status===401?'Sign in again to open your photographs.':
+      error.status===404?'This gallery is unavailable or its access has ended. Contact Bryan’s Studios if you still need access.':
+      'The gallery website could not load your photographs. Contact Bryan’s Studios if the problem continues.';
+    $('retry-gallery-list').hidden=Boolean(user.staffPreview)||error.status===404;
   }
 }
 function configureDemoCheckout(reference, checkout, current) {
@@ -243,7 +437,7 @@ async function loadClientGalleries(){
     select.replaceChildren(...items.map(item=>new Option(item.title,item.reference)));
     if(!items.length){
       user.galleryReference=null;
-      $('gallery-title').textContent=user.provider+' · '+(user.email||'Verified identity');
+      $('gallery-title').textContent='Your photographs';
       $('gallery-grid').replaceChildren();
       $('submit-selections').hidden=true;
       status.textContent='No galleries have been published for your account yet.';
@@ -256,7 +450,7 @@ async function loadClientGalleries(){
     if(requested&&!selected){
       select.selectedIndex=-1;
       picker.hidden=false;
-      status.textContent='This gallery is unavailable for your account. Choose another gallery below.';
+      status.textContent='This gallery is unavailable for your account. Choose another gallery or contact the studio to check your access.';
       return;
     }
     const available=selected||items[0];

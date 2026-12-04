@@ -75,6 +75,23 @@ internal static class FrontDeskClientGalleries
             return Results.Ok(new { items, statusAvailable,
                 statusMessage = statusIssue is null ? null : statusIssue.Error + " " + statusIssue.NextStep });
         });
+        group.MapPost("/{galleryId:guid}/presentation", async (Guid clientId, Guid galleryId, JsonElement request,
+            ClaimsPrincipal user, StudioDatabase db, JobAccessService access, IConfiguration config, CancellationToken ct) =>
+        {
+            var gallery = Read(db, user, access, clientId, galleryId).SingleOrDefault();
+            if (gallery is null || !access.HasPermission(user, gallery.JobId, "ViewAttachments"))
+                return Results.NotFound();
+            if (gallery.Status is not ("Ready to Publish" or "Published / Live") || !GalleryPushWorker.CanPublish(db, galleryId))
+                return StudioError.Conflict("Prepare the current approved photographs before editing gallery settings.", "gallery_not_ready");
+            if (request.ValueKind != JsonValueKind.Object)
+                return StudioError.Validation("Provide the gallery settings as an object.");
+            using var site = new PublicSiteClient(config);
+            var settings = request.TryGetProperty("settings", out var value) ? value : (JsonElement?)null;
+            var response = await site.PostJson($"/api/v1/galleries/{galleryId:D}/presentation", new { clientId, settings }, ct);
+            if (settings is { ValueKind: JsonValueKind.Object })
+                Audit(db, gallery.JobId, galleryId, new GalleryAction("presentation", Guid.NewGuid()), user);
+            return Results.Ok(response);
+        });
         group.MapPost("/{galleryId:guid}/actions", async (Guid clientId, Guid galleryId, GalleryAction request,
             ClaimsPrincipal user, StudioDatabase db, JobAccessService access, IConfiguration config, StudioUnifiedMessaging router,
             StudioInAppMessageStore messages, StudioAddressBook book, CancellationToken ct) =>
@@ -138,11 +155,18 @@ internal static class FrontDeskClientGalleries
             var destination = book.Get(clientId, user);
             if (destination.ContactType != "Client" || destination.DeliveryMode != "ExternalOnly" || destination.Status != "Active"
                 || StudioAddressBook.Normalize(destination.EmailAddress) != email)
-                return Results.Conflict(new { error = "The client’s email routing is unavailable." });
+                return new StudioError(409, "gallery_customer_email_unavailable", "warning",
+                    "Studio could not queue the gallery notification because the client email route is unavailable.",
+                    "Check the email address in Client Details. Ask a Studio administrator to check the routing if the address is correct.");
             var thread = messages.GetOrCreateScoped(user, "Job", gallery.JobId);
             var sent = await router.SendAsync(new UnifiedSendRequest(request.RequestId, thread.Id, subject, body, [clientId]),
                 new FormFileCollection(), user, ct);
-            if (sent.Status == "Queued") Audit(db, gallery.JobId, gallery.Id, request, user);
+            if (sent.Status != "Queued")
+                return new StudioError(409, "gallery_notification_needs_attention", "warning",
+                    "Studio saved the gallery notification, but email delivery needs attention.",
+                    "Open Job Messages to review the routing details. Ask a Studio administrator to verify the sending mailbox and email transport.",
+                    AdministratorRequired: true);
+            Audit(db, gallery.JobId, gallery.Id, request, user);
             return Results.Ok(new { sent.Status });
         });
     }
@@ -206,7 +230,7 @@ internal static class FrontDeskClientGalleries
 
     internal static Uri WebsiteOrigin(IConfiguration config)
     {
-        try { return new Uri(JobPhotoDelivery.GalleryUrl(config["PublicSite:WebBaseUrl"] ?? "https://web.bryanstudiosltd.com")); }
+        try { return new Uri(JobPhotoDelivery.GalleryUrl(config["PublicSite:WebBaseUrl"] ?? "")); }
         catch (ArgumentException) { throw new PublicSiteConfigurationException("Configure the reference website as an HTTPS origin."); }
     }
 

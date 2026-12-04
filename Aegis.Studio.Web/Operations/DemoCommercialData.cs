@@ -11,6 +11,10 @@ namespace Aegis.Studio.Web.Operations;
 
 internal static class DemoCommercialData
 {
+    internal static string NonTaxableCharge(Guid line, decimal amount, DateTimeOffset at) =>
+        JsonSerializer.Serialize(PricingEngine.Calculate([new(line, amount, 1, new(TaxTreatment.OutsideScope))],
+            [], "JMD", 2, at), PricingConfigurationStore.Json);
+
     private const string Marker = "demo-data-commercial-v1";
     private static Guid Id(int id) => DemoDataExpansion.Id(149, id);
 
@@ -85,9 +89,9 @@ internal static class DemoCommercialData
         if (exists.ExecuteScalar() is true)
         {
             Execute(c, tx, """
-                insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc)
-                values($1,$2,'Charge',2000,'Demo job charge',$3,$4)
-                """, Id(80), partialJob, actor, now);
+                insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc,pricing_snapshot)
+                values($1,$2,'Charge',2000,'Demo job charge',$3,$4,$5::jsonb)
+                """, Id(80), partialJob, actor, now, NonTaxableCharge(Id(80), 2000m, now));
             JobEvent(Id(81), partialJob, "Payment", 600, now);
             Ledger(Id(81), open, Id(81), partialJob, "Settlement", 600, now, "Demo partial payment");
         }

@@ -38,8 +38,15 @@ public sealed class PosReceiptStore
         List<PosReceiptLine> lines=[];using(NpgsqlCommand q=connection.CreateCommand()){q.CommandText="select description,quantity,unit_price,total,source_sale_line_id from studio_pos_receipt_lines where receipt_id=$1 order by sort_order";q.Parameters.AddWithValue(receiptId);using NpgsqlDataReader r=q.ExecuteReader();while(r.Read())lines.Add(new PosReceiptLine(r.GetString(0),r.GetInt32(1),r.GetDecimal(2),r.GetDecimal(3),r.IsDBNull(4)?null:r.GetGuid(4)));}
         List<PosReceiptTender> tenders=[];using(NpgsqlCommand q=connection.CreateCommand()){q.CommandText="select kind,amount,reference from studio_pos_receipt_tenders where receipt_id=$1 order by sort_order";q.Parameters.AddWithValue(receiptId);using NpgsqlDataReader r=q.ExecuteReader();while(r.Read())tenders.Add(new PosReceiptTender(r.GetString(0),r.GetDecimal(1),r.IsDBNull(2)?null:r.GetString(2)));}
         using var price = new NpgsqlCommand("""
-            select s.pricing_snapshot::text,s.settlement_summary::text,r.terminal_id,s.applies_to_balance
+            select s.pricing_snapshot::text,s.settlement_summary::text,r.terminal_id,s.applies_to_balance,
+                cash.amount_tendered,cash.change_due
             from studio_pos_sales s left join studio_register_sessions r on r.id=s.pricing_register_id
+            left join lateral (
+                select case when bool_and(e.amount_tendered is not null) then sum(e.amount_tendered) end amount_tendered,
+                    case when bool_and(e.amount_tendered is not null) then sum(e.amount_tendered-e.amount) end change_due
+                from studio_register_entries e join studio_pos_tenders t on t.id=e.id
+                where t.sale_id=s.id and e.amount>0 and e.tender=0
+            ) cash on true
             where s.id=$1
             """, connection);
         price.Parameters.AddWithValue(saleId);
@@ -48,7 +55,8 @@ public sealed class PosReceiptStore
         var snapshot = priced.IsDBNull(0) ? null : JsonSerializer.Deserialize<PriceSnapshot>(priced.GetString(0), PricingConfigurationStore.Json);
         var settlement = priced.IsDBNull(1) ? null : JsonSerializer.Deserialize<JobPaymentSummary>(priced.GetString(1), PricingConfigurationStore.Json);
         var register = priced.IsDBNull(2) ? null : priced.GetString(2);
-        return header with { Lines=lines,Tenders=tenders,Pricing=snapshot,Settlement=settlement,Register=register,HistoricalBalanceUnavailable=settlement is null && priced.GetBoolean(3) };
+        return header with { Lines=lines,Tenders=tenders,Pricing=snapshot,Settlement=settlement,Register=register,HistoricalBalanceUnavailable=settlement is null && priced.GetBoolean(3),
+            AmountTendered=priced.IsDBNull(4) ? null : priced.GetDecimal(4), ChangeDue=priced.IsDBNull(5) ? null : priced.GetDecimal(5) };
     }
 
     public Guid QueueEmail(PosReceiptDocument receipt, StudioJob job, string actor)
@@ -135,6 +143,8 @@ public sealed class PosReceiptStore
             output.AppendLine($"Total charges {charges:N2}");
         if (!receipt.HistoricalBalanceUnavailable) output.AppendLine($"Previously paid {receipt.Settlement?.Paid ?? 0:N2}");
         output.AppendLine($"PAYMENT {receipt.Total:N2} {receipt.Currency}");
+        if (receipt.AmountTendered is decimal tendered && receipt.ChangeDue is decimal change)
+            output.AppendLine($"Amount Tendered {tendered:N2} · Change Due {change:N2} {receipt.Currency}");
         foreach (var tender in receipt.Tenders)
             output.AppendLine($"{(tender.Kind == "Card" ? "Card · External terminal" : tender.Kind)}: {tender.Amount:N2}{(string.IsNullOrWhiteSpace(tender.Reference) ? "" : " / " + tender.Reference)}");
         output.AppendLine(receipt.Balance is decimal balance ? $"Remaining balance {balance:N2}" : "Remaining balance unavailable");
@@ -145,7 +155,7 @@ public sealed class PosReceiptStore
     }
 }
 
-public sealed record PosReceiptDocument(Guid Id,Guid SaleId,Guid? JobId,string ReceiptNumber,string ClientName,string JobTitle,string CashierUserId,string Currency,List<PosReceiptLine> Lines,List<PosReceiptTender> Tenders,decimal Total,DateTimeOffset CreatedAtUtc,PriceSnapshot? Pricing=null,JobPaymentSummary? Settlement=null,string? Register=null,bool HistoricalBalanceUnavailable=false)
+public sealed record PosReceiptDocument(Guid Id,Guid SaleId,Guid? JobId,string ReceiptNumber,string ClientName,string JobTitle,string CashierUserId,string Currency,List<PosReceiptLine> Lines,List<PosReceiptTender> Tenders,decimal Total,DateTimeOffset CreatedAtUtc,PriceSnapshot? Pricing=null,JobPaymentSummary? Settlement=null,string? Register=null,bool HistoricalBalanceUnavailable=false,decimal? AmountTendered=null,decimal? ChangeDue=null)
 {
     public decimal Paid => Tenders.Sum(t => t.Amount);
     public decimal? Balance => HistoricalBalanceUnavailable ? null : Settlement is null ? Math.Max(0, Total - Paid) :

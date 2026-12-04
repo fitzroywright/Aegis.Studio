@@ -23,6 +23,10 @@ internal static class GalleryProblems
             PublicSiteResponseException { Code: "preview_media_pending" or "media_pending" } =>
                 new(409, "gallery_preview_media_pending", "warning", failure + " The reference site is missing some gallery images.",
                     "Wait for Gallery Preparation to finish. If the gallery stays staged, ask a Studio administrator to rebuild its protected previews."),
+            PublicSiteResponseException { Code: "invalid_gallery_settings" } =>
+                StudioError.Validation("Enter a gallery title and select the cover and display order from this gallery."),
+            PublicSiteResponseException { Code: "invalid_gallery_expiry" } =>
+                StudioError.Validation("Choose a future expiration within the studio’s access policy and existing gallery expiration."),
             PublicSiteResponseException { Code: "gallery_unavailable" } =>
                 new(409, "gallery_state_changed", "warning", failure + " The gallery changed on the reference site.",
                     "Reopen the gallery status in Studio and choose the action available for its current state."),

@@ -140,7 +140,9 @@
     margin: 4px 0;
 }
 .studio-payment-row input, .studio-payment-row select { width: 100%; min-width: 0; box-sizing: border-box; }
-.studio-payment-row output { font-variant-numeric: tabular-nums; }
+.studio-payment-row output { font-variant-numeric: tabular-nums; font-weight: 700; }
+.studio-tender-control { display:flex; gap:6px; align-items:center; }
+.studio-tender-control button { flex:none; white-space:nowrap; }
 .studio-payment-split, .pos-new-sale-form .studio-payment-split label {
     display: flex;
     align-items: center;

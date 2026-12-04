@@ -5,8 +5,8 @@
   <meta name="theme-color" content="#f7f4ed"><title>Bryan’s Studios — More Than Photographs</title>
   <meta name="description" content="Portraits, weddings, families, generations. A Jamaican legacy since 1927. Book a session, revisit your private gallery, or sign in to WorkDay.">
   <link rel="icon" href="/assets/brand.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=booking-promotions-v1"><script src="/roster-editor.js" defer></script><script src="/booking-session-card.js" defer></script>
-<script type="module" src="/app.js?v=staff-gallery-v1"></script><script type="module" src="/workday-web.js?v=20261028-shoot-confirmation"></script>
+  <link rel="stylesheet" href="/styles.css?v=private-gallery-v1"><script src="/roster-editor.js" defer></script><script src="/booking-session-card.js" defer></script>
+<script type="module" src="/app.js?v=private-gallery-v1"></script><script type="module" src="/workday-web.js?v=20261028-shoot-confirmation"></script>
 </head>
 <body>
   <div class="site-shell">
@@ -54,10 +54,49 @@
         <div class="gallery-card">
           <div id="signed-out" class="sign-in-panel"><div class="card-heading"><div><p class="eyebrow">PRIVATE CLIENT GALLERIES</p><h3>Secure gallery access</h3></div><span class="lock-icon" aria-hidden="true">◇</span></div><p class="muted">Sign in with your verified account to revisit your photographs. Need help finding your session? Request a gallery below and our Front Desk team will help.</p><div id="client-provider-links" class="gallery-actions"></div><p id="auth-note" class="privacy-note">Private photo viewing requires verified client identification. Contact details alone do not grant access.</p></div>
           <div id="signed-in" hidden>
-            <div class="gallery-welcome"><div><p class="eyebrow">YOUR PRIVATE SPACE</p><h3>Hello, <span id="client-name">friend</span>.</h3><p id="gallery-title" class="muted">Your photographs are ready when you are.</p></div><button id="sign-out" class="text-button">Sign out ×</button></div>
+            <header class="private-gallery-account"><label id="client-gallery-picker" hidden>Your galleries<select id="client-gallery-select"></select></label><button id="sign-out" class="text-button">Sign out</button></header>
             <form id="client-link-form" class="track-form"><label>Connect your Studio client account<input name="clientLinkCode" autocomplete="one-time-code" minlength="20" maxlength="128" placeholder="Enter the one-time code from Bryan’s Studio" required></label><button class="button" type="submit">Connect client ID <span>↗</span></button><p id="client-link-result" role="status"></p></form>
-            <label id="client-gallery-picker" hidden>Published galleries<select id="client-gallery-select"></select></label><div id="gallery-status" class="gallery-status" role="status"></div><button type="button" id="retry-gallery-list" class="social-button" hidden>Refresh galleries</button><div id="gallery-grid" class="proof-grid"></div>
-            <button type="button" id="load-more-photos" class="social-button" hidden>Load more photographs</button>
+            <header class="private-gallery-cover" id="gallery-cover" hidden>
+              <img id="gallery-cover-image" alt="" hidden>
+              <div class="private-gallery-cover-copy">
+                <img class="private-gallery-mark" src="/assets/brand.svg" alt="Bryan’s Studios">
+                <p class="eyebrow">BRYAN’S STUDIOS · EST. 1927</p>
+                <p id="gallery-client" hidden></p>
+                <h1 id="gallery-title">Your photographs</h1>
+                <p id="gallery-date" hidden></p>
+                <a class="button" id="gallery-view-link" href="#photographs">View photographs <span aria-hidden="true">↓</span></a>
+              </div>
+            </header>
+            <div class="private-gallery-content" id="photographs" tabindex="-1">
+              <nav class="private-gallery-nav" id="gallery-navigation" aria-label="Photograph views" hidden>
+                <button type="button" id="gallery-all" aria-pressed="true">All photographs <span id="gallery-count"></span></button>
+                <label id="gallery-collections" hidden>Collections <select id="gallery-collection"></select></label>
+                <button type="button" id="gallery-favourites" aria-pressed="false" hidden>Favourites <span id="gallery-favourite-count"></span></button>
+                <a id="gallery-download" hidden download>Download gallery</a>
+                <button type="button" id="gallery-slideshow" hidden>Slideshow</button>
+              </nav>
+              <div id="gallery-status" class="gallery-status" role="status"></div>
+              <button type="button" id="retry-gallery-list" class="social-button" hidden>Refresh galleries</button>
+              <div id="gallery-grid" class="proof-grid"></div>
+              <p id="gallery-empty" class="gallery-empty" hidden></p>
+              <button type="button" id="load-more-photos" class="social-button" hidden>Load more photographs</button>
+            </div>
+            <dialog id="gallery-viewer" aria-label="Photograph viewer">
+              <header><span id="gallery-viewer-count" aria-live="polite"></span><button type="button" id="gallery-viewer-close" aria-label="Close photograph viewer">Close ×</button></header>
+              <div class="private-gallery-viewer-frame">
+                <button type="button" id="gallery-viewer-prev" aria-label="Previous photograph">‹</button>
+                <img id="gallery-viewer-photo" alt="">
+                <button type="button" id="gallery-viewer-next" aria-label="Next photograph">›</button>
+              </div>
+              <footer>
+                <button type="button" id="gallery-viewer-zoom" aria-pressed="false">Zoom</button>
+                <button type="button" id="gallery-viewer-fullscreen" hidden>Full screen</button>
+                <button type="button" id="gallery-viewer-play" aria-pressed="false">Slideshow</button>
+                <button type="button" id="gallery-viewer-favourite" aria-pressed="false" hidden>Favourite</button>
+                <button type="button" id="gallery-viewer-download" hidden>Download</button>
+                <p id="gallery-viewer-status" role="status"></p>
+              </footer>
+            </dialog>
             <section id="demo-checkout" hidden aria-labelledby="demo-checkout-title">
               <h3 id="demo-checkout-title">Demo checkout</h3>
               <p>Simulated payment for sample photographs. No money is collected.</p>

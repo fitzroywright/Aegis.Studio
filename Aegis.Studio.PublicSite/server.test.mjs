@@ -277,6 +277,33 @@ test('linked customers download only after a fresh signed Studio authorization',
  assert.equal(response.status,200);
  assert.equal(response.headers.get('cache-control'),'private, no-store');
  assert.deepEqual(Buffer.from(await response.arrayBuffer()),photo);
+ const archive=page+'/download';
+ assert.equal((await fetch(archive)).status,401);
+ assert.equal((await fetch(archive,{headers:other})).status,404);
+ const bundle=await fetch(archive,{headers:owner});
+ assert.equal(bundle.status,200);
+ assert.equal(bundle.headers.get('content-type'),'application/zip');
+ const zip=Buffer.from(await bundle.arrayBuffer());
+ assert.equal(zip.readUInt32LE(),0x04034b50);
+ assert.ok(zip.includes(Buffer.from('Photograph-1.jpg'))&&zip.includes(Buffer.from('Photograph-2.jpg')));
+ const settings={title:'Family Portraits',coverVersionId:nextVersion,coverPosition:'top',photoOrder:[nextVersion,version],
+  collectionOrder:[],downloadsAllowed:false,expiresAt:null};
+ const configure=(clientId,values,auth=headers)=>fetch(published+'/presentation',{method:'POST',headers:auth,
+  body:JSON.stringify({clientId,settings:values})});
+ assert.equal((await configure(client,settings,{'Content-Type':'application/json'})).status,401);
+ assert.equal((await configure(version,settings)).status,404);
+ assert.equal((await configure(client,{...settings,coverVersionId:gallery})).status,400);
+ assert.equal((await configure(client,{...settings,photoOrder:[version,version]})).status,400);
+ assert.equal((await configure(client,settings)).status,200);
+ const configured=await (await fetch(page+'?limit=1',{headers:owner})).json();
+ assert.equal(configured.title,'Family Portraits');
+ assert.equal(configured.coverVersionId,nextVersion);
+ assert.equal(configured.coverPosition,'top');
+ assert.equal(configured.items[0].versionId,nextVersion);
+ assert.equal(configured.finalDeliveryAvailable,false);
+ assert.equal((await fetch(archive,{headers:owner})).status,403);
+ assert.equal((await fetch(download,{headers:owner})).status,403);
+ assert.equal((await configure(client,{...settings,downloadsAllowed:true})).status,200);
  failAuthorization=true;
  assert.equal((await fetch(download,{headers:owner})).status,503);
  assert.equal((await (await fetch(page,{headers:owner})).json()).finalDeliveryAvailable,false);
@@ -321,7 +348,7 @@ test('public photography is self-contained and restricted to the curated asset d
   const origin = await fixture(t);
   const html = await (await fetch(origin)).text();
   const images = [...new Set([...html.matchAll(/(?:src|srcset)="([^" ]+)"/g)]
-    .map(match => match[1]).filter(path => path.startsWith('/assets/')))];
+    .map(match => match[1]).filter(path => path.startsWith('/assets/photography/')))];
   assert.equal(images.length, 5);
   for (const path of images) {
     const response = await fetch(origin + path);
@@ -485,6 +512,7 @@ test('staff opens the real proof gallery with a single-use, read-only grant scop
  const page=await (await read(staff+'api',liveSession)).json();
  assert.equal(page.title,'Synthetic proofs');
  assert.equal(page.finalDeliveryAvailable,false);
+ assert.equal(page.staffPreview,false);
  assert.equal(page.items[0].versionId,version);
  assert.equal((await read(staff+'api/items/'+version+'/thumbnail',liveSession)).status,200);
  assert.equal((await read(staff+'api/items/'+version+'/download',liveSession)).status,404);

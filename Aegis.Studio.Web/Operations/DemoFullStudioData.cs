@@ -440,8 +440,8 @@ internal static class DemoFullStudioData
 
     private static void SeedFinance(NpgsqlConnection c,NpgsqlTransaction tx,DemoJob job,Guid jobId,int ordinal)
     {
-        Execute(c,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,created_at_utc) values($1,$2,'Charge',$3,'DEMO package charge',now()-interval '6 days') on conflict(id) do update set amount=excluded.amount,note=excluded.note",
-            Id(50,job.Number),jobId,job.Price);
+        Execute(c,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,created_at_utc,pricing_snapshot) values($1,$2,'Charge',$3,'DEMO package charge',now()-interval '6 days',$4::jsonb) on conflict(id) do update set amount=excluded.amount,note=excluded.note,pricing_snapshot=excluded.pricing_snapshot",
+            Id(50,job.Number),jobId,job.Price,DemoCommercialData.NonTaxableCharge(Id(50,job.Number),job.Price,DateTimeOffset.UtcNow.AddDays(-6)));
         if(job.Paid>0)
             Execute(c,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,created_at_utc) values($1,$2,$3,$4,$5,now()-interval '4 days') on conflict(id) do update set amount=excluded.amount,note=excluded.note",
                 Id(51,job.Number),jobId,job.Paid==job.Price?"Payment":"Deposit",job.Number==201?job.Paid/2:job.Paid,ordinal%2==0?"DEMO card payment":"DEMO bank transfer");

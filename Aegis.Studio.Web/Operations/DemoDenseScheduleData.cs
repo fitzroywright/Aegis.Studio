@@ -212,8 +212,8 @@ internal static class DemoDenseScheduleData
 
         decimal charge = 18000m + workspace * 12000m + (sequence % 5) * 3500m;
         Execute(c, tx,
-            "insert into studio_financial_events(id,job_id,kind,amount,note,created_at_utc) values($1,$2,'Charge',$3,'DEMO scheduled job charge',now()) on conflict(id) do update set amount=excluded.amount,note=excluded.note",
-            Id(98, sequence), jobId, charge);
+            "insert into studio_financial_events(id,job_id,kind,amount,note,created_at_utc,pricing_snapshot) values($1,$2,'Charge',$3,'DEMO scheduled job charge',now(),$4::jsonb) on conflict(id) do update set amount=excluded.amount,note=excluded.note,pricing_snapshot=excluded.pricing_snapshot",
+            Id(98, sequence), jobId, charge, DemoCommercialData.NonTaxableCharge(Id(98, sequence), charge, DateTimeOffset.UtcNow));
         if (sequence % 3 != 0)
             Execute(c, tx,
                 "insert into studio_financial_events(id,job_id,kind,amount,note,created_at_utc) values($1,$2,'Deposit',$3,'DEMO deposit',now()) on conflict(id) do update set amount=excluded.amount,note=excluded.note",

@@ -13,7 +13,7 @@ window.StudioPayment = (() => {
             <dl class="studio-payment-summary" aria-live="polite">
                 <div><dt data-payment-total-label>Total payment</dt><dd data-payment-total></dd></div>
                 <div data-unallocated hidden><dt>Remaining to allocate</dt><dd></dd></div>
-                <div><dt>Remaining balance</dt><dd data-payment-remaining></dd></div>
+                <div><dt>Balance Due</dt><dd data-payment-remaining></dd></div>
             </dl><small class="studio-payment-validation" data-allocation-error role="status" hidden></small>`;
         const rows=host.querySelector('[data-method-rows]');
         const split=host.querySelector('[data-split]');
@@ -28,9 +28,10 @@ window.StudioPayment = (() => {
             element.innerHTML=`<label><span>Payment method</span><select data-kind required></select></label>
                 <label><span>Payment amount</span><input data-amount type="number" inputmode="decimal" min=".01" max="999999999" step=".01" required></label>
                 <label data-reference hidden><span></span><input maxlength="200"></label>
-                <label data-cash hidden><span>Cash received</span><input type="number" inputmode="decimal" min=".01" max="999999999" step=".01"></label>
+                <label data-cash hidden><span>Amount Tendered</span><span class="studio-tender-control"><input type="number" inputmode="decimal" min=".01" max="999999999" step=".01"><button type="button" class="action" data-exact-cash>Exact Cash</button></span></label>
                 <div class="studio-payment-change" data-change hidden><span>Change due</span><output></output></div>
                 ${removable?'<button type="button" class="action" data-remove-method>Remove payment method</button>':''}`;
+            element.exactTender=true;
             element.operationId=crypto.randomUUID();
             element.querySelector('[data-amount]').value=amount>0?(amount/100).toFixed(2):'';
             rows.append(element);
@@ -43,6 +44,7 @@ window.StudioPayment = (() => {
             const available=context?.methods||[];
             select.replaceChildren(...available.map(kind=>new Option(labels[kind]||kind,kind)));
             if(available.includes(previous))select.value=previous;
+            else if(available.includes('Cash')&&!element.querySelector('[data-remove-method]'))select.value='Cash';
             updateMethod(element);
             if(element.hidden||host.hidden)element.querySelectorAll('input,select').forEach(field=>field.disabled=true);
         }
@@ -55,7 +57,9 @@ window.StudioPayment = (() => {
             reference.querySelector('input').required=!!references[kind];
             reference.querySelector('input').disabled=reference.hidden;
             cash.hidden=kind!=='Cash';
-            cash.querySelector('input').disabled=cash.hidden;
+            const tender=cash.querySelector('input');
+            tender.disabled=cash.hidden;
+            tender.required=!cash.hidden;
         }
         const activeRows=()=>[...rows.children].filter(element=>!element.hidden);
         function total() {
@@ -67,7 +71,8 @@ window.StudioPayment = (() => {
                 const amount=element.querySelector('[data-amount]');
                 const cash=element.querySelector('[data-cash] input');
                 const ref=element.querySelector('[data-reference] input');
-                cash.setCustomValidity(!cash.disabled&&cash.value!==''&&minor(cash.value)<minor(amount.value)?'Cash received must cover the payment amount.':'');
+                if(!cash.disabled&&element.exactTender)cash.value=amount.value;
+                cash.setCustomValidity(!cash.disabled&&cash.value!==''&&minor(cash.value)<minor(amount.value)?'The amount tendered is less than the payment amount.':'');
                 ref.setCustomValidity(!ref.disabled&&ref.value&&!ref.value.trim()?'Enter a payment reference.':'');
                 const change=element.querySelector('[data-change]');
                 change.hidden=cash.disabled||cash.value==='';
@@ -147,13 +152,25 @@ window.StudioPayment = (() => {
         };
         add.onclick=()=>{row(Math.max(0,target-total()),true).querySelector('select').focus();update();};
         rows.onclick=event=>{
+            const shortcut=event.target.closest('[data-exact-cash]');
+            if(shortcut){
+                shortcut.closest('.studio-payment-row').exactTender=true;
+                update();
+                return;
+            }
             const remove=event.target.closest('[data-remove-method]');
             if(!remove)return;
             remove.closest('.studio-payment-row').remove();
             (add.disabled?split:add).focus();
             update();
         };
-        rows.oninput=update;
+        rows.oninput=event=>{
+            if(event.target.matches('[data-cash] input')){
+                const row=event.target.closest('.studio-payment-row');
+                row.exactTender=false;
+            }
+            update();
+        };
         rows.onchange=event=>{
             if(event.target.matches('[data-kind]'))updateMethod(event.target.closest('.studio-payment-row'));
             update();
@@ -165,7 +182,7 @@ window.StudioPayment = (() => {
         if(!context)return 'Checking register…';
         if(!context.managementEnabled)return '';
         return context.session ? `${context.session.terminalId} · ${context.session.cashierUserId} · Open` :
-            'Register closed or unavailable. Open a register assigned to you.';
+            'Open a register assigned to you before receiving payments.';
     }
 
     return {entry,format,labels,registerLabel};

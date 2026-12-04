@@ -188,7 +188,7 @@ test('Jobs renders through repeated real navigation without Page actions',async 
  const root=path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot');
  const dom=new JSDOM('<body data-studio-view="dashboard"><header class="topbar"><div id="studioPageTools"></div></header><nav id="studioBreadcrumb"></nav><div class="shell"><main><div id="conversationView" class="hidden"></div><div id="genericView"></div></main></div></body>',{url:'https://studio.test/#studio=dashboard',runScripts:'outside-only'});
  t.after(()=>dom.window.close());const w=dom.window,opened=[];
- const job={id:'job1',workspaceId:'w1',title:'Portrait appointment',clientName:'Client One',status:'Scheduled',assignedTo:'staff',jobLead:'staff',eventDate:new Date().toISOString().slice(0,10)};
+ const job={id:'job1',workspaceId:'w1',title:'Portrait appointment',clientName:'Client One',status:'Scheduled',assignedTo:'staff',jobLead:'staff',eventDate:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica'}).format(new Date())};
  w.workspaceCache=[{id:'w1',name:'Portraits',permissions:{view:true,accessWorkspace:true}}];
  w.json=async url=>url==='/api/jobs'?[job]:url==='/api/auth/me'?{user:{userName:'staff'}}:url.includes('studio-employees')?[{userName:'staff',displayName:'Studio Staff'}]:[];
  w.fetch=async()=>({ok:true,json:async()=>[]});w.openWorkspaceJob=async id=>opened.push(id);

@@ -75,7 +75,7 @@ test('Front Desk shows the deposit blocker and uses the authoritative confirmati
  select();await settle();
  assert.match(w.genericView.querySelector('.fd-selected-request').textContent,/required deposit is not satisfied/);
  assert.equal(w.genericView.querySelector('[data-fd-confirm]'),null);
- assert.match(w.genericView.querySelector('[data-fd-payment]').textContent,/Record deposit/);
+ assert.match(w.genericView.querySelector('[data-fd-payment]').textContent,/Receive Payment/);
  w.genericView.querySelector('[data-fd-payment]').click();await settle();
  assert.deepEqual(fixture.actions.at(-1),['pos','TakePayment',{jobId:'expected'}]);
 

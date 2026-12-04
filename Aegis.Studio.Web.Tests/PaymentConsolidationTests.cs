@@ -1,3 +1,4 @@
+using Aegis.Studio.Domain.Pricing;
 using Aegis.Pos.Core;
 using Aegis.Studio.Web.Bookings;
 using Aegis.Studio.Web.Scheduling;
@@ -86,10 +87,45 @@ public sealed class PaymentConsolidationTests
         Assert.Equal(100, receipt.Balance);
         Assert.Equal(0, receipt.Settlement?.Paid);
         Assert.Equal(register.TerminalId, receipt.Register);
+        Assert.Equal(50m, receipt.AmountTendered);
+        Assert.Equal(10m, receipt.ChangeDue);
+        var cash = Assert.Single(fixture.Accounting.History(register.Id, "cashier", false), entry => entry.Tender == TenderKind.Cash && entry.Kind == "Deposit");
+        Assert.Equal(50m, cash.AmountTendered);
+        Assert.Equal(10m, cash.ChangeDue);
         Assert.Equal(3, receipt.Tenders.Count);
         Assert.Equal(65, fixture.Accounting.SubmitCount(register.Id, new(65, null), "cashier").ExpectedCash);
         var changed = batch with { Payments = batch.Payments.Select(p => p with { Reference = p.Reference + "-changed" }).ToArray() };
         Assert.Throws<ArgumentException>(() => store.RecordPayments(booking.Id, changed, "cashier"));
+    }
+
+    [StudioPostgresFact]
+    public async Task DiscountedTaxableBookingRetainsTheAgreedPriceAndReconcilesCashTender()
+    {
+        await using var fixture = await FrontDeskBookingRequestTests.DatabaseFixture.Create();
+        var pricing = PricingEngine.Calculate([new(Guid.NewGuid(), 20_000m, 1, new(TaxTreatment.Taxable, 15m))],
+            [new(DiscountKind.Percentage, 10m)], "JMD", 2, DateTimeOffset.UtcNow);
+        var store = new FrontDeskBookingRequestStore(fixture.Database);
+        var booking = store.Create(new(fixture.Workspace, "Morgan", "customer@example.test", "Taxable portrait booking",
+            DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)), 10_000m, "JMD", null, AgreedPricing:pricing), "cashier");
+        var register = fixture.Accounting.OpenRegister("StudioWeb", "cashier", 100m);
+        var operation = Guid.NewGuid();
+        store.RecordPayments(booking.Id, new([
+            new(6_100m,"JMD","Cash","customer-cash",Purpose:"receive",CashReceived:7_000m),
+            new(3_900m,"JMD","Card","customer-card",Purpose:"receive")
+        ], register.TerminalId, register.Id, operation), "cashier");
+
+        var receipt = store.GetReceipt(booking.Id, operation);
+        var agreed = Assert.IsType<PriceSnapshot>(receipt.Settlement?.Pricing);
+        Assert.Equal(20_000m, agreed.Original);
+        Assert.Equal(2_000m, agreed.Discount);
+        Assert.Equal(18_000m, agreed.Net);
+        Assert.Equal(2_700m, agreed.Tax);
+        Assert.Equal(20_700m, agreed.Total);
+        Assert.Equal(10_000m, receipt.Paid);
+        Assert.Equal(10_700m, receipt.Balance);
+        Assert.Equal(7_000m, receipt.AmountTendered);
+        Assert.Equal(900m, receipt.ChangeDue);
+        Assert.Equal(6_200m, fixture.Accounting.SubmitCount(register.Id, new(6_200m, null), "cashier").ExpectedCash);
     }
 
     [StudioPostgresFact]

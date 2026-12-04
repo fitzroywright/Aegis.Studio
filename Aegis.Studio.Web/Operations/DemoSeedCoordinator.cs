@@ -156,6 +156,14 @@ public sealed class DemoSeedCoordinator
 
             using var maintenance = DemoMaintenance.EnterReset(database);
             {
+                using (var existingData = database.OpenConnection())
+                    if (DemoJobScope.ContainsNonDemoJobs(existingData))
+                    {
+                        Write(new DemoSeedRunStatus(id, "Failed", 0, "Checking demo scope", 0, 0,
+                            "This database contains jobs from outside the demo seed. Use a dedicated demo database to recreate the sample data.",
+                            started, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
+                        return;
+                    }
                 Write(new DemoSeedRunStatus(id,"Running",0,"Resetting",0,0,
                     "Removing Studio business records and files before rebuilding the full demo.",started,DateTimeOffset.UtcNow));
                 await StudioFactoryReset.ExecuteAsync(database,storage,configuration,environment,null,CancellationToken.None);

@@ -105,6 +105,7 @@ public sealed class StudioDatabase
             );
             alter table studio_financial_events add column if not exists payment_method text null;
             alter table studio_financial_events add column if not exists recorded_by text null;
+            alter table studio_financial_events add column if not exists pricing_snapshot jsonb null;
             create index if not exists ix_studio_financial_events_job on studio_financial_events(job_id, created_at_utc);
 
             create table if not exists studio_bookings

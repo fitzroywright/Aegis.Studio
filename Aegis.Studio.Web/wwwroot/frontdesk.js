@@ -299,7 +299,7 @@ function renderFrontDesk(selectionOnly=false){
   return `<tr class="fd-appointment-row studio-speedbump-row" data-fd-row-open="${esc(e.id)}" tabindex="0" aria-selected="${e.id===frontDeskSelectedEntry}">${cells.map((cell,i)=>`<td class="${headers[i]==='Source'?'fd-source':headers[i]==='Date Received'||headers[i]==='Received'?'fd-received':['Client','Name','Client / enquiry'].includes(headers[i])?'fd-appointment-copy':''}">${cell}</td>`).join('')}</tr>`;
  }).join('');
  const heading=frontDeskTab==='all'?'Jobs and enquiries':frontDeskTab==='bookings'?'Bookings':frontDeskTab==='jobs'?'Jobs':frontDeskTab==='enquiries'?'Open inquiries':frontDeskTab==='sales'?'Sales & payments':frontDeskMetricView==='deposits'?'Deposits needed':frontDeskMetricView==='confirmation'?'Needs confirmation':frontDeskDate===frontDeskDateKey(new Date())?"Today's appointments":'Appointments';
- genericView.innerHTML=`<section class="fd-reception fd-unified-work" aria-label="Front Desk">${!frontDeskReceptionAvailable?'<p class="fd-warning" role="status">Arrival status is unavailable. Booking and customer details remain accessible.</p>':''}${frontDeskActionError?`<p class="fd-warning" role="alert">${esc(frontDeskActionError)} <button type="button" data-fd-next-retry>Retry</button></p>`:''}<div class="fd-service-desk"><section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions"><button type="button" class="action" data-fd-new-enquiry>＋ Enquiry</button><button type="button" class="primary" data-fd-new-booking>＋ New booking</button><button type="button" class="action" data-fd-new-client>♧ New customer</button><button type="button" class="action" data-fd-quotations hidden>Quotations</button><button type="button" class="action" data-fd-new-quote hidden>＋ New Quote</button><button type="button" class="action" data-fd-financial-action="NewSale">＋ New sale</button><button type="button" class="action" data-fd-galleries>Client Galleries${frontDeskGalleryRequests.length?` (${frontDeskGalleryRequests.length})`:``}</button></div><div class="fd-grid-date-tools"><label class="fd-date" ${frontDeskTab==='today'?'':'hidden'}><span class="sr-only">Appointment date</span><span aria-hidden="true">◷ ${esc(new Date(frontDeskDate+'T12:00:00-05:00').toLocaleDateString([],{timeZone:'America/Jamaica',weekday:'long',month:'long',day:'numeric'}))}</span><input class="fd-calendar-native" type="date" data-fd-date aria-label="Appointment date" value="${esc(frontDeskDate)}"></label>${frontDeskReceivedCalendarMarkup()}</div></header><div class="fd-appointment-scroll"><table class="fd-next-table ${compact?'fd-compact-table':''}"><colgroup><col class="fd-col-client"><col class="fd-col-type"><col class="fd-col-source"><col class="fd-col-status"><col class="fd-col-received"><col class="fd-col-due"></colgroup><thead><tr>${headers.map(label=>`<th ${label==='Date Received'?`aria-sort="${frontDeskSortDirection('received')}"`:label==='Client / enquiry'?`aria-sort="${frontDeskSortDirection('name')}"`:''}>${frontDeskFilterHeader(label,statuses)}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${headers.length}">No matching records.</td></tr>`}</tbody></table></div><div class="fd-pagination" aria-label="Front Desk pages"><span>${total?((frontDeskPage-1)*frontDeskPageSize+1)+'–'+Math.min(frontDeskPage*frontDeskPageSize,total):'0'} of ${total} records</span><button type="button" data-fd-page="${frontDeskPage-1}" ${frontDeskPage<=1?'disabled':''}>Previous</button><span>Page ${frontDeskPage} of ${pages}</span><button type="button" data-fd-page="${frontDeskPage+1}" ${frontDeskPage>=pages?'disabled':''}>Next</button></div></section>${detail}</div></section>`;
+ genericView.innerHTML=`<section class="fd-reception fd-unified-work" aria-label="Front Desk">${!frontDeskReceptionAvailable?'<p class="fd-warning" role="status">Arrival status is unavailable. Booking and customer details remain accessible.</p>':''}${frontDeskActionError?`<p class="fd-warning" role="alert">${esc(frontDeskActionError)} <button type="button" data-fd-next-retry>Retry</button></p>`:''}<div class="fd-service-desk"><section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions"><div class="fd-create-split"><button type="button" class="primary" data-fd-financial-action="NewSale">＋ New Walk-in Sale</button><button type="button" class="primary" data-fd-create-menu aria-label="More creation actions" aria-haspopup="menu" aria-expanded="false" aria-controls="fdCreateMenu">▾</button></div><div id="fdCreateMenu" popover class="fd-create-menu" role="menu" aria-label="Create at Front Desk"><button type="button" role="menuitem" tabindex="-1" data-fd-new-enquiry><span aria-hidden="true">✉</span> New Enquiry</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-booking><span aria-hidden="true">▦</span> New Booking</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-client hidden><span aria-hidden="true">♙</span> New Client</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-quote hidden><span aria-hidden="true">▤</span> New Quote</button></div><button type="button" class="action" data-fd-financial-action="TakePayment">Receive Payment</button><button type="button" class="action" data-fd-quotations hidden>Quotations</button><button type="button" class="action" data-fd-galleries>Client Galleries${frontDeskGalleryRequests.length?` (${frontDeskGalleryRequests.length})`:``}</button></div><div class="fd-grid-date-tools"><label class="fd-date" ${frontDeskTab==='today'?'':'hidden'}><span class="sr-only">Appointment date</span><span aria-hidden="true">◷ ${esc(new Date(frontDeskDate+'T12:00:00-05:00').toLocaleDateString([],{timeZone:'America/Jamaica',weekday:'long',month:'long',day:'numeric'}))}</span><input class="fd-calendar-native" type="date" data-fd-date aria-label="Appointment date" value="${esc(frontDeskDate)}"></label>${frontDeskReceivedCalendarMarkup()}</div></header><div class="fd-appointment-scroll"><table class="fd-next-table ${compact?'fd-compact-table':''}"><colgroup><col class="fd-col-client"><col class="fd-col-type"><col class="fd-col-source"><col class="fd-col-status"><col class="fd-col-received"><col class="fd-col-due"></colgroup><thead><tr>${headers.map(label=>`<th ${label==='Date Received'?`aria-sort="${frontDeskSortDirection('received')}"`:label==='Client / enquiry'?`aria-sort="${frontDeskSortDirection('name')}"`:''}>${frontDeskFilterHeader(label,statuses)}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${headers.length}">No matching records.</td></tr>`}</tbody></table></div><div class="fd-pagination" aria-label="Front Desk pages"><span>${total?((frontDeskPage-1)*frontDeskPageSize+1)+'–'+Math.min(frontDeskPage*frontDeskPageSize,total):'0'} of ${total} records</span><button type="button" data-fd-page="${frontDeskPage-1}" ${frontDeskPage<=1?'disabled':''}>Previous</button><span>Page ${frontDeskPage} of ${pages}</span><button type="button" data-fd-page="${frontDeskPage+1}" ${frontDeskPage>=pages?'disabled':''}>Next</button></div></section>${detail}</div></section>`;
  if(search){genericView.querySelector('#frontDeskSearch').replaceWith(search);if(focused){search.focus({preventScroll:true});if(range[0]!==null)search.setSelectionRange(...range);}}
  genericView.querySelector('#frontDeskSearch').oninput=e=>{frontDeskTerm=e.target.value;frontDeskPage=1;renderFrontDesk();};
  genericView.querySelector('[data-fd-next-retry]')?.addEventListener('click',()=>showFrontDesk({workspaceId:frontDeskDashboardWorkspace}));
@@ -319,18 +319,44 @@ function renderFrontDesk(selectionOnly=false){
  frontDeskAppointmentSort=column==='received'?(direction==='descending'?'received-old':'received-new'):(direction==='ascending'?'name-desc':'name-asc');
  frontDeskPage=1;renderFrontDesk();genericView.querySelector('[data-fd-sort="'+column+'"]')?.focus({preventScroll:true});
  });
- genericView.querySelector('[data-fd-new-enquiry]').onclick=()=>document.getElementById('newRequestButton')?.click();
- genericView.querySelector('[data-fd-new-booking]').onclick=()=>window.studioLaunchNewBooking();
+ const createMenu=genericView.querySelector('#fdCreateMenu'),createArrow=genericView.querySelector('[data-fd-create-menu]');
+ const commands=()=>Array.from(createMenu.querySelectorAll('button:not([hidden])'));
+ function openCreateMenu(last=false){
+  const rect=createArrow.closest('.fd-create-split').getBoundingClientRect();
+  createMenu.style.left=Math.min(rect.left,window.innerWidth-196)+'px';
+  createMenu.style.top=rect.bottom+4+'px';
+  createMenu.showPopover();
+  (last?commands().at(-1):commands()[0])?.focus();
+ }
+ createArrow.onclick=()=>createMenu.matches(':popover-open')?createMenu.hidePopover():openCreateMenu();
+ createArrow.onkeydown=event=>{
+  if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();openCreateMenu(event.key==='ArrowUp');}
+ };
+ createMenu.addEventListener('toggle',event=>createArrow.setAttribute('aria-expanded',String(event.newState==='open')));
+ createMenu.onkeydown=event=>{
+  const items=commands(),index=items.indexOf(document.activeElement);
+  if(event.key==='Escape'){event.preventDefault();createMenu.hidePopover();createArrow.focus();return;}
+  const next={ArrowDown:(index+1)%items.length,ArrowUp:(index+items.length-1)%items.length,Home:0,End:items.length-1}[event.key];
+  if(next!==undefined){event.preventDefault();items[next]?.focus();}
+ };
  const quotesButton=genericView.querySelector('[data-fd-quotations]'),newQuoteButton=genericView.querySelector('[data-fd-new-quote]');
+ const newClientButton=genericView.querySelector('[data-fd-new-client]');
  const quoteError=error=>alert(error.message);
  window.StudioCommercialUI?.permissions().then(permissions=>{
      if(!quotesButton.isConnected)return;
      quotesButton.hidden=!permissions.includes('studio.crm.financials.view');
      newQuoteButton.hidden=!permissions.includes('studio.quotations.create');
+     newClientButton.hidden=!permissions.includes('studio.crm.create');
  }).catch(()=>{});
+ const create=(selector,handler)=>{genericView.querySelector(selector).onclick=()=>{
+  if(createMenu.matches(':popover-open')){createMenu.hidePopover();createArrow.focus();}
+  handler();
+ };};
+ create('[data-fd-new-enquiry]',()=>document.getElementById('newRequestButton')?.click());
+ create('[data-fd-new-booking]',()=>window.studioLaunchNewBooking());
+ create('[data-fd-new-client]',()=>showFrontDeskClients(true).catch(quoteError));
+ create('[data-fd-new-quote]',()=>StudioQuotations.editor({done:quote=>StudioQuotations.render({quoteId:quote.id})}).catch(quoteError));
  quotesButton.onclick=()=>StudioQuotations.render().catch(quoteError);
- newQuoteButton.onclick=()=>StudioQuotations.editor({done:quote=>StudioQuotations.render({quoteId:quote.id})}).catch(quoteError);
- genericView.querySelector('[data-fd-new-client]').onclick=()=>showFrontDeskClients(true).catch(error=>alert(error.message));
  genericView.querySelector('[data-fd-galleries]').onclick=()=>openFrontDeskGalleries();
 
  genericView.querySelectorAll('[data-fd-financial-action]').forEach(button=>button.onclick=()=>{
@@ -429,9 +455,9 @@ function frontDeskSelectedMarkup(entry){
      return `<li class="fd-tone-${key}" ${i===stageIndex?'aria-current="step"':''} data-complete="${complete}"><span>${complete?'✓':'●'}</span>${label}${value?`<small><time datetime="${esc(value)}">${esc(new Date(value).toLocaleTimeString([],{timeZone:'America/Jamaica',hour:'2-digit',minute:'2-digit'}))}</time></small>`:''}${i===stageIndex&&arrival.key==='arrived'?'<small>'+esc(frontDeskWaiting(entry))+'</small>':''}</li>`;
  }).join('')}</ol>${receptionState?.handoverTo?.length?`<p class="muted">Handover to ${esc(receptionState.handoverTo.join(', '))}</p>`:''}`}</section>`:''}
  ${financial?`<section class="fd-context-section"><h3>Payment summary</h3>
- ${StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid'})}
+ ${StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid to Date'})}
  <div class="fd-context-actions">
- ${canPay?`<button type="button" class="action" data-fd-payment>${pending?'Record deposit':'Take payment'}</button>`:''}
+ ${canPay?`<button type="button" class="action" data-fd-payment>Receive Payment</button>`:''}
  ${entry.jobId&&(access.usePos||access.viewFinancials)?'<button type="button" class="action" data-fd-payment-history>View receipts and payments</button>':''}
  ${entry.jobId&&access.refundVoidPos&&paid>0?'<button type="button" class="action" data-fd-issue-refund>Request refund</button>':''}
  </div>
@@ -440,7 +466,7 @@ function frontDeskSelectedMarkup(entry){
  ${pending&&depositRequired>0?`<section class="fd-context-section" aria-label="Deposit"><h3>Deposit</h3>
  ${StudioCommercialUI.moneyRows([['Required deposit',depositRequired],['Deposit paid',financial.depositPaid],
     ['Deposit outstanding',depositOutstanding,true]],financial.currency)}
- ${access.usePos?`<div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Send deposit request</button>':'<span>Deposit requirement met</span>'}</div>`:''}
+ ${access.usePos?`<div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Request Deposit</button>':'<span>Deposit requirement met</span>'}</div>`:''}
  </section>`:''}
  ${entry.jobId?`<details class="fd-production-context fd-context-section"><summary>Booking and session details</summary><dl class="fd-context-facts">${fact('Photographer',esc(crew.join(', ')||'Not assigned'))}${fact('Job owner',esc(snapshot.owner||job.jobOwner||job.jobLead||'Not assigned'))}${fact('Subjects',subjects?esc(subjects.length):'Unavailable')}${fact('Session plan','<button type="button" class="fd-text-action" data-fd-session-plan>View session plan →</button>')}</dl></details>`:''}
  ${frontDeskClientGallerySection(client?.id||job.clientId||request.clientId)}
@@ -503,7 +529,7 @@ function bindFrontDeskSelection(entry){
    depositState=value;
    const accepted=value.providerAcceptedAtUtc;
    depositStatus.textContent=value.state==='NotRequested'?'No deposit request sent':accepted?'Accepted by '+(value.channel||'messaging')+' provider · '+new Date(accepted).toLocaleString():((value.channel||'Delivery')+': '+String(value.state||'Unknown').replace(/([a-z])([A-Z])/g,'$1 $2')+(value.lastError?' · '+value.lastError:''));
-   if(depositButton){depositButton.textContent=value.messageId?'Send reminder':'Send deposit request';depositButton.disabled=depositSending||!!value.messageId&&!(accepted||value.state==='Failed');}
+   if(depositButton){depositButton.textContent=value.messageId?'Send reminder':'Request Deposit';depositButton.disabled=depositSending||!!value.messageId&&!(accepted||value.state==='Failed');}
   }catch(error){if(host.isConnected){depositStatus.textContent='Deposit request status unavailable';if(depositButton)depositButton.disabled=true;}}
  };
  depositButton?.addEventListener('click',async()=>{
@@ -521,7 +547,7 @@ function bindFrontDeskSelection(entry){
    const fields=`<div class="studio-dialog-context"><strong>${esc(booking.clientName)} · ${esc(booking.title)}</strong></div>
     <dl class="studio-dialog-amounts"><div><dt>Deposit remaining</dt><dd>${money(due)}</dd></div></dl>
     <label>Delivery channel<select name="channel" required autofocus>${channels.map(channel=>`<option value="${esc(channel)}" ${channel===preferred?'selected':''}>${esc(channel)}</option>`).join('')}</select></label>`;
-   const decision=await studioDialogDecision(reminder?'Send deposit reminder':'Send deposit request',fields,action);
+   const decision=await studioDialogDecision(reminder?'Send deposit reminder':'Request Deposit',fields,action);
    if(!decision||!host.isConnected)return;
    await json('/api/frontdesk/booking-requests/'+entry.request.id+'/deposit-requested?channel='+encodeURIComponent(decision.channel)+(reminder?'&reminder=true':''),{method:'POST'});
   }catch(error){fail(error);}finally{depositSending=false;await refreshDepositStatus();}
@@ -594,7 +620,7 @@ async function renderFrontDeskClientContext(){
     const quotes=await json('/api/frontdesk/quotes?clientId='+encodeURIComponent(client.id)).catch(()=>[]);
     const associated=[...new Set(jobs.map(job=>frontDeskWorkspaces.find(w=>w.id===job.workspaceId)?.name).filter(Boolean))];
     host.innerHTML=`<div class="frontdesk-client-heading"><div><h2>${esc(client.displayName)}</h2><p>${esc(client.email||'')}${client.phone?' · '+esc(client.phone):''}</p><small>${associated.length?esc(associated.join(' · ')):'No associated workspaces yet'}</small></div><button class="action" onclick="showFrontDeskClients()">Open Client</button></div>
-    <div class="frontdesk-context-actions"><button class="primary" onclick="createFrontDeskClientJob('${client.id}')">New Job</button><button class="action" onclick="openPendingBookingForm(null,frontDeskClients.find(c=>c.id==='${client.id}'))">New Booking</button><button class="action" onclick="showClientQuotes('${client.id}')">Create / Send Quote</button><button class="action" onclick="takeFrontDeskClientPayment('${client.id}')">Take Payment</button></div>
+    <div class="frontdesk-context-actions"><button class="primary" onclick="createFrontDeskClientJob('${client.id}')">New Job</button><button class="action" onclick="openPendingBookingForm(null,frontDeskClients.find(c=>c.id==='${client.id}'))">New Booking</button><button class="action" onclick="showClientQuotes('${client.id}')">Create / Send Quote</button><button class="action" onclick="takeFrontDeskClientPayment('${client.id}')">Receive Payment</button></div>
     <div class="frontdesk-client-summary"><span><b>${jobs.filter(j=>j.status!=='Completed').length}</b> current jobs</span><span><b>${upcoming.length}</b> upcoming bookings / shoots</span><span><b>${quotes.filter(q=>!['Converted'].includes(q.status)).length}</b> open quotes</span><span><b>${outstanding.length}</b> outstanding invoices</span><span><b>${money(jobs.reduce((sum,j)=>sum+studioFinancials(j).balance,0))}</b> outstanding</span></div>
     ${frontDeskClientGallerySection(client.id)}
     <h3>Jobs → Workspaces</h3><div class="frontdesk-client-jobs">${jobs.map(job=>`<article class="front-desk-row"><div><strong>${esc(job.title)}</strong><small>${esc(frontDeskWorkspaces.find(w=>w.id===job.workspaceId)?.name||'Workspace')} · ${esc(job.status)}${job.eventDate?' · '+esc(job.eventDate):''}</small></div><div class="front-desk-actions"><button class="action" onclick="showFrontDeskFlow('${job.id}')">Next action / Flow</button><button class="action" onclick="messageFrontDeskJob('${job.id}','workspace')">Message Workspace</button><button class="action" onclick="messageFrontDeskJob('${job.id}','escalate')">Escalate</button><button class="action" onclick="messageFrontDeskJob('${job.id}','finance')">Accounts / Finance</button><button class="primary" data-frontdesk-job="${job.id}">Open</button></div></article>`).join('')||'<p class="muted">No linked jobs yet.</p>'}</div>
@@ -613,7 +639,7 @@ async function takeFrontDeskClientPayment(clientId){
     const jobs=frontDeskJobs.filter(job=>job.clientId===clientId&&job.status!=='Completed');
     if(!jobs.length)return alert('This client has no active job to receive a payment.');
     if(jobs.length===1)return openPos(jobs[0].id,true);
-    const dialog=studioDialog('Take Payment — choose job',jobs.map(job=>`<button type="button" class="job-row" data-payment-job="${job.id}"><div><strong>${esc(job.title)}</strong><small>${esc(frontDeskWorkspaces.find(w=>w.id===job.workspaceId)?.name||'Workspace')} · ${esc(job.status)}</small></div></button>`).join(''));
+    const dialog=studioDialog('Receive Payment — choose job',jobs.map(job=>`<button type="button" class="job-row" data-payment-job="${job.id}"><div><strong>${esc(job.title)}</strong><small>${esc(frontDeskWorkspaces.find(w=>w.id===job.workspaceId)?.name||'Workspace')} · ${esc(job.status)}</small></div></button>`).join(''));
     dialog.querySelectorAll('[data-payment-job]').forEach(button=>button.onclick=()=>{const id=button.dataset.paymentJob;dialog.close();openPos(id,true);});
 }
 function frontDeskClientGallerySection(clientId,all=false){

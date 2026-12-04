@@ -124,7 +124,7 @@ public sealed class FrontDeskBookingRequestTests
                 "create table studio_jobs(id uuid primary key,workspace_id uuid,conversation_id uuid references studio_conversations(id),title text,client_name text,status text,event_date date,created_at_utc timestamptz,client_id uuid)",
                 "create table studio_clients(id uuid primary key,display_name text,email text,phone text,updated_at_utc timestamptz default now())",
                 "create table studio_messages(id uuid primary key,conversation_id uuid,author_display_name text,visibility text,body text,created_at_utc timestamptz)",
-                "create table studio_financial_events(id uuid primary key,job_id uuid,kind text,amount numeric(18,2),note text,recorded_by text,payment_method text,created_at_utc timestamptz)",
+                "create table studio_financial_events(id uuid primary key,job_id uuid,kind text,amount numeric(18,2),note text,recorded_by text,payment_method text,created_at_utc timestamptz,pricing_snapshot jsonb)",
                 "create table studio_operational_audit(id uuid primary key,job_id uuid,activity_id uuid,action text,user_name text,detail text,created_at_utc timestamptz)"
             ];
             foreach(string statement in sql){using var command=new NpgsqlCommand(statement,c);command.ExecuteNonQuery();}
