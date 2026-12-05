@@ -4,6 +4,7 @@ const row=(changes={})=>({kind:'job',entityId:'j',jobId:'j',conversationId:'c',w
 function setup(t){
  const dom=new JSDOM('<body><main></main></body>',{runScripts:'outside-only',url:'https://studio.test',pretendToBeVisual:true}),w=dom.window;t.after(()=>w.close());const calls=[],actions=[];let current=row();
  w.esc=value=>String(value??'');
+ w.eval(read('studio-email-body.js'));
  w.eval(read('studio-dialog.js'));
  w.studioDialog=(title,html)=>{const dialog=w.document.createElement('dialog');dialog.innerHTML='<h2>'+title+'</h2>'+html;dialog.close=()=>{dialog.dispatchEvent(new w.Event('close'));dialog.remove();};w.document.body.append(dialog);return dialog;};
  w.studioNavigate=async(...args)=>actions.push(args);w.json=async(url,options)=>{calls.push({url,options});if(url.startsWith('/api/work/next-actions'))return options?current:[current];if(url.startsWith('/api/studio-employees'))return[{userName:'lisa',displayName:'Lisa'}];throw Error(url);};w.eval(read('studio-next-actions.js'));
@@ -45,8 +46,10 @@ test('an assignment conflict preserves the entered details and enables retry',as
 });
 test('enquiry popup keeps a failed reply draft and focuses its existing composer',async t=>{
  const {w,set}=setup(t);set(row({kind:'enquiry',entityId:'c',jobId:null,action:{key:'reply',route:'reply',title:'Reply to enquiry',reason:'New message'}}));
- const api=w.json;w.json=async(url,options)=>{if(url==='/api/conversations/c')return {id:'c',subject:'Graduation',contactName:'School',contactAddress:'school@example.com',channel:'Email',messages:[{author:'School',visibility:'External',body:'Pricing?',createdAt:'2026-10-30T14:00:00Z'}]};if(url.endsWith('/sending-identities'))return{identities:[{type:'Workspace',label:'Graduations'}]};if(url.endsWith('/messages')&&options)throw Error('Delivery failed');return api(url,options);};
- const dialog=await w.StudioNextActions.openEnquiry('c'),form=dialog.querySelector('.studio-enquiry-reply');form.elements.body.value='Your reply draft';await form.onsubmit({preventDefault(){}});assert.equal(form.elements.body.value,'Your reply draft');assert.match(form.textContent,/Delivery failed/);
+ const api=w.json;w.json=async(url,options)=>{if(url==='/api/conversations/c')return {id:'c',subject:'Graduation',contactName:'School',contactAddress:'school@example.com',channel:'Email',messages:[{author:'School',visibility:'External',body:'Pricing? [Event details](https://example.test/event?code=1)',createdAt:'2026-10-30T14:00:00Z'}]};if(url.endsWith('/sending-identities'))return{identities:[{type:'Workspace',label:'Graduations'}]};if(url.endsWith('/messages')&&options)throw Error('Delivery failed');return api(url,options);};
+ const dialog=await w.StudioNextActions.openEnquiry('c');
+ const link=dialog.querySelector('.studio-enquiry-history a');assert.equal(link.textContent,'Event details');assert.equal(link.getAttribute('href'),'https://example.test/event?code=1');
+ const form=dialog.querySelector('.studio-enquiry-reply');form.elements.body.value='Your reply draft';await form.onsubmit({preventDefault(){}});assert.equal(form.elements.body.value,'Your reply draft');assert.match(form.textContent,/Delivery failed/);
  dialog.querySelector('[data-next-activate]').click();assert.equal(w.document.activeElement,form.elements.body);assert.equal(w.document.querySelectorAll('dialog').length,1);
 });
 test('an enquiry converted by another user opens its linked job without offering another booking',async t=>{

@@ -16,6 +16,22 @@ test('Job Details opens the current media and instructions surface and retains S
  assert.ok(fixture.calls.some(c=>c.url.endsWith('/booking-instructions')));
 });
 
+test('the job Messages panel shows short link names and keeps their destinations',async t=>{
+ const {w}=environment(t);
+ const fetch=w.fetch;
+ w.fetch=async(...args)=>{
+  const response=await fetch(...args),data=await response.json();
+  data.messages[0].body='[View the selection](https://example.test/selection?reference=1)';
+  return {...response,json:async()=>data};
+ };
+ await w.openWorkspaceJob('job');
+ w.dispatchEvent(new w.CustomEvent('studio-job-action',{detail:{action:'messages'}}));
+ await settle();
+ const link=w.document.querySelector('#jobDetailMessages #combinedJobMessages a');
+ assert.equal(link.textContent,'View the selection');
+ assert.equal(link.getAttribute('href'),'https://example.test/selection?reference=1');
+});
+
 test('Job identity opens an overlay and Tasks retains its own dialog without retired footer actions',async t=>{
  const {w}=environment(t);await w.openWorkspaceJob('job');await settle();
  assert.equal(button(w,'overview'),null);assert.equal(w.document.getElementById('jobDetail-overview'),null);

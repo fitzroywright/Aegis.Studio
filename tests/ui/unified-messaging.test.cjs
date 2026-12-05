@@ -129,7 +129,7 @@ test('System Message opens its complete original in the Unified Inbox reading pa
    if(url.startsWith('/api/messages/inbox'))return {total:1,items:[{isSystemMessage:true,thread:{id:'thread-1',kind:'Thread'},
     message:{id:'message-1',senderUserName:'service@example.test',subject:'Verification message',body:'',createdAtUtc:'2026-10-11T16:00:00Z'}}]};
    if(url.endsWith('/message-1/original'))return {summary:{kind:'Thread',threadId:'thread-1',classification:{subtype:'Verification'}},canManage:false,
-    message:{id:'message-1',subject:'Your code',senderUserName:'service@example.test',body:'  Verify 123456\n<original>  ',createdAtUtc:'2026-10-11T16:00:00Z'},
+    message:{id:'message-1',subject:'Your code',senderUserName:'service@example.test',body:'  Verify 123456\n<original>\n[Verification page](https://example.test/check?code=123456)  ',createdAtUtc:'2026-10-11T16:00:00Z'},
     headers:{'X-Provider':'<header>'},files:[{fileName:'original-message.eml',url:'/api/message-attachments/original'}]};
    return base(url,options);
   };
@@ -140,10 +140,81 @@ test('System Message opens its complete original in the Unified Inbox reading pa
   row.click();
   await new Promise(resolve=>setImmediate(resolve));
   const pane=w.document.getElementById('messageConversationPane');
-  assert.equal(pane.querySelector('.studio-chat-body').textContent,'  Verify 123456\n<original>  ');
+  assert.equal(pane.querySelector('.studio-chat-body').textContent,'  Verify 123456\n<original>\nVerification page  ');
   assert.match(pane.querySelector('details').textContent,/X-Provider: <header>/);
-  assert.equal(pane.querySelector('a').getAttribute('href'),'/api/message-attachments/original');
-  assert.equal(pane.querySelector('a').dataset.studioAttachmentName,'original-message.eml');
+  assert.equal(pane.querySelector('.studio-chat-body a').getAttribute('href'),'https://example.test/check?code=123456');
+  assert.equal(pane.querySelector('[data-studio-attachment-name]').getAttribute('href'),'/api/message-attachments/original');
+  assert.equal(pane.querySelector('[data-studio-attachment-name]').dataset.studioAttachmentName,'original-message.eml');
   assert.equal(pane.querySelector('[data-email-classification]'),null);
  }finally{dom.window.close();}
+});
+
+test('New Message autocompletes clients and staff into removable recipient tokens',async t=>{
+ const {dom,w}=fixture();t.after(()=>dom.window.close());
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
+ const read=w.json,requests=[];
+ w.json=url=>url==='/api/messages/address-book'?Promise.resolve([
+  {id:'client-1',displayName:'Élise Wright',emailAddress:'elise@example.test',contactType:'Client',status:'Active',deliveryMode:'ExternalOnly'},
+  {id:'staff-1',displayName:'Tamara Wilson',userName:'twilson',contactType:'Staff',status:'Active',deliveryMode:'InternalOnly'},
+  {id:'staff-2',displayName:'Former Staff',userName:'inactive',contactType:'Staff',status:'Inactive',deliveryMode:'InternalOnly'},
+  {id:'external-1',displayName:'Vendor',emailAddress:'vendor@example.test',contactType:'ExternalContact',status:'Active',deliveryMode:'ExternalOnly'}
+ ]):read(url);
+ w.fetch=async(url,options)=>{
+  if(url!=='/api/messages/send')return {ok:true};
+  requests.push(options.body);
+  return {ok:requests.length>1,json:async()=>requests.length>1?{threadId:'thread-1'}:{error:'Try sending again.'}};
+ };
+ await w.showStudioMessages();
+ await w.document.getElementById('newDirectMessage').onclick();
+ const dialog=w.document.querySelector('#directMessageDialog'),form=dialog.querySelector('form');
+ const input=dialog.querySelector('#unifiedRecipients'),list=dialog.querySelector('[role=listbox]');
+ const tokens=()=>[...dialog.querySelectorAll('[data-remove-recipient]')].map(button=>button.dataset.removeRecipient);
+ const type=value=>{input.value=value;input.dispatchEvent(new w.Event('input'));};
+ const key=value=>input.dispatchEvent(new w.KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true}));
+ const submit=()=>form.onsubmit({preventDefault(){}});
+ input.focus();
+
+ type('inactive');
+ assert.equal(list.hidden,true);
+ assert.match(dialog.querySelector('[role=status]').textContent,/No matching recipients/);
+ await submit();
+ assert.match(dialog.querySelector('[role=alert]').textContent,/Select a recipient/);
+
+ type('elise wright');
+ assert.match(list.textContent,/Élise Wright.*Client/s);
+ key('ArrowDown');
+ assert.equal(input.getAttribute('aria-activedescendant'),list.firstElementChild.id);
+ key('Enter');
+ assert.deepEqual(tokens(),['client-1']);
+ assert.equal(input.value,'');
+ type('elise');
+ assert.equal(list.hidden,true);
+
+ type('twilson');
+ assert.match(list.textContent,/Tamara Wilson.*Staff/s);
+ list.firstElementChild.click();
+ assert.deepEqual(tokens(),['client-1','staff-1']);
+ key('Backspace');
+ assert.deepEqual(tokens(),['client-1']);
+ type('vendor@example.test');
+ list.firstElementChild.click();
+ dialog.querySelector('[data-remove-recipient=external-1]').click();
+ assert.deepEqual(tokens(),['client-1']);
+ type('tamara');
+ list.firstElementChild.click();
+
+ dialog.querySelector('#unifiedSubject').value='Wedding delivery';
+ dialog.querySelector('#unifiedBody').value='The gallery is ready.';
+ Object.defineProperty(dialog.querySelector('#unifiedFiles'),'files',{value:[new w.File(['document'],'gallery.pdf')]});
+ await submit();
+ assert.deepEqual(tokens(),['client-1','staff-1']);
+ assert.match(dialog.querySelector('[role=alert]').textContent,/Try sending again/);
+ await submit();
+ const payloads=requests.map(body=>JSON.parse(body.get('message')));
+ assert.equal(payloads.length,2);
+ assert.deepEqual(payloads[0].destinationIds,['client-1','staff-1']);
+ assert.deepEqual(payloads[0],payloads[1]);
+ assert.equal(requests[1].get('files').name,'gallery.pdf');
+ assert.equal(dialog.isConnected,false);
 });

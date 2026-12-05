@@ -37,3 +37,51 @@ test('original and displayed content are escaped, details closed by default',()=
  assert.ok(!html.includes('<img'));assert.ok(!html.includes('<script>'));assert.ok(!/<details[^>]*\bopen\b/.test(html));
  assert.match(html,/Show quoted text and signature/);
 });
+
+test('flattened Facebook notifications show concise labels with original destinations',()=>{
+ const home='https://www.facebook.com/nd/?lloc=f_logo_in_email&ref=one';
+ const photo='https://www.facebook.com/nd/?person%2Fposts%2F123&lloc=new_view';
+ const feedback='https://www.facebook.com/email_notification_feedback/?is_useful=1';
+ const html=email.renderLinks([
+  '[https://static.xx.fbcdn.net/logo.png] <'+home+'>',
+  '[https://static.xx.fbcdn.net/rsrc.php/reactions.png] People reacted to this.',
+  '<'+photo+'>','<'+photo+'>','View photo',
+  'Was this email:Useful<'+feedback+'>.',
+  'Sent to team@example.test<mailto:team@example.test>.',
+  '[https://www.facebook.com/email_open_log_pic.php?mid=123]'
+ ].join('\n'));
+ const {JSDOM}=require('jsdom');
+ const {window}=new JSDOM(html);
+ const links=[...window.document.querySelectorAll('a')];
+ assert.deepEqual(links.map(link=>[link.textContent,link.getAttribute('href')]),[
+  ['Facebook',home],['View photo',photo],['Useful',feedback],['team@example.test','mailto:team@example.test']
+ ]);
+ assert.match(window.document.body.textContent,/People reacted to this/);
+ assert.match(window.document.body.textContent,/Was this email:Useful\./);
+ assert.doesNotMatch(window.document.body.textContent,/https:\/\/|mid=|View photo\s+View photo/);
+ assert.ok(links.every(link=>link.target==='_blank'&&link.rel==='noopener noreferrer'));
+ assert.equal(window.document.querySelector('img'),null);
+ window.close();
+});
+
+test('message links preserve authored labels, punctuation, and escaped text',()=>{
+ const html=email.render({body:'@staff [Booking details](https://example.test/book?q=1&ref=2). See (https://example.org/guide_(notes)). <script>bad()</script> [Do not open](javascript:alert(1))'},
+  value=>value.replaceAll('<','&lt;').replaceAll('@staff','<span class="studio-mention">@staff</span>'));
+ const {window}=new (require('jsdom').JSDOM)(html);
+ assert.equal(window.document.querySelector('.studio-mention').textContent,'@staff');
+ assert.equal(window.document.querySelector('script'),null);
+ assert.deepEqual([...window.document.querySelectorAll('a')].map(link=>[link.textContent,link.getAttribute('href')]),[
+  ['Booking details','https://example.test/book?q=1&ref=2'],
+  ['example.org','https://example.org/guide_(notes)']
+ ]);
+ assert.match(window.document.body.textContent,/See \(example\.org\)\./);
+ window.close();
+});
+
+test('angle links preserve adjacent captions and keep separate prose outside the anchor',()=>{
+ const html=email.renderLinks('See <https://example.test/photo>.\nBooking details<https://example.test/book>');
+ const {window}=new (require('jsdom').JSDOM)(html);
+ assert.deepEqual([...window.document.querySelectorAll('a')].map(link=>link.textContent),['example.test','Booking details']);
+ assert.match(window.document.body.textContent,/^See example\.test\./);
+ window.close();
+});

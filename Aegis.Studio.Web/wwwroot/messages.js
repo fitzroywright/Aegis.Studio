@@ -267,25 +267,150 @@
         return threads;
     }
 
+    function mountRecipientEditor(host, entries) {
+        const input=host.querySelector('input'),tokens=host.querySelector('[data-recipient-tokens]');
+        const list=host.querySelector('[role=listbox]'),status=host.querySelector('[role=status]');
+        const selected=new Map();
+        const search=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+        const contacts=entries.filter(entry=>entry.status==='Active').map(entry=>({
+            entry,searchText:search([entry.displayName,entry.emailAddress,entry.userName,entry.contactType].join(' '))
+        }));
+        let matches=[], active=-1;
+
+        function highlight(index) {
+            active=index;
+            for(const [i,option] of [...list.children].entries())option.setAttribute('aria-selected',String(i===active));
+            const option=list.children[active];
+            if(option){
+                input.setAttribute('aria-activedescendant',option.id);
+                option.scrollIntoView?.({block:'nearest'});
+            }else input.removeAttribute('aria-activedescendant');
+        }
+        function close() {
+            list.hidden=true;
+            status.textContent='';
+            input.setAttribute('aria-expanded','false');
+            highlight(-1);
+        }
+        function suggest(browse=false) {
+            const query=search(input.value.trim());
+            const words=query.split(/\s+/);
+            if(!query&&!browse){close();return;}
+            const found=contacts.filter(({entry,searchText})=>!selected.has(entry.id)&&words.every(word=>searchText.includes(word)));
+            matches=found.slice(0,10).map(({entry})=>entry);
+            list.innerHTML=matches.map((entry,index)=>`<li id="${list.id}-${index}" role="option" aria-selected="false" data-recipient-option="${index}">
+                <strong>${esc(entry.displayName)}</strong>
+                <small>${esc([entry.contactType,entry.emailAddress||entry.userName,modeLabel(entry.deliveryMode)].filter(Boolean).join(' · '))}</small>
+            </li>`).join('');
+            list.hidden=matches.length===0;
+            input.setAttribute('aria-expanded',String(!list.hidden));
+            status.textContent=found.length ? (found.length>matches.length?`Showing ${matches.length} of ${found.length} recipients`:'') : 'No matching recipients.';
+            highlight(-1);
+        }
+        function renderTokens() {
+            tokens.innerHTML=[...selected.values()].map(entry=>`<span class="ssp-token" title="${esc(entry.emailAddress||entry.contactType)}">${esc(entry.displayName)}
+                <button type="button" aria-label="${esc('Remove '+entry.displayName)}" data-remove-recipient="${esc(entry.id)}">×</button>
+            </span>`).join('');
+        }
+        function choose(index) {
+            const entry=matches[index];
+            if(!entry||selected.has(entry.id))return;
+            if(selected.size>=100){status.textContent='Choose at most 100 recipients.';return;}
+            selected.set(entry.id,entry);
+            renderTokens();
+            input.value='';
+            input.focus();
+            close();
+        }
+        input.oninput=()=>suggest();
+        input.onfocus=()=>suggest();
+        input.onblur=close;
+        // Keep keyboard focus in the combobox when choosing a suggestion by pointer.
+        list.onpointerdown=event=>{if(event.target.closest('[data-recipient-option]'))event.preventDefault();};
+        list.onclick=event=>{
+            const option=event.target.closest('[data-recipient-option]');
+            if(option)choose(Number(option.dataset.recipientOption));
+        };
+        tokens.onclick=event=>{
+            const remove=event.target.closest('[data-remove-recipient]');
+            if(!remove)return;
+            selected.delete(remove.dataset.removeRecipient);
+            renderTokens();
+            input.focus();
+        };
+        input.onkeydown=event=>{
+            if(event.isComposing)return;
+            if(event.key==='Escape'&&!list.hidden){
+                event.preventDefault();event.stopPropagation();close();
+            }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+                event.preventDefault();
+                if(list.hidden)suggest(true);
+                if(matches.length){
+                    const move=event.key==='ArrowDown'?1:-1;
+                    highlight(active<0?(move===1?0:matches.length-1):(active+move+matches.length)%matches.length);
+                }
+            }else if(event.key==='Enter'){
+                event.preventDefault();
+                if(list.hidden)suggest();
+                if(!list.hidden){
+                    if(active>=0||matches.length===1)choose(Math.max(active,0));
+                    else highlight(0);
+                }
+            }else if(event.key==='Backspace'&&!input.value&&selected.size){
+                selected.delete([...selected.keys()].at(-1));
+                renderTokens();
+            }
+        };
+        return {input, destinationIds:()=>[...selected.keys()]};
+    }
+
     async function startDirect() {
-        addressEntries=await json('/api/messages/address-book');
-        const existing=document.getElementById('directMessageDialog');
-        if(existing?.open)return;
+        const trigger=document.getElementById('newDirectMessage');
+        if(!trigger||trigger.disabled||document.getElementById('directMessageDialog')?.open)return;
+        trigger.disabled=true;
+        try{addressEntries=await json('/api/messages/address-book');}
+        catch(error){if(trigger.isConnected)studioShowError(error);return;}
+        finally{trigger.disabled=false;}
+        if(!trigger.isConnected)return;
         const dialog=studioDialog('New Message',`<form class="studio-compact-form">
-            <label>Recipients<select id="unifiedRecipients" size="3" multiple required autofocus>${addressEntries.filter(e=>e.status==='Active').map(e=>`<option value="${esc(e.id)}">${esc(e.displayName)} · ${esc(e.contactType)} · ${esc(modeLabel(e.deliveryMode))}</option>`).join('')}</select></label>
+            <div class="studio-recipient-picker"><label for="unifiedRecipients">Recipients</label>
+                <div class="studio-recipient-input"><div data-recipient-tokens></div>
+                    <input id="unifiedRecipients" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                        aria-controls="unifiedRecipientSuggestions" aria-required="true" autocomplete="off" placeholder="Search clients or staff" autofocus>
+                </div>
+                <ul id="unifiedRecipientSuggestions" role="listbox" aria-label="Recipient suggestions" hidden></ul>
+                <small role="status"></small>
+            </div>
             <label>Subject<input id="unifiedSubject" maxlength="200" required></label>
             <label>Message<textarea id="unifiedBody" maxlength="10000" rows="3" required></textarea></label>
             <label>Attachments<input id="unifiedFiles" type="file" multiple></label><p id="unifiedSendFeedback" role="alert"></p>${studioDialogActions('Send')}</form>`,{size:'form'});
         dialog.id='directMessageDialog';
+        const editor=mountRecipientEditor(dialog.querySelector('.studio-recipient-picker'),addressEntries);
+        const feedback=dialog.querySelector('#unifiedSendFeedback');
         const requestId=crypto.randomUUID();
         dialog.querySelector('form').onsubmit=async event=>{
-            event.preventDefault();const button=dialog.querySelector('[type=submit]');button.disabled=true;
+            event.preventDefault();
+            const button=dialog.querySelector('[type=submit]');
+            if(button.disabled)return;
+            const destinationIds=editor.destinationIds();
+            if(!destinationIds.length||editor.input.value.trim()){
+                feedback.textContent='Select a recipient from the suggestions before sending.';
+                editor.input.focus();
+                return;
+            }
+            feedback.textContent='';
+            button.disabled=true;
+            const fields=[...dialog.querySelectorAll('input,textarea,[data-remove-recipient]')];
+            for(const field of fields)field.disabled=true;
             try{
-                const destinationIds=[...dialog.querySelector('#unifiedRecipients').selectedOptions].map(o=>o.value);
                 const request={requestId,threadId:null,destinationIds,subject:dialog.querySelector('#unifiedSubject').value,body:dialog.querySelector('#unifiedBody').value};
                 const result=await sendUnified(request,dialog.querySelector('#unifiedFiles').files);
                 dialog.close();await loadInbox(true);await openThread(result.threadId);
-            }catch(error){dialog.querySelector('#unifiedSendFeedback').textContent=error.message;}finally{button.disabled=false;}
+            }catch(error){feedback.textContent=error.message;}
+            finally{
+                for(const field of fields)field.disabled=false;
+                button.disabled=false;
+            }
         };
     }
 
@@ -453,7 +578,7 @@
         return `<article class="studio-chat-message" data-message-id="${esc(message.id)}">
             <div class="studio-chat-meta"><strong>${esc(message.senderUserName)}</strong><span>${new Date(message.createdAtUtc).toLocaleString()}</span></div>
             ${message.subject?`<strong>${esc(message.subject)}</strong>`:''}${message.isSystemMessage&&!isOriginal?systemTag:''}
-            ${isOriginal?`<div class="studio-chat-body">${esc(message.body)}</div>`:StudioEmailBody.render(message, renderMentions)}
+            ${isOriginal?`<div class="studio-chat-body">${StudioEmailBody.renderLinks(message.body)}</div>`:StudioEmailBody.render(message, renderMentions)}
             ${headers.length?`<details class="studio-delivery-details"><summary>Original headers</summary><div class="studio-chat-body">${esc(headers.map(([name,value])=>name+': '+value).join('\n'))}</div></details>`:''}
             ${canClassify?`<button type="button" class="st-link" data-email-classification="${esc(message.id)}">Email classification</button><span role="status"></span>`:''}
             ${files.length?`<div class="studio-message-files">${files.map(file=>`<a href="${esc(file.url||'/api/message-attachments/'+encodeURIComponent(file.id))}" data-studio-attachment-name="${esc(file.fileName)}" target="_blank" rel="noopener"><strong>${esc(file.fileName)}</strong>${file.size==null?'':`<small>${formatBytes(file.size)}</small>`}</a>`).join('')}</div>`:''}

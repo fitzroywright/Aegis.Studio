@@ -20,14 +20,14 @@
  root.openIntakeDiagnosticsPicker=async function(){
   const me=await json('/api/auth/me');if(!(me.user||me).isAdministrator)throw Error('Administrator access required.');
   const records=await json('/api/frontdesk/intake?received=any');
-  const d=studioDialog('Intake and email diagnostics','<form><label>Intake or conversation<select name="conversation" required><option value="">Select intake…</option></select></label><button class="primary" type="submit">View diagnostics</button><p role="alert"></p></form>');
+  const d=studioDialog('Intake and Email Delivery','<form class="studio-compact-form"><label>Intake or conversation<select name="conversation" required><option value="">Select intake…</option></select></label><div class="dialog-actions"><button class="primary" type="submit">View diagnostics</button></div><p role="alert"></p></form>',{size:'small'});
   const form=d.querySelector('form'),seen=new Set();
   for(const row of records){if(!row.conversationId||seen.has(row.conversationId))continue;seen.add(row.conversationId);const option=document.createElement('option');option.value=row.conversationId;option.textContent=[row.intakeReference||row.reference,row.clientName||row.contactName,row.title||row.subject].filter(Boolean).join(' · ')||row.conversationId;form.elements.conversation.append(option);}
   form.onsubmit=async e=>{e.preventDefault();try{await root.openIntakeDeliveryStatus(form.elements.conversation.value);d.close();}catch(error){form.querySelector('[role=alert]').textContent=error.message;}};
  };
  root.openIntakeDeliveryStatus=async function(cv){
   const me=await json('/api/auth/me');if(!(me.user||me).isAdministrator)throw Error('Administrator access required.');
-  const s=await json(`/api/intake/${cv}/status`),dialog=studioDialog('Intake and outbound status','<div data-intake-status></div>'),host=dialog.querySelector('[data-intake-status]');
+  const s=await json(`/api/intake/${cv}/status`),dialog=studioDialog('Intake and outbound status','<div class="studio-diagnostic" data-intake-status></div>',{size:'small'}),host=dialog.querySelector('[data-intake-status]');
   const title=document.createElement('p');title.textContent='Intake reference: '+(s.intakeReference||'Legacy intake');host.append(title);
   if(s.rosterConflict){const p=document.createElement('p');p.textContent='Website Session Plan changes need review. Open Session Plan.';host.append(p);}
   for(const f of s.attachments||[]){const p=document.createElement('p');p.textContent=f.fileName+' · '+f.state;host.append(p);}

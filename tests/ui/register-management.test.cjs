@@ -36,7 +36,7 @@ function setup(t, route) {
         return dialog;
     };
     w.json = async (url, options) => {
-        if (options) assert.equal(options.headers['X-Studio-Pos-Launch'],'actor-bound');
+        if (options && url.startsWith('/api/pos/')) assert.equal(options.headers['X-Studio-Pos-Launch'],'actor-bound');
         return route(url, options);
     };
     w.eval(script);
@@ -159,4 +159,49 @@ test('payment history shows deposits, POS receipts and refunds with a distinct r
     assert.match(history.textContent,/Sale refund/);
     assert.equal(history.querySelectorAll('[data-receipt]').length,1);
     assert.equal(history.querySelectorAll('[data-request-payment-refund]').length,1);
+});
+
+test('administrators manage register settings in the Register page', async t => {
+    const terminal = { terminalId:'StudioWeb', enabled:true, workspaceId:null };
+    const writes = [];
+    const w = setup(t, (url, options) => {
+        if (url.includes('/sessions?')) return { ...sessionIndex(session), isAdministrator:true };
+        if (url.endsWith(id)) return { session, handover:null, reconciliation:null };
+        if (url === '/api/admin/workspaces/') return [];
+        assert.equal(url, '/api/admin/register/terminals');
+        if (options) {
+            const body = JSON.parse(options.body);
+            writes.push(body);
+            Object.assign(terminal, body);
+            return null;
+        }
+        return [terminal];
+    });
+    await w.StudioRegister.render();
+    assert.equal(w.document.querySelector('[data-register-section="sessions"]').getAttribute('aria-current'),'page');
+    w.document.querySelector('[data-register-section="settings"]').click();
+    await flush();
+    assert.equal(w.document.querySelector('[data-register-section="settings"]').getAttribute('aria-current'),'page');
+    assert.equal(w.document.querySelector('dialog'),null);
+    const panel = w.genericView.querySelector('[aria-label="Register settings"]');
+    assert.match(panel.textContent,/StudioWeb.*Enabled/);
+    await panel.querySelector('[data-action=toggle]').onclick();
+    assert.deepEqual(writes,[{terminalId:'StudioWeb',enabled:false,workspaceId:null,clearWorkspace:true}]);
+    assert.match(panel.textContent,/StudioWeb.*Disabled/);
+    w.document.querySelector('[data-register-section="sessions"]').click();
+    await flush();
+    assert.ok(w.genericView.querySelector('[data-session]'));
+    assert.equal(w.document.body.dataset.studioView,'register');
+});
+
+test('register operators do not load administrator settings', async t => {
+    const w = setup(t, url => {
+        if (url.includes('/sessions?')) return sessionIndex(session);
+        assert.ok(url.endsWith(id), url);
+        return { session, handover:null, reconciliation:null };
+    });
+    await w.StudioRegister.render({section:'settings'});
+    await flush();
+    assert.equal(w.genericView.querySelector('[data-register-section="settings"]'),null);
+    assert.ok(w.genericView.querySelector('[data-session]'));
 });

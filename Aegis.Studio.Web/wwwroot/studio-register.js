@@ -40,7 +40,7 @@
             try {
                 await save(Object.fromEntries(new FormData(form)));
                 dialog.close();
-                if (document.body.dataset.studioView === 'register') await refresh();
+                if (refresh && document.body.dataset.studioView === 'register') await refresh();
             } catch (error) {
                 if (dialog.open) studioReportError(form.querySelector('[role=alert]'),error);
                 else studioShowError(error);
@@ -261,7 +261,7 @@
             'Close register',() => write(path + '/close')));
     }
 
-    async function render() {
+    async function render({section='sessions', focusSection=false}={}) {
         const run = ++revision;
         conversationView.classList.add('hidden');
         genericView.classList.remove('hidden');
@@ -269,6 +269,31 @@
         const [data,permissions] = await Promise.all([json(api + '/sessions?date=' + encodeURIComponent(day)),
             window.StudioCommercialUI?.permissions().catch(()=>[])??[]]);
         if (run !== revision || document.body.dataset.studioView !== 'register') return;
+        const settingsVisible = data.isAdministrator && section === 'settings';
+        genericView.innerHTML = `<section class="fd-reception fd-unified-work" aria-label="Register">
+            ${data.isAdministrator?`<div class="fd-work-tabs" role="group" aria-label="Register sections">
+                <button type="button" data-register-section="sessions" ${settingsVisible?'':'aria-current="page"'}>Register Sessions</button>
+                <button type="button" data-register-section="settings" ${settingsVisible?'aria-current="page"':''}>Register Settings</button>
+            </div>`:''}</section>`;
+        const page = genericView.firstElementChild;
+        for(const button of page.querySelectorAll('[data-register-section]')){
+            button.onclick=()=>{
+                if(!button.hasAttribute('aria-current')){
+                    void render({section:button.dataset.registerSection,focusSection:true}).catch(studioShowError);
+                }
+            };
+        }
+        if(focusSection)page.querySelector('[data-register-section][aria-current]')?.focus();
+        if(settingsVisible){
+            const panel=document.createElement('section');
+            panel.className='fd-selected-request fd-register-settings';
+            panel.setAttribute('aria-label','Register settings');
+            panel.innerHTML='<p role="status">Loading register settings…</p>';
+            page.append(panel);
+            try{await renderSettings(panel);}
+            catch(error){if(panel.isConnected){panel.innerHTML='<div role="alert"></div>';studioReportError(panel.firstElementChild,error);}}
+            return;
+        }
         const sessions = data.sessions;
         const available = data.terminals.filter(terminal => terminal.enabled && !data.activeTerminals.includes(terminal.terminalId));
         if (!sessions.some(session => session.id === selected)) selected = (sessions.find(s => !s.closedAtUtc) || sessions[0])?.id;
@@ -277,13 +302,13 @@
             esc(session.cashierUserId) + '</td><td>' + esc(stamp(session.openedAtUtc)) + '</td><td>' +
             amount(session.openingFloat) + '</td><td>' + esc(stamp(session.closedAtUtc)) + '</td><td>' +
             amount(session.variance) + '</td><td>' + esc(label(session.status)) + '</td></tr>');
-        genericView.innerHTML = '<section class="fd-reception fd-unified-work" aria-label="Register"><div class="fd-service-desk">' +
+        page.insertAdjacentHTML('beforeend', '<div class="fd-service-desk">' +
             '<section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions">' +
             (available.length && !sessions.some(s => !s.closedAtUtc && same(s.cashierUserId,data.actor)) ? action('open','Open register',true) : '') +
             action('new-sale','New Sale',true) + action('refresh','Refresh') + action('refunds','Refund requests') + (permissions.includes('studio.discounts.approve') ? action('discount-approvals','Discount Approvals') : '') + (data.canManage ? action('reports','Reports and Daily Close') : '') +
             '</div><label>Business date <input type="date" data-day value="' + esc(day) + '"></label></header>' +
             grid(['Register','Cashier','Opened','Opening float','Closed','Variance','Status'], rows, 'No register sessions for this date.') +
-            '</section><section class="fd-selected-request fd-context-panel" aria-label="Register details"></section></div></section>';
+            '</section><section class="fd-selected-request fd-context-panel" aria-label="Register details"></section></div>');
         const panel = genericView.querySelector('[aria-label="Register details"]');
         const select = id => {
             selected = id;
@@ -319,38 +344,46 @@
         select(selected);
     }
 
-    async function settings() {
+    async function renderSettings(panel) {
         const [terminals,workspaces]=await Promise.all([json('/api/admin/register/terminals'),json('/api/admin/workspaces/')]);
+        if(!panel.isConnected)return;
         const workspaceField=id=>'<label>Workspace<select name="workspace"><option value="">Organization defaults</option>'+
             workspaces.filter(w=>w.isEnabled).map(w=>'<option value="'+esc(w.id)+'" '+(w.id===id?'selected':'')+'>'+esc(w.name)+'</option>').join('')+
             '</select></label>';
-        const dialog = studioDialog('Register settings',
+        panel.innerHTML = '<div class="fd-new-actions">' + action('add','Add register',true) + '</div>' +
             grid(['Register','Workspace','Status','Actions'], terminals.map(terminal =>
                 '<tr data-terminal="' + esc(terminal.terminalId) + '">' + [esc(terminal.terminalId), esc(workspaces.find(w=>w.id===terminal.workspaceId)?.name||'Organization defaults'), terminal.enabled ? 'Enabled' : 'Disabled',
-                    action('location','Change workspace')+action('toggle',terminal.enabled ? 'Disable' : 'Enable')].map(value => '<td>' + value + '</td>').join('') + '</tr>'),
-                'No registers configured.') + action('add','Add register',true) +
+                    '<div class="fd-new-actions">'+action('location','Change workspace')+action('toggle',terminal.enabled ? 'Disable' : 'Enable')+'</div>'].map(value => '<td>' + value + '</td>').join('') + '</tr>'),
+                'No registers configured.') +
             '<section class="fd-context-section"><h3>Register permissions</h3>' + facts([
                 ['Front Desk','Operate assigned registers, request refunds and execute approved refunds.'],
                 ['Operations Manager and Finance Manager','Review refunds and discrepancies, run reports and sign off Daily Close.'],
                 ['Administrator','Manage register configuration and role assignments.']
-            ]) + action('roles','Staff and Roles') + '<div role="alert"></div></section>');
+            ]) + action('roles','Staff and Roles') + '<div role="alert"></div></section>';
         const save = async (terminalId,enabled,workspaceId=null) => {
-            await json('/api/admin/register/terminals',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({terminalId,enabled,workspaceId,clearWorkspace:!workspaceId})});
-            dialog.close();
-            await settings();
+            const controls=[...panel.querySelectorAll('button')];
+            for(const button of controls)button.disabled=true;
+            try{
+                await json('/api/admin/register/terminals',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({terminalId,enabled,workspaceId,clearWorkspace:!workspaceId})});
+                if(panel.isConnected)await renderSettings(panel);
+            }finally{
+                for(const button of controls)button.disabled=false;
+            }
         };
-        dialog.querySelectorAll('[data-terminal]').forEach((row,index)=>{
+        panel.querySelectorAll('[data-terminal]').forEach((row,index)=>{
             const terminal=terminals[index];
-            row.querySelector('[data-action=toggle]').onclick=()=>
-                save(terminal.terminalId,!terminal.enabled,terminal.workspaceId).catch(error=>studioReportError(dialog.querySelector('[role=alert]'),error));
+            row.querySelector('[data-action=toggle]').onclick=async()=>{
+                try{await save(terminal.terminalId,!terminal.enabled,terminal.workspaceId);}
+                catch(error){if(panel.isConnected)studioReportError(panel.querySelector('[role=alert]'),error);}
+            };
             row.querySelector('[data-action=location]').onclick=()=>formDialog('Register workspace',workspaceField(terminal.workspaceId),
-                'Save workspace',fields=>save(terminal.terminalId,terminal.enabled,fields.workspace||null),()=>{});
+                'Save workspace',fields=>save(terminal.terminalId,terminal.enabled,fields.workspace||null),null);
         });
-        dialog.querySelector('[data-action=add]').onclick = () => formDialog('Add register',
+        panel.querySelector('[data-action=add]').onclick = () => formDialog('Add register',
             '<label>Register name<input name="terminal" maxlength="60" required></label>'+workspaceField(null),'Add register',
-            fields => save(fields.terminal,true,fields.workspace||null), () => {});
-        dialog.querySelector('[data-action=roles]').onclick = () => { dialog.close(); window.studioNavigate('staff-roles'); };
+            fields => save(fields.terminal,true,fields.workspace||null), null);
+        panel.querySelector('[data-action=roles]').onclick = () => window.studioNavigate('staff-roles');
     }
 
-    window.StudioRegister = {render, settings, showReport, paymentHistory: jobId => history('Payment history','/api/jobs/' + jobId + '/payment-history',jobId)};
+    window.StudioRegister = {render, showReport, paymentHistory: jobId => history('Payment history','/api/jobs/' + jobId + '/payment-history',jobId)};
 })();

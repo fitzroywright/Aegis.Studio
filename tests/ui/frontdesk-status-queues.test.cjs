@@ -47,7 +47,8 @@ test('an unauthorized account cannot request reception or job data', async t => 
 
 test('the appointment grid keeps its existing columns and the enquiry sidebar omits arrival and finance', async t => {
     const {w, fixture, render} = setup(t);
-    fixture.enquiries[0].body = 'Please quote for our wedding.';
+    fixture.enquiries[0].body = 'Please quote for our wedding. [Venue](https://example.test/wedding?ref=studio)';
+    fixture.enquiries[0].canDismiss = true;
     await render();
     const headers = () => [...w.document.querySelectorAll('thead th')];
     assert.equal(headers().length, 6);
@@ -58,4 +59,12 @@ test('the appointment grid keeps its existing columns and the enquiry sidebar om
     assert.equal(headers().length, 6);
     assert.equal(w.document.querySelector('.fd-selected-request .fd-arrival-progress'), null);
     assert.equal(w.document.querySelector('.fd-selected-request [data-fd-payment]'), null);
+    const link = w.document.querySelector('.fd-enquiry-message a');
+    assert.equal(link.textContent, 'Venue');
+    assert.equal(link.getAttribute('href'), 'https://example.test/wedding?ref=studio');
+    const actions = w.document.querySelector('.fd-enquiry-actions');
+    assert.equal(actions.previousElementSibling.hasAttribute('data-fd-selected-next'), true);
+    for (const selector of ['[data-fd-prepare]', '[data-fd-conversation]', '[data-fd-dismiss-message]']) {
+        assert.ok(actions.querySelector(selector), selector);
+    }
 });

@@ -9,7 +9,7 @@ async function setup(t,{admin=true,pending=false}={}){
 }
 test('Admin Templates contains the four template destinations; automation is a separate entry',async t=>{
  const {host,group,navigation}=await setup(t);
- assert.deepEqual([...host.querySelector('.studio-admin-popover').children].map(node=>node.tagName==='HR'?'Separator':node.tagName==='DETAILS'?node.querySelector('summary span').textContent:node.textContent),['Opening Hours','Staff and Roles','Products and Services','Taxes and Discounts','Workspaces','Templates','Workflow Automation','Intake and Email Diagnostics','Separator','About']);
+ assert.deepEqual([...host.querySelector('.studio-admin-popover').children].map(node=>node.tagName==='HR'?'Separator':node.tagName==='DETAILS'?node.querySelector('summary span').textContent:node.textContent),['Opening Hours','Staff and Roles','Products and Services','Taxes and Discounts','Workspaces','Templates','Workflow Automation','Diagnostics','Separator','About']);
  assert.equal(host.querySelector('hr').hidden,false);assert.equal(group.querySelector('summary span').textContent,'Templates');
  assert.deepEqual([...group.querySelectorAll('[data-studio-admin-view]')].map(b=>b.textContent),['Job Templates','Work Order Templates','Session Plan Templates','Quotation Templates']);
  assert.equal(host.querySelector('[data-studio-admin-view="workflow-automation"]').closest('.studio-admin-submenu'),null);
@@ -25,7 +25,7 @@ test('keyboard opens, traverses and closes the nested group without closing Admi
  key('ArrowDown');assert.equal(w.document.activeElement.textContent,'Workflow Automation');key('Escape');assert.equal(menu.open,false);
 });
 test('non-administrators and pending accounts cannot see the template group or automation',async t=>{
- for(const pending of [false,true]){const {w,host,group}=await setup(t,{admin:false,pending});assert.equal(group.hidden,true);assert.equal(host.querySelector('[data-studio-admin-view="workflow-automation"]').hidden,true);assert.equal(w.getComputedStyle(host.querySelector('[data-studio-admin-view="workflow-automation"]')).display,'none');assert.equal(host.querySelector('[data-studio-admin-view="about"]').hidden,false);assert.equal(host.querySelector('[data-studio-admin-view="workspace-management"]').hidden,pending);assert.equal(host.querySelector('hr').hidden,pending);}
+ for(const pending of [false,true]){const {w,host,group}=await setup(t,{admin:false,pending});assert.equal(group.hidden,true);assert.equal(host.querySelector('[aria-label=Diagnostics]').closest('details').hidden,true);assert.equal(host.querySelector('[data-studio-admin-view="workflow-automation"]').hidden,true);assert.equal(w.getComputedStyle(host.querySelector('[data-studio-admin-view="workflow-automation"]')).display,'none');assert.equal(host.querySelector('[data-studio-admin-view="about"]').hidden,false);assert.equal(host.querySelector('[data-studio-admin-view="workspace-management"]').hidden,pending);assert.equal(host.querySelector('hr').hidden,pending);}
 });
 test('navigation and outside clicks collapse both levels',async t=>{
  const {w,menu,group}=await setup(t);menu.open=true;group.open=true;await settle();w.dispatchEvent(new w.Event('studio-view-changed'));assert.equal(menu.open,false);assert.equal(group.open,false);menu.open=true;group.open=true;await settle();w.document.body.click();assert.equal(menu.open,false);assert.equal(group.open,false);

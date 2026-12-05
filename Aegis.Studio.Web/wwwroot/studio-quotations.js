@@ -2,8 +2,19 @@
     const route='/api/frontdesk/quotations';
     const ui=window.StudioCommercialUI;
     const pageSize=50;
-    const statusOptions=['Draft','Issued','AwaitingAcceptance','Accepted','Declined','Expired','Superseded','Cancelled','ConvertedToBooking'];
+    const statusTones=new Map([
+        ['Draft','neutral'],
+        ['Issued','progress'],
+        ['AwaitingAcceptance','pending'],
+        ['Accepted','confirmed'],
+        ['Declined','cancelled'],
+        ['Expired','cancelled'],
+        ['Superseded','neutral'],
+        ['Cancelled','cancelled'],
+        ['ConvertedToBooking','confirmed']
+    ]);
     const label=status=>status.replace(/([a-z])([A-Z])/g,'$1 $2');
+    const statusPill=status=>frontDeskStatusPill(label(status),statusTones.get(status)??'neutral');
     const date=value=>value?new Date(value).toLocaleDateString(undefined,{timeZone:'America/Jamaica'}):'—';
     const time=value=>value?new Date(value).toLocaleString(undefined,{timeZone:'America/Jamaica'}):'';
     const format=(amount,currency)=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format(amount);
@@ -55,7 +66,7 @@
         const filters={};
         const statusFilter=`<label class="sj-column-filter"><select data-status aria-label="Filter by quotation status">
             <option value="">All statuses</option>
-            ${statusOptions.filter(s=>s!=='Superseded').map(s=>`<option value="${s}">${label(s)}</option>`).join('')}
+            ${[...statusTones.keys()].filter(s=>s!=='Superseded').map(s=>`<option value="${s}">${label(s)}</option>`).join('')}
             <option value="ExpiringSoon">Expiring Soon</option></select></label>`;
         list.innerHTML=`<table class="fd-next-table fd-compact-table" aria-label="Quotations">
             <colgroup>${columns.map(([key])=>`<col data-column="${key}">`).join('')}</colgroup>
@@ -152,7 +163,7 @@
 
             const markup=visible.map(q=>`<tr class="fd-appointment-row" data-quote="${esc(q.id)}" tabindex="0">${columns.map(([, ,type,read])=>{
                 const cell=read(q);
-                const rendered=type==='status'?`<span class="studio-status-pill">${esc(label(cell))}</span>`:
+                const rendered=type==='status'?statusPill(cell):
                     esc(type==='date'?date(cell):type==='currency'?format(cell,q.pricing.currency):cell);
                 return `<td>${rendered}</td>`;
             }).join('')}</tr>`).join('')||`<tr><td colspan="${columns.length}">No matching quotations.</td></tr>`;
@@ -213,7 +224,7 @@
                 add('decline','Record Decline',['Issued','AwaitingAcceptance'].includes(status)&&can('accept'));
                 add('convert','Convert to Booking',status==='Accepted'&&can('convert'));
                 add('cancel','Cancel Quotation',['Draft','Issued','AwaitingAcceptance','Accepted'].includes(status)&&can('cancel'));
-                detail.innerHTML=`<section class="job-section"><header><h2>${esc(q.reference)} · ${esc(c.title)}</h2><span class="studio-status-pill">${esc(label(status))}</span></header>
+                detail.innerHTML=`<section class="job-section"><header><h2>${esc(q.reference)} · ${esc(c.title)}</h2>${statusPill(status)}</header>
                     <p><strong>${esc(q.nextAction)}</strong></p>
                     <p>${esc([q.customer.name,q.customer.email,q.customer.phone].filter(Boolean).join(' · '))}</p>
                     <p>Valid through ${date(c.expiresAt)} · ${esc(c.assignedEmployee||q.createdBy)}</p>
