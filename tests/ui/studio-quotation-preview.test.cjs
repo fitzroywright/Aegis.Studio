@@ -17,7 +17,6 @@ function quotationWindow(t, listed, records = listed) {
     const { window } = new JSDOM('<body data-studio-view="frontdesk"><main></main></body>', { runScripts: 'outside-only' });
     t.after(() => window.close());
     window.genericView = window.document.querySelector('main');
-    window.frontDeskWorkspaces = [];
     window.esc = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
     window.StudioCommercialUI = { permissions: async () => [], xButton: () => '<button data-quote-back></button>', table: () => '', priceSummary: () => '' };
     window.json = async url => {
@@ -105,6 +104,8 @@ test('quotation filters and sort update the paged grid and its selected detail',
     const sidebar = () => find('[data-detail]').textContent;
     await window.StudioQuotations.render();
 
+    assert.deepEqual([...document.querySelectorAll('thead [data-sort]')].map(button => button.dataset.sort),
+        ['reference', 'customer', 'description', 'issued', 'expires', 'total', 'status']);
     assert.equal(selected(), 'quote-1');
     assert.match(sidebar(), /Q-1 · Family portraits/);
     assert.equal(find('[data-count]').textContent, '1–50 of 52 quotations');
@@ -124,6 +125,9 @@ test('quotation filters and sort update the paged grid and its selected detail',
     assert.match(sidebar(), /Q-52 · School portraits/);
 
     const status = find('thead [data-status]');
+    const statusSort = find('thead [data-sort=status]');
+    assert.equal(statusSort.textContent.trim(), '↕');
+    assert.equal(statusSort.getAttribute('aria-label'), 'Sort by Status');
     status.value = 'ExpiringSoon';
     status.dispatchEvent(new window.Event('change'));
     assert.equal(find('[data-page]').textContent, 'Page 1 of 1');
