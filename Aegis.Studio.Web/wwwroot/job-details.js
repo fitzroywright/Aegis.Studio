@@ -188,6 +188,8 @@
      }
      if(state==='Published'){
       button('View Live Gallery',()=>frontDeskOpenGallery(client,publication.id,'open'));
+      if(window.StudioGalleryCommerce && await window.StudioGalleryCommerce.options() && live())
+       button('Gallery Store',()=>window.StudioGalleryCommerce.openStore(job.id,publication.id));
       if(!publication.notified)button('Notify Customer',()=>enter('Queue Email','<p>Send the private gallery sign-in link to the client’s saved email address.</p>',async()=>{
        const id=publication.id;
        pending.notification??=crypto.randomUUID();

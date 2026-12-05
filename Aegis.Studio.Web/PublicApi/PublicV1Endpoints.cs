@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Aegis.Studio.Web.Finance;
 using Aegis.Studio.Web.Galleries;
+using Aegis.Studio.Web.GalleryCommerce;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Pos;
@@ -44,6 +45,7 @@ public static class PublicV1Endpoints
                 return Error(http,503,"temporarily_unavailable","The operation is temporarily unavailable. Retry using the same idempotency key.");
             }
         });
+        app.MapGalleryCommerce(group, security, mockGallery);
         group.MapGet("/openapi.json", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "PublicApi", "public-v1.openapi.json"), "application/json"));
         group.MapPost("/bookings", async (HttpContext context, WorkspaceStore workspaces) =>
         {

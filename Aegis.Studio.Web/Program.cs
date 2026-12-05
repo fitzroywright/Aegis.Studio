@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.GalleryCommerce;
 using Aegis.Studio.Web.Finance;
 using Aegis.Studio.Web.Workflow;
 using Aegis.Studio.Web.Media;
@@ -261,6 +262,7 @@ builder.Services.AddSingleton<PerformanceMetricsStore>();
 builder.Services.AddSingleton<WorkDayStore>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<WorkDayApiExchangeWorker>();
 builder.Services.AddSingleton<StudioPosStore>();
+builder.Services.AddGalleryCommerce();
 builder.Services.AddStudioPosHardening();
 builder.Services.AddSingleton<AttachmentStore>();
 builder.Services.AddSingleton<OutboundEmailStore>();
