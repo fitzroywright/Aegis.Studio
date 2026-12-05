@@ -33,7 +33,7 @@ window.addEventListener('hashchange', () => {
 });
 
 const $ = id => document.getElementById(id);
-const state = { user: null, selected: new Set(), selectionKey: crypto.randomUUID() };
+const state = { user: null };
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) }, credentials: 'same-origin' });
   const contentType = response.headers.get('content-type') || '';
@@ -60,7 +60,8 @@ function showAuth(user) {
   $('load-more-photos').hidden=true;
   $('client-gallery-picker').hidden=true;
   $('retry-gallery-list').hidden=true;
-  $('submit-selections').hidden=true;
+  $('gallery-proof-controls').hidden=true;
+  $('gallery-proof-review').hidden=true;
   $('signed-out').hidden=Boolean(user);
   $('signed-in').hidden=!user;
   $('client-link-form').hidden=!user||Boolean(user.linked);
@@ -87,8 +88,7 @@ async function openGallery(reference) {
   showPage();
   status.textContent='Loading your photographs…';
   grid.replaceChildren();
-  state.selected.clear();
-  for(const id of ['gallery-cover','gallery-navigation','gallery-empty','demo-checkout','gallery-store','submit-selections','load-more-photos'])
+  for(const id of ['gallery-cover','gallery-navigation','gallery-empty','demo-checkout','gallery-store','gallery-proof-controls','gallery-proof-review','load-more-photos'])
     $(id).hidden=true;
 
   try{
@@ -96,8 +96,6 @@ async function openGallery(reference) {
     if(!current())return;
     const media=(item,kind)=>galleryApi+'/items/'+encodeURIComponent(item.versionId)+'/'+kind;
     const allowedDownload=item=>!user.staffPreview&&(page.finalDeliveryAvailable||page.demoCheckout?.purchasedVersions.includes(item.versionId));
-    state.selected=new Set(page.selectedVersions??[]);
-    state.selectionKey=crypto.randomUUID();
     $('gallery-title').textContent=page.title;
     document.title=page.title+' — Bryan’s Studios';
     const client=$('gallery-client'), date=$('gallery-date'), cover=$('gallery-cover-image');
@@ -141,15 +139,165 @@ async function openGallery(reference) {
     let onlyFavourites=false, cursor=page.nextCursor, loading=false, interval=null, active=null, opener=null;
     let touchX=null, touchY=null;
     collection.replaceChildren(new Option('All collections',''));
-    favouriteToggle.hidden=user.staffPreview;
+    let proof=page.proof;
+    let selected=new Map(proof?.list.items.map(item=>[item.versionId,item]));
+    let proofBusy=false, pendingList=null;
+    const proofControls=$('gallery-proof-controls'), listPicker=$('gallery-proof-list');
+    const nameForm=$('gallery-proof-name'), review=$('gallery-proof-review'), notePanel=$('gallery-viewer-note');
+    const submitList=$('submit-selections'), receipt=$('selection-result'), history=$('gallery-proof-history');
+    const proofPath=galleryApi+'/selections/lists';
+    const activePath=()=>proofPath+'/'+encodeURIComponent(proof.list.id);
+    const send=(path,method,value,headers)=>api(path,{method,body:JSON.stringify(value),headers});
+    favouriteToggle.hidden=!proof;
+    proofControls.hidden=!proof;
+    nameForm.hidden=true;
+    receipt.textContent='';
+
+    function syncLists(){
+      listPicker.replaceChildren(...proof.lists.map(list=>new Option(list.name,list.id)));
+      listPicker.value=proof.list.id;
+    }
+    async function loadList(id){
+      const updated=await api(proofPath+'/'+encodeURIComponent(id));
+      if(!current())return;
+      proof=updated;
+      selected=new Map(proof.list.items.map(item=>[item.versionId,item]));
+      syncLists();
+      renderReview();
+      renderViewerNote();
+      if(active)syncFavourite(fav,active.item);
+      updateGrid();
+    }
+    async function editProof(action,report=status){
+      if(proofBusy||!proof)return;
+      proofBusy=true;
+      listPicker.disabled=true;
+      report.textContent='';
+      updateSubmission();
+      try{await action();}
+      catch(error){
+        if(current()){
+          if(error.code==='draft_changed')await loadList(proof.list.id).catch(()=>{});
+          report.textContent=error.message;
+        }
+      }
+      finally{
+        if(current()){
+          listPicker.value=proof.list.id;
+          listPicker.disabled=false;
+          proofBusy=false;
+          updateSubmission();
+        }
+      }
+    }
+    function updateSubmission(){
+      if(!proof)return;
+      const submissions=proof.list.submissions;
+      const sent=submissions[0];
+      const unchanged=sent?.draftVersion===proof.list.draftVersion;
+      submitList.hidden=!selected.size;
+      submitList.disabled=proofBusy||unchanged;
+      submitList.textContent=sent?(unchanged?'Revision '+sent.revision+' sent':'Send revision'):'Send list';
+      history.hidden=!sent;
+      history.querySelector('ol').replaceChildren(...submissions.map(item=>{
+        const line=document.createElement('li');
+        line.textContent=item.listName+' · Revision '+item.revision+' · '+new Date(item.submittedAt).toLocaleString()+
+          (item.acknowledgedAt?' · Received by Studio':' · Awaiting Studio import');
+        return line;
+      }));
+    }
+    function noteEditor(item){
+      const form=document.createElement('form');
+      form.className='gallery-proof-note';
+      const label=document.createElement('label'), input=document.createElement('textarea');
+      label.textContent='Note for '+item.fileName;
+      input.maxLength=2000;input.rows=2;input.value=item.note;
+      label.append(input);
+      const save=document.createElement('button'), message=document.createElement('span');
+      save.type='submit';save.className='social-button';save.textContent='Save note';
+      message.setAttribute('role','status');
+      form.append(label,save,message);
+      form.onsubmit=event=>{
+        event.preventDefault();
+        void editProof(async()=>{
+          save.disabled=true;
+          try{
+            const updated=await send(activePath()+'/items/'+encodeURIComponent(item.versionId),'PUT',{note:input.value});
+            if(!current())return;
+            selected.set(item.versionId,{...item,note:updated.note});
+            proof.list.draftVersion=updated.draftVersion;
+            message.textContent='Note saved.';
+            if(notePanel.contains(form))renderReview();
+            else if(active?.item.versionId===item.versionId)renderViewerNote();
+          }finally{save.disabled=false;}
+        },message);
+      };
+      return form;
+    }
+    function renderViewerNote(){
+      const item=selected.get(active?.item.versionId);
+      notePanel.hidden=!item;
+      if(!item)notePanel.open=false;
+      else notePanel.querySelector('summary').textContent='Note in '+proof.list.name;
+      notePanel.querySelector('div').replaceChildren(...(item?[noteEditor(item)]:[]));
+    }
+    function renderReview(){
+      if(!proof)return;
+      $('gallery-proof-title').textContent=proof.list.name;
+      $('gallery-proof-items').replaceChildren(...[...selected.values()].map(item=>{
+        const row=document.createElement('li');
+        row.append(noteEditor(item));
+        return row;
+      }));
+      updateSubmission();
+    }
+    function nameList(isNew){
+      if(!proof||proofBusy)return;
+      pendingList={create:isNew,id:isNew?crypto.randomUUID():proof.list.id};
+      nameForm.elements.listName.value=isNew?'':proof.list.name;
+      nameForm.hidden=false;
+      nameForm.elements.listName.focus();
+    }
+    if(proof){
+      syncLists();
+      renderReview();
+      listPicker.onchange=()=>{nameForm.hidden=true;receipt.textContent='';void editProof(()=>loadList(listPicker.value));};
+      $('gallery-proof-new').onclick=()=>nameList(true);
+      $('gallery-proof-rename').onclick=()=>nameList(false);
+      $('gallery-proof-cancel').onclick=()=>{nameForm.hidden=true;listPicker.focus();};
+      nameForm.onsubmit=event=>{
+        event.preventDefault();
+        if(!pendingList)return;
+        const {create,id}=pendingList, name=nameForm.elements.listName.value;
+        void editProof(async()=>{
+          await send(create?proofPath:proofPath+'/'+encodeURIComponent(id),create?'POST':'PUT',{id,name});
+          if(!current())return;
+          nameForm.hidden=true;
+          receipt.textContent='';
+          collection.value='';
+          if(create)onlyFavourites=false;
+          await loadList(id);
+          if(current())listPicker.focus();
+        });
+      };
+      submitList.onclick=()=>void editProof(async()=>{
+        const id=proof.list.id;
+        const result=await send(activePath()+'/submit','POST',{draftVersion:proof.list.draftVersion},{'Idempotency-Key':crypto.randomUUID()});
+        if(!current())return;
+        receipt.textContent='Revision '+result.revision+' sent to Studio.';
+        await loadList(id);
+      },receipt);
+    }
 
     function matches(record){
-      return (!collection.value||record.item.collection===collection.value)&&(!onlyFavourites||state.selected.has(record.item.versionId));
+      return (!collection.value||record.item.collection===collection.value)&&(!onlyFavourites||selected.has(record.item.versionId));
     }
     function syncFavourite(button,item){
-      const selected=state.selected.has(item.versionId);
-      button.setAttribute('aria-pressed',String(selected));
-      button.textContent=selected?'♥ Favourite':'♡ Favourite';
+      const isSelected=selected.has(item.versionId);
+      button.setAttribute('aria-pressed',String(isSelected));
+      if(proof)button.setAttribute('aria-label',(isSelected?'Remove ':'Add ')+item.fileName+
+        (isSelected?' from ':' to ')+proof.list.name);
+      button.textContent=isSelected?'♥ Favourite':'♡ Favourite';
     }
     function updateGrid(){
       for(const record of records){
@@ -158,10 +306,10 @@ async function openGallery(reference) {
       }
       const count=page.photoCount??(cursor?'':records.length);
       $('gallery-count').textContent=count===''?'':count;
-      $('gallery-favourite-count').textContent=state.selected.size;
+      $('gallery-favourite-count').textContent=selected.size;
+      review.hidden=!proof||!onlyFavourites;
       $('gallery-all').setAttribute('aria-pressed',String(!onlyFavourites&&!collection.value));
       favouriteToggle.setAttribute('aria-pressed',String(onlyFavourites));
-      $('submit-selections').hidden=user.staffPreview||state.selected.size===0;
       const visible=records.some(matches);
       $('gallery-slideshow').hidden=!visible;
       empty.hidden=visible;
@@ -170,18 +318,21 @@ async function openGallery(reference) {
       more.hidden=!cursor;
       more.disabled=loading;
     }
-    async function toggleFavourite(item,button){
-      button.disabled=true;
-      const selected=!state.selected.has(item.versionId);
-      try{
-        await api(galleryApi+'/selections/'+encodeURIComponent(item.versionId),{method:'PUT',body:JSON.stringify({selected})});
-        if(!current())return;
-        if(selected)state.selected.add(item.versionId);else state.selected.delete(item.versionId);
-        state.selectionKey=crypto.randomUUID();
-        syncFavourite(fav,item);
-        updateGrid();
-      }catch(error){(viewer.open?$('gallery-viewer-status'):status).textContent=error.message;}
-      finally{button.disabled=false;}
+    function toggleFavourite(item,button){
+      void editProof(async()=>{
+        button.disabled=true;
+        try{
+          const saved=await send(activePath()+'/items/'+encodeURIComponent(item.versionId),'PUT',{selected:!selected.has(item.versionId)});
+          if(!current())return;
+          if(saved.selected)selected.set(item.versionId,{versionId:item.versionId,fileName:item.fileName,note:saved.note});
+          else selected.delete(item.versionId);
+          proof.list.draftVersion=saved.draftVersion;
+          if(active)syncFavourite(fav,active.item);
+          renderViewerNote();
+          renderReview();
+          updateGrid();
+        }finally{button.disabled=false;}
+      },viewer.open?$('gallery-viewer-status'):status);
     }
     async function download(item){
       try{
@@ -216,18 +367,18 @@ async function openGallery(reference) {
           open.textContent='Photograph unavailable';
           open.disabled=true;
         };
-        if(!user.staffPreview){
+        if(proof){
           const button=document.createElement('button');
           button.type='button';button.className='private-gallery-favourite';
           button.onclick=()=>toggleFavourite(item,button);
           record.favourite=button;
           card.append(button);
-          if(addToCart&&page.demoCheckout.eligibleVersions.includes(item.versionId)&&!page.demoCheckout.purchasedVersions.includes(item.versionId)){
-            const add=document.createElement('input'), label=document.createElement('label');
-            add.type='checkbox';label.className='purchase-photo';label.append(add,' Purchase photo');
-            add.onchange=()=>addToCart(item.versionId,add.checked);
-            card.append(label);
-          }
+        }
+        if(addToCart&&page.demoCheckout.eligibleVersions.includes(item.versionId)&&!page.demoCheckout.purchasedVersions.includes(item.versionId)){
+          const add=document.createElement('input'), label=document.createElement('label');
+          add.type='checkbox';label.className='purchase-photo';label.append(add,' Purchase photo');
+          add.onchange=()=>addToCart(item.versionId,add.checked);
+          card.append(label);
         }
         addBuyAction?.(record);
         records.push(record);
@@ -260,8 +411,10 @@ async function openGallery(reference) {
       zoom.setAttribute('aria-pressed','false');
       photo.onerror=()=>{if(current()&&active===record)$('gallery-viewer-status').textContent='This photograph could not be displayed.';};
       photo.src=media(item,'preview');
-      fav.hidden=user.staffPreview;
+      fav.hidden=!proof;
       syncFavourite(fav,item);
+      notePanel.open=false;
+      renderViewerNote();
       $('gallery-viewer-download').hidden=!allowedDownload(item);
     }
     function openViewer(record){
@@ -311,7 +464,7 @@ async function openGallery(reference) {
     };
     play.onclick=toggleSlideshow;
     viewer.onkeydown=event=>{
-      if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();void move(event.key==='ArrowRight'?1:-1);}
+      if(!event.target.matches('textarea,input,select')&&(event.key==='ArrowLeft'||event.key==='ArrowRight')){event.preventDefault();void move(event.key==='ArrowRight'?1:-1);}
     };
     photo.ontouchstart=event=>{touchX=event.touches[0].clientX;touchY=event.touches[0].clientY;};
     photo.ontouchend=event=>{
@@ -323,7 +476,7 @@ async function openGallery(reference) {
     viewer.onclose=()=>{
       stopSlideshow();
       if(viewer.hasAttribute('data-expanded'))fullscreen.click();
-      photo.removeAttribute('src');active=null;
+      photo.removeAttribute('src');active=null;renderViewerNote();
       if(!opener?.closest('article')?.hidden)opener?.focus();
       else $('gallery-favourites').focus();
     };
@@ -450,7 +603,8 @@ async function loadClientGalleries(){
       user.galleryReference=null;
       $('gallery-title').textContent='Your photographs';
       $('gallery-grid').replaceChildren();
-      $('submit-selections').hidden=true;
+      $('gallery-proof-controls').hidden=true;
+      $('gallery-proof-review').hidden=true;
       status.textContent='No galleries have been published for your account yet.';
       retry.hidden=false;
       return;
@@ -741,7 +895,6 @@ $('booking-form').addEventListener('submit',async event=>{
  }catch(e){if(e.code==='booking_price_changed'||e.code==='catalog_changed')await loadBookingCatalog();$('booking-result').hidden=false;$('booking-result').textContent=e.message;}finally{button.disabled=false;}
 });
 $('track-form').addEventListener('submit', async event => { event.preventDefault(); const reference = new FormData(event.currentTarget).get('reference').trim(); try { const result = await api(`/api/bookings/${encodeURIComponent(reference)}`,{headers:{'X-Intake-Token':JSON.parse(sessionStorage.getItem('intake-receipt')||'{}').accessToken||''}}); $('track-result').textContent = `Receipt: ${result.receiptStatus} · Studio: ${result.importStatus} · Review: ${result.reviewStatus||'Awaiting review'}`; } catch (error) { $('track-result').textContent = error.message; } });
-$('submit-selections').addEventListener('click', async () => { const button = $('submit-selections'); button.disabled = true; try { const result = await api(`/api/galleries/${state.user.galleryReference}/selections/submit`, { method: 'POST', headers: { 'Idempotency-Key': state.selectionKey }, body: '{}' }); $('selection-result').textContent = `${result.versionIds.length} favourite(s) saved; awaiting Studio import.`; state.selectionKey = crypto.randomUUID(); } catch (error) { $('selection-result').textContent = error.message; } finally { button.disabled = false; } });
 if(staffGallery){
   await startStaffPreview();
 }else{

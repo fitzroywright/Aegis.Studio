@@ -232,10 +232,11 @@ export function createServer(env = process.env) {
       const archiveDownload = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/download$/i);
       const selection = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/selections\/([0-9a-f-]{36})$/i);
       const submit = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/selections\/submit$/i);
+      const proofLists = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/selections\/lists(?:\/([0-9a-f-]{36})(?:\/(submit|items\/([0-9a-f-]{36})))?)?$/i);
       const checkout = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/checkout(?:\/([0-9a-f-]{36}))?$/i);
       const shop = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})(\/store(?:\/orders(?:\/([0-9a-f-]{36})(?:\/(payment|reconcile|download))?)?)?)$/i);
-      if(galleryPage||galleryItem||archiveDownload||selection||submit||checkout||shop){
-        const galleryId=(galleryPage||galleryItem||archiveDownload||selection||submit||checkout||shop)[1];
+      if(galleryPage||galleryItem||archiveDownload||selection||submit||proofLists||checkout||shop){
+        const galleryId=(galleryPage||galleryItem||archiveDownload||selection||submit||proofLists||checkout||shop)[1];
         let gallery;
         if(staffPath){
           const session=String(req.headers.cookie||'').match(/(?:^|; *)StudioStaffGallery=([0-9a-f]{64})(?:;|$)/)?.[1];
@@ -295,7 +296,6 @@ export function createServer(env = process.env) {
           }
           const items = hasPage ? ordered.slice(start, start + limit) : ordered;
           const nextCursor = hasPage && start + limit < ordered.length ? items.at(-1).versionId : null;
-          const selected=new Set(staffPath?[]:intake.store.db.prepare('SELECT id FROM selections WHERE gallery_id=? AND selected=1').all(galleryId).map(x=>x.id));
           const finalDeliveryAvailable=settings.downloadsAllowed!==false && !staffPath && !isDemo && await authorizeDownload(galleryId,user.clientId).catch(()=>false);
           let demoCheckout = null;
           if(isDemo){
@@ -304,6 +304,9 @@ export function createServer(env = process.env) {
               if(response.ok) demoCheckout = await response.json();
             } catch { /* Protected proofs remain available during a Studio outage. */ }
           }
+          if(!staffPath&&!currentGallery()){json(res,404,{message:'Gallery unavailable.'});return;}
+          const proof=staffPath?null:intake.store.galleryProof(galleryId,user.clientId);
+          const selected=new Set(proof?.list.items.map(item=>item.versionId));
           json(res,200,{reference:galleryId,publicationId:galleryId,title:settings.title??gallery.title,
             clientName:gallery.clientName??null,sessionDate:gallery.sessionDate??null,staffPreview:Boolean(staffPath&&!gallery.published),coverVersionId:settings.coverVersionId??ordered[0]?.versionId,
             coverPosition:settings.coverPosition??'center',photoCount:ordered.length,
@@ -311,7 +314,8 @@ export function createServer(env = process.env) {
             expiresAt:gallery.expiresAt??null,finalDeliveryAvailable, ...(isDemo ? {demoCheckout} : {}),
             ...(galleryCommerce && !staffPath && !isDemo ? {galleryCommerce:true} : {}),
             items:items.map(({versionId,fileName,collection})=>({versionId,fileName,collection:collection??null,selected:selected.has(versionId)})),
-            ...(hasPage && after === null ? {selectedVersions:[...selected]} : {}),nextCursor});return;
+            ...(hasPage && after === null ? {selectedVersions:[...selected]} : {}),
+            ...(proof && after===null ? {proof} : {}),nextCursor});return;
         }
         if(archiveDownload&&req.method==='GET'){
           if(isDemo||gallery.presentation?.downloadsAllowed===false||!await authorizeDownload(galleryId,user.clientId)||!currentGallery(undefined,true)){
@@ -370,14 +374,31 @@ export function createServer(env = process.env) {
           res.writeHead(200,{'Content-Type':preview.type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
           if(preview.stream)await pipeline(preview.stream,res);else res.end(preview.content);return;
         }
+        if(proofLists){
+          const [,publication,list,operation,version]=proofLists;
+          if(req.method==='GET'&&!operation){
+            json(res,200,intake.store.galleryProof(publication,user.clientId,list));return;
+          }
+          if((req.method==='POST'&&(!list||operation==='submit'))||(req.method==='PUT'&&list&&operation!=='submit')){
+            const payload=JSON.parse((await readBody(req,16384)).toString());
+            if(!payload||typeof payload!=='object'||Array.isArray(payload)){json(res,400,{message:'Invalid list details.'});return;}
+            if(!currentGallery()){json(res,404,{message:'Gallery unavailable.'});return;}
+            const store=intake.store;
+            let result;
+            if(operation==='submit')
+              result=store.submitGallerySelections(user.provider+':'+user.subject,user.clientId,publication,
+                String(req.headers['idempotency-key']||''),list,payload.draftVersion);
+            else if(version)result=store.updateProofItem(publication,user.clientId,list,version,payload);
+            else result=store.saveProofList(publication,user.clientId,list??payload.id,payload.name,!list);
+            json(res,200,result);return;
+          }
+        }
         if(selection&&req.method==='PUT'){
           const payload=JSON.parse((await readBody(req,4096)).toString());
-          if(typeof payload.selected!=='boolean'||!gallery.items.some(x=>x.versionId===selection[2])){
-            json(res,400,{message:'Invalid photograph selection.'});return;
-          }
-          intake.store.db.prepare('INSERT INTO selections VALUES(?,?,?) ON CONFLICT(gallery_id,id) DO UPDATE SET selected=excluded.selected')
-            .run(galleryId,selection[2],payload.selected?1:0);
-          json(res,200,{versionId:selection[2],selected:payload.selected});return;
+          if(typeof payload?.selected!=='boolean'){json(res,400,{message:'Invalid photograph selection.'});return;}
+          if(!currentGallery()){json(res,404,{message:'Gallery unavailable.'});return;}
+          const result=intake.store.updateProofItem(galleryId,user.clientId,galleryId,selection[2],{selected:payload.selected});
+          json(res,200,{versionId:result.versionId,selected:result.selected});return;
         }
         if(submit&&req.method==='POST'){
           const result=intake.store.submitGallerySelections(user.provider+':'+user.subject,user.clientId,galleryId,

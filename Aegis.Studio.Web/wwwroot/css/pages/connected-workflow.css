@@ -39,6 +39,13 @@
 .workflow-panel details p,.workflow-panel details li { overflow-wrap:anywhere; font-size:11px; }
 .workflow-secondary > details + details { border-top:1px solid var(--theme-border,#dedbd4); }
 .workflow-history > details { margin-left:12px; }
+.workflow-proof-revision + .workflow-proof-revision { border-top:1px solid var(--theme-border,#dedbd4); }
+.workflow-proof-photos { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr)); gap:10px; list-style:none; padding:0; }
+.workflow-proof-photos li { display:flex; align-items:flex-start; gap:8px; min-width:0; }
+.workflow-proof-photos img { width:68px; height:68px; object-fit:contain; background:var(--theme-surface-2,#f5f7fb); }
+.workflow-proof-photos strong,.workflow-proof-photos small { display:block; }
+.workflow-proof-photos p { white-space:pre-wrap; margin-block:4px 0; }
+.workflow-proof-revision [role="status"] textarea { display:block; width:100%; }
 .workflow-panel nav.workflow-actions { padding-top:10px; margin-top:10px; border-top:1px solid var(--theme-border,#dedbd4); }
 .workflow-panel [data-wf-error] { padding:0 14px; color:#bd3040; font-size:12px; }
 .workflow-panel [data-wf-error]:empty { display:none; }

@@ -1,3 +1,8 @@
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using System.Security.Claims;
 using Aegis.Studio.Web.FrontDesk;
 using System.Net;
@@ -487,6 +492,137 @@ public sealed class ReferenceGallerySyncTests
         await worker.Synchronize(site,CancellationToken.None);Assert.Equal(11,attempted.Count);
         Assert.Equal(11L,f.Scalar("select count(*) from studio_gallery_exports where state='Failed'"));
     }
+    [StudioPostgresFact]
+    public async Task Named_proof_revisions_are_private_reviewable_and_exportable_after_republication()
+    {
+        using var f = new GalleryFixture();
+        f.Export("Published");
+        var db = f.Context.Database;
+        new PublicV1Store(db).EnsureSchema();
+        new GlobalOperationalRoleStore(db).EnsureSchema();
+        new StudioEmployeeDirectoryStore(db).EnsureSchema();
+        f.Sql("""
+            insert into studio_workspace_members(workspace_id,user_name,display_name,is_active,access_workspace,can_view,
+              view_attachments,manage_production,created_at_utc,updated_at_utc)
+            values($1,'proof-producer','Production reviewer',true,true,true,true,true,now(),now())
+            """, f.Context.Workspace);
+        f.Sql("""
+            insert into studio_user_profiles(id,user_name,display_name,email_enabled,in_app_enabled,slack_enabled,teams_enabled,
+              new_workspace_message,job_assigned,booking_changed,payment_changed,job_status_changed,mentions_and_replies,
+              delivery_mode,created_at_utc,updated_at_utc)
+            values(gen_random_uuid(),'proof-producer','Production reviewer',false,true,false,false,
+              false,false,false,false,true,false,'Immediate',now(),now())
+            """);
+        f.Sql("insert into studio_workflow_audiences values('Production','proof-producer')");
+        f.Sql("set studio.demo_seed='false'");
+
+        const string filename = "=Portrait, \"One\".JPG";
+        f.Sql("update studio_asset_versions set file_name=$2 where id=$1", f.Version, filename);
+        Guid albums = Guid.NewGuid(), prints = Guid.NewGuid();
+        JsonElement Draft(Guid reference, Guid listId, string listName, int revision, string note) =>
+            JsonSerializer.SerializeToElement(new
+            {
+                reference, publicationId = f.Publication, clientId = f.Client, listId, listName, revision,
+                versionIds = new[] { f.Version }, submittedAt = $"2026-10-24T12:0{revision}:00Z",
+                items = new[] { new { versionId = f.Version, note, fileName = "untrusted name.jpg" } }
+            });
+        var store = new GallerySelectionStore(db);
+        const string origin = "https://reference.example.test";
+        Guid original = Guid.NewGuid(), print = Guid.NewGuid(), revised = Guid.NewGuid(), legacy = Guid.NewGuid();
+        Guid legacyWebsite = Guid.NewGuid();
+        f.Sql("""
+            insert into studio_website_gallery_selections(source,external_id,publication_id,client_id,conversation_id,payload)
+            values('historical-site',$1,$2,$3,$4,$5::jsonb)
+            """,legacyWebsite,f.Publication,f.Client,f.JobConversation,f.Selection(legacyWebsite).GetRawText());
+        f.ApplyAdditiveMigration();
+        const string originalNote = " first note, \"keep it\"\nnext line";
+        var first = Draft(original, albums, "Album Picks", 1, originalNote);
+        store.Import(origin, first);
+        store.Import(origin, Draft(print, prints, "Prints", 1, "Print this."));
+        store.Import(origin, Draft(revised, albums, "Wedding Album", 2, "  =1+2"));
+        store.Import(origin, first);
+        Assert.Throws<ArgumentException>(() => store.Import(origin, Draft(original, albums, "Album Picks", 1, "changed")));
+        Assert.Equal(3L, f.Scalar("select count(*) from studio_messages where external_message_id like 'gallery-selection:%'"));
+        Assert.Equal(3L, f.Scalar("""
+            select count(*) from studio_notifications where user_name='proof-producer'
+            and workflow_event_key like 'gallery-selection:%' and channel='InApp'
+            """));
+        var legacyPayload = f.Selection(legacy);
+        f.Sql("insert into studio_public_v1_selection_submissions values($1,$2,'legacy',$3::jsonb)",
+            legacy, f.Publication, legacyPayload.GetRawText());
+        var review = new GallerySelectionReview(db);
+        Assert.All(review.Read(f.Context.Job), revision => Assert.True(Assert.Single(revision.Items).IsCurrent));
+
+        Guid replacement=Guid.NewGuid(), publication=Guid.NewGuid(), submission=Guid.NewGuid();
+        f.Sql("""
+            insert into studio_asset_versions(id,job_id,asset_key,version_number,file_name,content_type,size_bytes,sha256,stored_path,created_by,created_at_utc)
+            values($1,$2,'portrait',2,'Retouched.jpg','image/jpeg',4,'test','retouched.jpg','Test',now())
+            """,replacement,f.Context.Job);
+        f.Sql("""
+            insert into studio_workflow_submissions(id,job_id,kind,revision,manifest,submitted_by,status)
+            values($1,$2,'Finished',2,$3::jsonb,'Test','Approved')
+            """,submission,f.Context.Job,JsonSerializer.Serialize(new[]{new{versionId=replacement}}));
+        f.Sql("insert into studio_workflow_publications(id,job_id,submission_id,reference,provider,actor) values($1,$2,$3,$1::text,'PublicSite','Test')",
+            publication,f.Context.Job,submission);
+        f.Sql("insert into studio_gallery_exports(publication_id,state,job_id,client_id,published_at_utc) values($1,'Published',$2,$3,now())",
+            publication,f.Context.Job,f.Client);
+        f.Sql("update studio_asset_versions set file_name='Renamed after submission.jpg' where id=$1",f.Version);
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
+        builder.Services.AddSingleton(new JobAccessService(db));
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
+        {
+            options.Events.OnRedirectToAccessDenied = context =>
+            {
+                context.Response.StatusCode = 403;
+                return Task.CompletedTask;
+            };
+        });
+        builder.Services.AddAuthorization();
+        await using var app = builder.Build();
+        app.Use(async (context,next) =>
+        {
+            var name = context.Request.Headers["X-Test-User"] == "proof-producer" ? "proof-producer" : "unrelated-staff";
+            context.User = new(new ClaimsIdentity([new(ClaimTypes.Name, name)], "test"));
+            await next();
+        });
+        app.UseAuthorization();
+        app.MapGallerySelectionReview(db);
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        string path = $"/api/jobs/{f.Context.Job:D}/client-selections";
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync($"{path}/{original:D}/csv")).StatusCode);
+        http.DefaultRequestHeaders.Add("X-Test-User","proof-producer");
+        var history = (await http.GetFromJsonAsync<GallerySelectionRevision[]>(path))!.ToDictionary(item => item.Reference);
+        Assert.Equal(5,history.Count);
+        Assert.Equal("Client",history[original].ClientName);
+        Assert.Equal("Album Picks",history[original].ListName);
+        Assert.Equal("Prints",history[print].ListName);
+        Assert.Equal("Wedding Album",history[revised].ListName);
+        Assert.Equal(2,history[revised].Revision);
+        Assert.Equal("Favourites",history[legacy].ListName);
+        Assert.Equal("Favourites",history[legacyWebsite].ListName);
+        Assert.Equal(filename,Assert.Single(history[legacyWebsite].Items).FileName);
+        Assert.Equal(originalNote,Assert.Single(history[original].Items).Note);
+        Assert.Equal("Print this.",Assert.Single(history[print].Items).Note);
+        var photo = Assert.Single(history[revised].Items);
+        Assert.Equal(filename,photo.FileName);
+        Assert.Equal(f.Version,photo.VersionId);
+        Assert.Equal("portrait",photo.PhotoReference);
+        Assert.False(photo.IsCurrent);
+        Assert.EndsWith($"/{f.Version:D}/preview?size=thumbnail",photo.ThumbnailUrl);
+        Assert.Equal(HttpStatusCode.NotFound,(await http.GetAsync($"{path}/{Guid.NewGuid():D}/csv")).StatusCode);
+
+        using var csv = await http.GetAsync($"{path}/{revised:D}/csv");
+        Assert.Equal(HttpStatusCode.OK,csv.StatusCode);
+        Assert.Equal("text/csv",csv.Content.Headers.ContentType!.MediaType);
+        Assert.Equal($"Filename,Note,Photo reference,Version reference\r\n\"'=Portrait, \"\"One\"\".JPG\",\"'  =1+2\",\"portrait\",\"{f.Version:D}\"\r\n",
+            await csv.Content.ReadAsStringAsync());
+    }
+
     private sealed class Handler(Func<HttpRequestMessage,Task<HttpResponseMessage>> send):HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)=>send(request);
@@ -506,8 +642,8 @@ public sealed class ReferenceGallerySyncTests
             Sql("set studio.demo_seed='true'");
             Sql("alter table studio_conversations add column if not exists client_id uuid null references studio_clients(id)");
             // Apply the actual additive gallery migration twice, including upgrade compatibility.
-            using var stream=typeof(IntakeSchema).Assembly.GetManifestResourceStream("Aegis.Studio.Web.Intake.IntakeSchema.sql")!;
-            using var reader=new StreamReader(stream);string sql=reader.ReadToEnd();sql=sql[sql.IndexOf("create table if not exists studio_website_gallery_access_requests(",StringComparison.Ordinal)..];Sql(sql);Sql(sql);
+            ApplyAdditiveMigration();
+            ApplyAdditiveMigration();
             Sql("insert into studio_clients(id,display_name,email) values($1,'Client','test@example.test')",Client);
             Sql("update studio_jobs set client_id=$2,status='Ready for Delivery' where id=$1",Context.Job,Client);
             Sql("insert into studio_asset_versions(id,job_id,asset_key,version_number,file_name,content_type,size_bytes,sha256,stored_path,created_by,created_at_utc) values($1,$2,'portrait',1,'Portrait.jpg','image/jpeg',4,'test','portrait.jpg','Test',now())",Version,Context.Job);
@@ -515,6 +651,13 @@ public sealed class ReferenceGallerySyncTests
             Sql("insert into studio_workflow_submissions(id,job_id,kind,revision,manifest,submitted_by,status) values($1,$2,'Finished',1,$3::jsonb,'Test','Approved')",submission,Context.Job,JsonSerializer.Serialize(new[]{new{versionId=Version}}));
             Sql("insert into studio_workflow_publications(id,job_id,submission_id,reference,provider,actor) values($1,$2,$3,$1::text,'PublicSite','Test')",Publication,Context.Job,submission);
             Directory.CreateDirectory(Path.Combine(Context.Root,"VersionStore"));File.WriteAllBytes(Path.Combine(Context.Root,"VersionStore","portrait.jpg"),[255,216,255,217]);
+        }
+        public void ApplyAdditiveMigration()
+        {
+            using var stream=typeof(IntakeSchema).Assembly.GetManifestResourceStream("Aegis.Studio.Web.Intake.IntakeSchema.sql")!;
+            using var reader=new StreamReader(stream);
+            string sql=reader.ReadToEnd();
+            Sql(sql[sql.IndexOf("create table if not exists studio_website_gallery_access_requests(",StringComparison.Ordinal)..]);
         }
         public void Export(string state)
         {

@@ -117,3 +117,20 @@ create table if not exists studio_website_gallery_selections(
  primary key(source,external_id)
 );
 
+
+alter table studio_website_gallery_selections add column if not exists snapshot_items jsonb;
+create index if not exists ix_website_gallery_selection_publication on studio_website_gallery_selections(publication_id);
+
+-- Preserve the recoverable original filenames in pre-proofing website submissions.
+update studio_website_gallery_selections s set snapshot_items=(
+ select coalesce(jsonb_agg(jsonb_build_object(
+  'versionId', selection.version_id,
+  'photoReference', coalesce(v.asset_key,selection.version_id),
+  'fileName',v.file_name,
+  'note',''
+ ) order by selection.position),'[]'::jsonb)
+ from jsonb_array_elements_text(s.payload->'versionIds') with ordinality selection(version_id,position)
+ left join studio_asset_versions v on v.job_id=e.job_id and v.id=selection.version_id::uuid
+)
+from studio_gallery_exports e
+where s.snapshot_items is null and e.publication_id=s.publication_id;

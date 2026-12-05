@@ -677,3 +677,94 @@ test('gallery sandbox commerce cannot start in a production Public Site',()=>{
   STUDIO_GALLERY_API_SECRET:'test-only-checkout-secret-at-least-32-chars',
   STUDIO_GALLERY_COMMERCE_ENABLED:'true'}),/isolated site/);
 });
+
+test('private favourites lists migrate selections, protect notes, and submit independent immutable revisions', async t=>{
+  const directory=mkdtempSync(join(tmpdir(),'studio-gallery-proof-'));
+  const dbPath=join(directory,'site.sqlite');
+  const provision='test-site-provisioning-token-at-least-32-chars';
+  const origin=await fixture(t,{INTAKE_DB_PATH:dbPath});
+  const store=new IntakeStore(dbPath);
+  t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
+  const gallery='11111111-1111-4111-8111-111111111111', client='22222222-2222-4222-8222-222222222222';
+  const version='33333333-3333-4333-8333-333333333333', otherClient='44444444-4444-4444-8444-444444444444';
+  const albums='55555555-5555-4555-8555-555555555555', prints='66666666-6666-4666-8666-666666666666';
+  const galleryPayload={id:gallery,clientId:client,title:'Portraits',items:[{versionId:version,fileName:'=Portrait, "one".jpg'}]};
+  store.stageGallery(galleryPayload);
+  store.db.prepare('UPDATE galleries SET payload=? WHERE id=?').run(JSON.stringify({...galleryPayload,published:true}),gallery);
+  store.db.prepare('INSERT INTO selections VALUES(?,?,1)').run(gallery,version);
+  const legacy={reference:'77777777-7777-4777-8777-777777777777',publicationId:gallery,clientId:client,
+    versionIds:[version],submittedAt:'2026-01-01T00:00:00Z',importStatus:'Pending'};
+  store.db.prepare('INSERT INTO gallery_selection_submissions(id,payload) VALUES(?,?)').run(legacy.reference,JSON.stringify(legacy));
+  function login(id,subject){
+    const token=randomBytes(32).toString('hex');
+    store.redeemClientLinkChallenge(store.createClientLinkChallenge(id).code,'google',subject);
+    store.db.prepare('INSERT INTO client_auth_sessions VALUES(?,?,?,?,?,?)')
+      .run(createHash('sha256').update(token).digest('hex'),'google',subject,'Gallery customer',null,Date.now()+60000);
+    return {Cookie:'bryans_client_session='+token};
+  }
+  const owner=login(client,'owner'), stranger=login(otherClient,'stranger');
+  const lists=origin+'/api/galleries/'+gallery+'/selections/lists';
+  const call=(path='',method='GET',body,session=owner,headers={})=>fetch(lists+path,{
+    method,headers:{...session,...(body?{Origin:origin,'Content-Type':'application/json'}:{}),...headers},
+    body:body?JSON.stringify(body):undefined
+  });
+  async function json(request,status=200){
+    const response=await request;
+    const payload=await response.json();
+    assert.equal(response.status,status,JSON.stringify(payload));
+    return payload;
+  }
+  const fromLegacy=await json(call());
+  assert.equal(fromLegacy.list.name,'Favourites');
+  assert.equal(fromLegacy.list.items[0].versionId,version);
+  assert.equal(fromLegacy.list.submissions[0].revision,1);
+  assert.equal((await call('','GET',undefined,stranger)).status,404);
+  assert.equal((await call('','GET',undefined,{})).status,401);
+
+  for(const [id,name,note] of [[albums,'Album Picks','Crop, please.\nLeave the trees.'],[prints,'Prints','Retouch the crease.']]){
+    await json(call('','POST',{id,name}));
+    await json(call('','POST',{id,name})); // lost create response
+    await json(call('/'+id+'/items/'+version,'PUT',{selected:true}));
+    await json(call('/'+id+'/items/'+version,'PUT',{note}));
+    const {list}=await json(call('/'+id));
+    assert.equal(list.items[0].note,note);
+    assert.equal(list.items[0].fileName,galleryPayload.items[0].fileName);
+  }
+  assert.equal((await json(call())).lists.length,3);
+  assert.equal((await call('','POST',{id:version,name:'prints'})).status,409);
+  assert.equal((await call('/'+albums+'/items/'+version,'PUT',{note:'Unauthorized'},stranger)).status,404);
+  assert.equal((await call('/'+prints+'/items/'+version,'PUT',{note:'<p>plain</p>'},owner,{Origin:'https://invalid.example'})).status,403);
+  const submit=async(id,key,draftVersion)=>json(call('/'+id+'/submit','POST',{draftVersion},owner,{'Idempotency-Key':key}));
+  const albumDraft=(await json(call('/'+albums))).list.draftVersion;
+  const printDraft=(await json(call('/'+prints))).list.draftVersion;
+  const first=await submit(albums,'album-first',albumDraft), other=await submit(prints,'prints-first',printDraft);
+  assert.equal(first.revision,1);
+  assert.equal(other.revision,1);
+  await json(call('/'+albums,'PUT',{name:'Wedding Album'}));
+  await json(call('/'+albums+'/items/'+version,'PUT',{note:'Crop tighter.'}));
+  assert.equal((await call('/'+albums+'/submit','POST',{draftVersion:albumDraft},owner,{'Idempotency-Key':'stale'})).status,409);
+  assert.deepEqual(await submit(albums,'album-first',albumDraft),first);
+  const nextDraft=(await json(call('/'+albums))).list.draftVersion;
+  const revised=await submit(albums,'album-two',nextDraft);
+  assert.equal(revised.revision,2);
+  assert.equal(revised.listName,'Wedding Album');
+  assert.deepEqual(await submit(albums,'another-retry',nextDraft),revised);
+
+  const publisher=await json(fetch(origin+'/api/v1/admin/integration-keys',{
+    method:'POST',headers:{'X-Site-Provisioning-Token':provision,'Content-Type':'application/json'},
+    body:JSON.stringify({name:'Studio selection poller',scopes:['gallery:selections:pull','gallery:selections:ack']})
+  }),201);
+  const headers={Authorization:'Bearer '+publisher.secret,'Content-Type':'application/json'};
+  const feed=origin+'/api/v1/gallery-selections';
+  assert.deepEqual((await json(fetch(feed,{headers}))).items,[legacy,first,other,revised]);
+  assert.equal(first.items[0].note,'Crop, please.\nLeave the trees.');
+  assert.equal(other.items[0].note,'Retouch the crease.');
+  assert.equal(revised.items[0].note,'Crop tighter.');
+  await json(fetch(feed+'/'+first.reference+'/ack',{method:'POST',headers,body:'{}'}));
+  const history=(await json(call('/'+albums))).list.submissions;
+  assert.deepEqual(history.map(item=>item.revision),[2,1]);
+  assert.ok(history[1].acknowledgedAt);
+  assert.equal((await call('/'+albums,'GET',undefined,stranger)).status,404);
+  store.db.prepare('UPDATE galleries SET payload=? WHERE id=?').run(JSON.stringify({...galleryPayload,published:false}),gallery);
+  assert.equal((await call('/'+albums,'GET')).status,404);
+});

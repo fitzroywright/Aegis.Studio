@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Intake;
 using System.Net;
 using System.Text.Json;
 using Aegis.Studio.Web.Finance;
@@ -191,13 +192,7 @@ public static class PublicV1Endpoints
                 """)!));
         }).RequireAuthorization();
         group.Map("/{**path}",(HttpContext context)=>Error(context,404,"not_found","Unknown V1 resource."));
-        // Management can review the same exact versions chosen by the client.
-        app.MapGet("/api/jobs/{job:guid}/client-selections", (Guid job, System.Security.Claims.ClaimsPrincipal user, JobAccessService access) =>
-        {
-            if (!access.HasPermission(user, job, "ViewJob")) return Results.Forbid();
-            using var c = db.OpenConnection();
-            return Results.Ok(JsonSerializer.Deserialize<JsonElement>((string)WorkflowStore.Scalar(c, null, "select coalesce(jsonb_agg(s.response order by s.id),'[]'::jsonb)::text from studio_public_v1_selection_submissions s join studio_workflow_publications p on p.id=s.publication_id where p.job_id=$1", job)!));
-        }).RequireAuthorization();
+        app.MapGallerySelectionReview(db);
     }
     private static void RequireGallery(ClientPortalStore portal, HttpContext context, Guid job)
     {

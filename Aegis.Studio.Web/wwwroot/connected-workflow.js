@@ -106,9 +106,9 @@
      ${view.canAssignOwner&&active?button('data-wf-action="cancel"','Cancel job'):''}${view.canReopen&&!active?button('data-wf-reopen','Reopen job'):''}
      ${button('data-wf-request','Request assignment')+button('data-wf-requests','Assignment requests')}
     </div><nav class="workflow-actions" aria-label="Related pages">${button('data-wf-nav="today"','Today')+button('data-wf-nav="jobs"','Jobs')+button('data-wf-workspace','Workspace')+button('data-wf-nav="production"','Production')}</nav></details>
+    <details data-wf-selections><summary>Client Selections</summary><div></div></details>
     <details class="workflow-history"><summary>History & reports${(data.fieldConflicts||[]).length?` · ${(data.fieldConflicts||[]).length} sync conflicts`:''}</summary>
    <details><summary>Owner assignment history</summary>${(data.ownerAssignmentHistory||[]).map(a=>`<p>${esc(a.assigned_to)} · ${esc(a.status)} · Assigned by ${esc(a.assigned_by)} · ${esc(a.response_reason||'')}</p>`).join('')||'<p>No ownership responses recorded.</p>'}</details>
-   <details><summary>Client selections</summary><div data-wf-selections></div></details>
    <details><summary>Sync conflict history (${(data.fieldConflicts||[]).length})</summary>${(data.fieldConflicts||[]).map(r=>`<p role="status"><strong>${esc(r.user_name)} · ${esc(r.target_id)}</strong> · ${esc(r.report?.Status||r.report?.status)} · ${esc(r.message)} · ${esc(new Date(r.received_at_utc).toLocaleString())}</p>`).join('')||'<p>No roster sync conflicts recorded.</p>'}<p>Review current Studio facts with the photographer before resolving retained device reports and submitting a new decision.</p></details>
    <details><summary>Photographer reports</summary>${(data.photographerReports||[]).map(r=>`<article><strong>${esc(r.user_name)} · ${esc(r.kind)}</strong><span class="studio-status-pill">${esc(r.state)}</span><p>${esc(new Date(r.occurred_at_utc).toLocaleString())} · ${esc(r.text_value||r.category||'')}</p></article>`).join('')||'<p>No WorkDay reports received for this Job.</p>'}</details>
    <details><summary>Booking override history</summary>${(data.bookingOverrides||[]).map(r=>`<p><strong>${esc(r.status)}</strong> · ${esc(r.requested_by)} · ${esc(r.reason)}${r.decided_by?` · Decision: ${esc(r.decided_by)} · ${esc(r.decision_reason)} · ${esc(new Date(r.decided_at_utc).toLocaleString())}`:""}</p>`).join('')||'<p>No booking overrides.</p>'}</details><details><summary>Workflow and assignment history</summary><ol>${data.history.map(h=>`<li><strong>${esc(h.new_stage)}</strong> · ${h.entered_at_utc?esc(new Date(h.entered_at_utc).toLocaleString()):'Historical timing unavailable'}${h.entered_at_utc?` · ${elapsed((+(h.exited_at_utc?new Date(h.exited_at_utc):new Date())- +new Date(h.entered_at_utc))/3600000)}`:''} · ${esc(h.actor)}${h.reason?' · '+esc(h.reason):''}</li>`).join('')}</ol><p>Review submissions: ${data.submissions.map(s=>esc(s.kind)+' #'+s.revision+' '+esc(s.status)).join('; ')||'None'}</p></details></details></div><div role="alert" data-wf-error></div></section>`;
@@ -116,7 +116,45 @@
   const primary=next.selector?host.querySelector(next.selector):null;
   if(primary){primary.className='primary';primary.textContent=next.label;host.querySelector('[data-wf-next-action]').append(primary);host.querySelector('[data-wf-next-title]').hidden=true;}
   const clientSelections=host.querySelector('[data-wf-selections]');
-  try{const selections=await send('/api/jobs/'+jobId+'/client-selections');if(!isCurrent())return;clientSelections.innerHTML=selections.map(s=>`<p>${esc(new Date(s.submittedAt).toLocaleString())} · ${(s.versionIds||[]).map(id=>`<a href="/api/jobs/${jobId}/versions/by-id/${esc(id)}/preview" target="_blank" rel="noopener">${esc(id)}</a>`).join(', ')}</p>`).join('')||'<p>No client selections submitted.</p>';}catch{clientSelections.textContent='Client selections unavailable. Refresh to retry.';}
+  let selectionsLoaded=false;
+  clientSelections.addEventListener('toggle',async()=>{
+   if(!clientSelections.open||selectionsLoaded||!isCurrent())return;
+   selectionsLoaded=true;
+   const body=clientSelections.querySelector('div'), path='/api/jobs/'+jobId+'/client-selections';
+   body.textContent='Loading client selections…';
+   try{
+    const submissions=await send(path);
+    if(!isCurrent()||!body.isConnected)return;
+    body.innerHTML=submissions.map(submission=>`<details class="workflow-proof-revision">
+     <summary>${esc(submission.listName)} · Revision ${esc(submission.revision)} · ${esc(submission.clientName||'Client')}</summary>
+     <p>${esc(new Date(submission.submittedAt).toLocaleString())} · ${submission.items.length} photographs</p>
+     <div class="workflow-actions"><button type="button" class="action" data-copy-filenames>Copy filenames</button>
+     <a class="action" href="${path}/${esc(submission.reference)}/csv" download>Download CSV</a><span role="status"></span></div>
+     <ol class="workflow-proof-photos">${submission.items.map(item=>`<li>
+      ${item.thumbnailUrl?`<img src="${esc(item.thumbnailUrl)}" alt="" loading="lazy">`:''}
+      <div><strong>${esc(item.fileName??item.versionId)}</strong>
+      ${item.isCurrent?'':'<small>Selected version is no longer current</small>'}
+      ${item.note?`<p>${esc(item.note)}</p>`:''}</div></li>`).join('')}</ol></details>`).join('')||'<p>No client selections submitted.</p>';
+    body.querySelectorAll('.workflow-proof-photos img').forEach(image=>image.addEventListener('error',()=>{image.hidden=true;},{once:true}));
+    body.querySelectorAll('[data-copy-filenames]').forEach((button,index)=>{
+     button.onclick=async()=>{
+      const filenames=submissions[index].items.filter(item=>item.fileName!==null).map(item=>item.fileName).join('\n');
+      const status=button.parentElement.querySelector('[role="status"]');
+      try{await navigator.clipboard.writeText(filenames);status.textContent='Filenames copied.';}
+      catch{
+       const field=document.createElement('textarea');field.readOnly=true;field.rows=4;
+       field.setAttribute('aria-label','Original filenames');field.value=filenames;
+       status.replaceChildren(document.createTextNode('Select and copy the filenames below.'),field);
+       field.focus();field.select();
+      }
+     };
+    });
+   }catch{
+    if(!isCurrent()||!body.isConnected)return;
+    selectionsLoaded=false;
+    body.textContent='Client selections unavailable. Close and reopen to retry.';
+   }
+  });
   host.querySelector('[data-wf-reminders]')?.addEventListener('click',()=>window.StudioClientReminders.open(jobId));
   const clock=host.querySelector('[data-wf-clock]');
   if(clock){

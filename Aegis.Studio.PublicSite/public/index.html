@@ -5,8 +5,8 @@
   <meta name="theme-color" content="#f7f4ed"><title>Bryan’s Studios — More Than Photographs</title>
   <meta name="description" content="Portraits, weddings, families, generations. A Jamaican legacy since 1927. Book a session, revisit your private gallery, or sign in to WorkDay.">
   <link rel="icon" href="/assets/brand.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=studio-story-banner"><script src="/roster-editor.js" defer></script><script src="/booking-session-card.js?v=booking-cards" defer></script>
-<script type="module" src="/app.js?v=homepage-banner"></script><script type="module" src="/workday-web.js?v=20261028-shoot-confirmation"></script>
+  <link rel="stylesheet" href="/styles.css?v=gallery-proofing"><script src="/roster-editor.js" defer></script><script src="/booking-session-card.js?v=booking-cards" defer></script>
+<script type="module" src="/app.js?v=gallery-proofing"></script><script type="module" src="/workday-web.js?v=20261028-shoot-confirmation"></script>
 </head>
 <body>
   <div class="site-shell">
@@ -96,7 +96,23 @@
               </nav>
               <div id="gallery-status" class="gallery-status" role="status"></div>
               <button type="button" id="retry-gallery-list" class="social-button" hidden>Refresh galleries</button>
+              <div id="gallery-proof-controls" class="gallery-proof-controls" hidden>
+                <label>Active favourites list <select id="gallery-proof-list"></select></label>
+                <button type="button" id="gallery-proof-new" class="social-button">New list</button>
+                <button type="button" id="gallery-proof-rename" class="social-button">Rename list</button>
+                <form id="gallery-proof-name" hidden>
+                  <label>List name <input name="listName" maxlength="80" required></label>
+                  <button type="submit" class="social-button">Save list</button>
+                  <button type="button" id="gallery-proof-cancel" class="social-button">Cancel</button>
+                </form>
+              </div>
               <div id="gallery-grid" class="proof-grid"></div>
+              <section id="gallery-proof-review" class="gallery-proof-review" aria-labelledby="gallery-proof-title" hidden>
+                <h3 id="gallery-proof-title"></h3>
+                <ol id="gallery-proof-items"></ol>
+                <details id="gallery-proof-history" hidden><summary>Previous submissions</summary><ol></ol></details>
+                <div class="gallery-actions"><button type="button" id="submit-selections" class="button" hidden>Send list</button><p id="selection-result" role="status"></p></div>
+              </section>
               <p id="gallery-empty" class="gallery-empty" hidden></p>
               <button type="button" id="load-more-photos" class="social-button" hidden>Load more photographs</button>
             </div>
@@ -114,6 +130,7 @@
                 <button type="button" id="gallery-viewer-favourite" aria-pressed="false" hidden>Favourite</button>
                 <button type="button" id="gallery-viewer-download" hidden>Download</button>
                 <p id="gallery-viewer-status" role="status"></p>
+                <details id="gallery-viewer-note" hidden><summary>Note for this list</summary><div></div></details>
               </footer>
             </dialog>
             <section id="gallery-store" hidden aria-labelledby="gallery-store-title">
@@ -166,7 +183,6 @@
               </form>
               <p id="demo-checkout-status" role="status"></p>
             </section>
-            <div class="gallery-actions"><button id="submit-selections" class="button" hidden>Send my favourites <span>↗</span></button><p id="selection-result" role="status"></p></div>
           </div>
           <details class="gallery-request"><summary>Looking for your photographs? Request a gallery <span aria-hidden="true">+</span></summary><div class="request-content">
             <div class="card-heading"><div><p class="eyebrow">REQUEST YOUR PHOTOGRAPHS</p><h3>Request a Client Gallery</h3></div></div>

@@ -14,6 +14,7 @@ export function galleryIsAvailable(gallery, now = Date.now()) {
 
 const defaultBookingLocations = [{code:'BK',name:'Kings Plaza'},{code:'BE',name:'East Queen Street'}];
 const bookingLocationCode = /^(?:BK|BE|LOC-[A-F0-9]{10})$/;
+const proofId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const fingerprint = x => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export function validateRoster(rows = []) {
   if (!Array.isArray(rows) || rows.length > 5000) fail(400, 'invalid_roster', 'Supply at most 5000 subjects.');
@@ -58,6 +59,17 @@ export class IntakeStore {
         content BLOB NOT NULL,content_hash TEXT NOT NULL,PRIMARY KEY(gallery_id,id));
       CREATE TABLE IF NOT EXISTS selections(gallery_id TEXT,id TEXT,selected INTEGER,PRIMARY KEY(gallery_id,id));
       CREATE TABLE IF NOT EXISTS gallery_selection_submissions(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,payload TEXT NOT NULL,acknowledged_at TEXT);
+      CREATE TABLE IF NOT EXISTS gallery_proof_lists (
+        publication_id TEXT NOT NULL, client_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
+        name_key TEXT NOT NULL, draft_version INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(publication_id,client_id,id), UNIQUE(publication_id,client_id,name_key));
+      CREATE TABLE IF NOT EXISTS gallery_proof_items (
+        publication_id TEXT NOT NULL, client_id TEXT NOT NULL, list_id TEXT NOT NULL,
+        version_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(publication_id,client_id,list_id,version_id));
+      CREATE INDEX IF NOT EXISTS gallery_selection_list_history ON gallery_selection_submissions(
+        json_extract(payload,'$.publicationId'), json_extract(payload,'$.clientId'),
+        coalesce(json_extract(payload,'$.listId'),json_extract(payload,'$.publicationId')), sequence);
       CREATE TABLE IF NOT EXISTS payment_events(id TEXT PRIMARY KEY,intake_id TEXT NOT NULL,hash TEXT NOT NULL,payload TEXT NOT NULL);`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS booking_promotion_assets (
       id TEXT NOT NULL, version TEXT NOT NULL, variant TEXT NOT NULL, content_type TEXT NOT NULL,
@@ -373,14 +385,120 @@ export class IntakeStore {
       return {reference:p.id,provider:'PublicSite',storedVersionIds:this.db.prepare('SELECT id FROM media WHERE gallery_id=?').all(p.id).map(x=>x.id)};
     });
   }
-  submitGallerySelections(identity,clientId,publicationId,key) {
-    return this.replay('gallery:'+identity,key,{publicationId},()=>{
-      const row=this.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(publicationId);
-      if(!row||row.client_id!==clientId||!galleryIsAvailable(JSON.parse(row.payload),this.now().getTime()))fail(404,'not_found','Gallery unavailable.');
-      const gallery=JSON.parse(row.payload),allowed=new Set(gallery.items.map(x=>x.versionId));
-      const versionIds=this.db.prepare('SELECT id FROM selections WHERE gallery_id=? AND selected=1 ORDER BY id').all(publicationId).map(x=>x.id).filter(id=>allowed.has(id));
-      if(!versionIds.length)fail(400,'selection_required','Select at least one photograph before submitting.');
-      const result={reference:randomUUID(),publicationId,clientId,versionIds,submittedAt:this.now().toISOString(),importStatus:'Pending'};
+  proofGallery(publication, client) {
+    const row=this.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(publication);
+    const gallery=row?.client_id===client ? JSON.parse(row.payload) : null;
+    if(!galleryIsAvailable(gallery,this.now().getTime()))fail(404,'not_found','Gallery unavailable.');
+    return gallery;
+  }
+  defaultProofList(publication, client) {
+    const created=this.db.prepare(`INSERT OR IGNORE INTO gallery_proof_lists
+      (publication_id,client_id,id,name,name_key) VALUES(?,?,?,'Favourites','favourites')`).run(publication,client,publication);
+    if(created.changes)this.db.prepare(`INSERT INTO gallery_proof_items(publication_id,client_id,list_id,version_id)
+      SELECT gallery_id,?,?,id FROM selections WHERE gallery_id=? AND selected=1`).run(client,publication,publication);
+  }
+  proofList(publication, client, list) {
+    const row=this.db.prepare(`SELECT id,name,draft_version AS draftVersion FROM gallery_proof_lists
+      WHERE publication_id=? AND client_id=? AND id=?`).get(publication,client,list);
+    if(!row)fail(404,'not_found','Favourites list not found.');
+    return row;
+  }
+  proofItems(publication, client, list, gallery) {
+    const current=new Map(gallery.items.map(item=>[item.versionId,item.fileName]));
+    return this.db.prepare(`SELECT version_id AS versionId,note FROM gallery_proof_items
+      WHERE publication_id=? AND client_id=? AND list_id=? ORDER BY version_id`).all(publication,client,list)
+      .filter(item=>current.has(item.versionId)).map(item=>({...item,fileName:current.get(item.versionId)}));
+  }
+  proofHistory(publication, client, list) {
+    return this.db.prepare(`SELECT id AS reference, acknowledged_at AS acknowledgedAt,
+      json_extract(payload,'$.submittedAt') AS submittedAt, json_extract(payload,'$.draftVersion') AS draftVersion,
+      json_extract(payload,'$.listName') AS listName, json_extract(payload,'$.revision') AS revision
+      FROM gallery_selection_submissions WHERE json_extract(payload,'$.publicationId')=?
+      AND json_extract(payload,'$.clientId')=? AND coalesce(json_extract(payload,'$.listId'),json_extract(payload,'$.publicationId'))=?
+      ORDER BY sequence`).all(publication,client,list).map((entry,index)=>({
+        ...entry, revision:entry.revision??index+1, listName:entry.listName??'Favourites'
+      }));
+  }
+  galleryProof(publication, client, list=publication) {
+    return this.transaction(()=>{
+      const gallery=this.proofGallery(publication,client);
+      this.defaultProofList(publication,client);
+      const draft=this.proofList(publication,client,list);
+      const lists=this.db.prepare(`SELECT id,name FROM gallery_proof_lists WHERE publication_id=? AND client_id=?
+        ORDER BY id<>?,name_key,id`).all(publication,client,publication);
+      return {lists,list:{...draft,items:this.proofItems(publication,client,list,gallery),
+        submissions:this.proofHistory(publication,client,list).reverse()}};
+    });
+  }
+  saveProofList(publication, client, list, name, create) {
+    name=typeof name==='string'?name.trim():'';
+    if(typeof list!=='string'||!proofId.test(list)||!name||name.length>80||/[\x00-\x1f\x7f]/.test(name))
+      fail(400,'invalid_list','Enter a list name of 1 to 80 characters.');
+    return this.transaction(()=>{
+      this.proofGallery(publication,client);
+      this.defaultProofList(publication,client);
+      const existing=this.db.prepare(`SELECT name FROM gallery_proof_lists
+        WHERE publication_id=? AND client_id=? AND id=?`).get(publication,client,list);
+      if(create&&existing?.name===name)return this.proofList(publication,client,list);
+      if(create&&existing)fail(409,'list_conflict','This list already exists.');
+      if(!create&&!existing)fail(404,'not_found','Favourites list not found.');
+      const key=name.normalize('NFKC').toLowerCase();
+      if(this.db.prepare(`SELECT 1 FROM gallery_proof_lists WHERE publication_id=? AND client_id=? AND id<>? AND name_key=?`)
+        .get(publication,client,list,key))fail(409,'duplicate_list','A list already has this name.');
+      if(create){
+        if(this.db.prepare('SELECT count(*) AS total FROM gallery_proof_lists WHERE publication_id=? AND client_id=?')
+          .get(publication,client).total>=50)fail(409,'list_limit','This gallery already has 50 lists.');
+        this.db.prepare(`INSERT INTO gallery_proof_lists(publication_id,client_id,id,name,name_key) VALUES(?,?,?,?,?)`)
+          .run(publication,client,list,name,key);
+      }else if(existing.name!==name){
+        this.db.prepare(`UPDATE gallery_proof_lists SET name=?,name_key=?,draft_version=draft_version+1
+          WHERE publication_id=? AND client_id=? AND id=?`).run(name,key,publication,client,list);
+      }
+      return this.proofList(publication,client,list);
+    });
+  }
+  updateProofItem(publication, client, list, version, {selected,note}={}) {
+    if((selected!==undefined&&typeof selected!=='boolean')||
+       (note!==undefined&&(typeof note!=='string'||note.length>2000||note.includes('\0')))||
+       (selected===undefined&&note===undefined)||(selected===false&&note!==undefined))
+      fail(400,'invalid_selection','Choose a photograph or supply a note of up to 2,000 characters.');
+    return this.transaction(()=>{
+      const gallery=this.proofGallery(publication,client);
+      if(!gallery.items.some(item=>item.versionId===version))fail(400,'invalid_selection','Invalid photograph selection.');
+      this.defaultProofList(publication,client);
+      this.proofList(publication,client,list);
+      const args=[publication,client,list,version];
+      const where='publication_id=? AND client_id=? AND list_id=? AND version_id=?';
+      const existing=this.db.prepare('SELECT note FROM gallery_proof_items WHERE '+where).get(...args);
+      if(selected===undefined&&!existing)fail(409,'photo_not_selected','Add the photograph to the list before saving a note.');
+      const next=selected===false?null:(note??existing?.note??'');
+      if(next!==(existing?.note??null)){
+        if(next===null)this.db.prepare('DELETE FROM gallery_proof_items WHERE '+where).run(...args);
+        else this.db.prepare(`INSERT INTO gallery_proof_items VALUES(?,?,?,?,?)
+          ON CONFLICT(publication_id,client_id,list_id,version_id) DO UPDATE SET note=excluded.note`).run(...args,next);
+        this.db.prepare(`UPDATE gallery_proof_lists SET draft_version=draft_version+1
+          WHERE publication_id=? AND client_id=? AND id=?`).run(publication,client,list);
+      }
+      return {versionId:version,selected:next!==null,note:next,draftVersion:this.proofList(publication,client,list).draftVersion};
+    });
+  }
+  submitGallerySelections(identity,clientId,publicationId,key,listId=publicationId,draftVersion) {
+    this.proofGallery(publicationId,clientId);
+    const legacy=listId===publicationId&&draftVersion===undefined;
+    if(!legacy&&(!Number.isSafeInteger(draftVersion)||draftVersion<0))fail(400,'invalid_draft','Refresh your list before submitting.');
+    return this.replay('gallery:'+identity,key,legacy?{publicationId}:{publicationId,listId,draftVersion},()=>{
+      const gallery=this.proofGallery(publicationId,clientId);
+      this.defaultProofList(publicationId,clientId);
+      const list=this.proofList(publicationId,clientId,listId);
+      if(!legacy&&list.draftVersion!==draftVersion)fail(409,'draft_changed','This list changed. Review the refreshed list before sending.');
+      const items=this.proofItems(publicationId,clientId,listId,gallery);
+      if(!items.length)fail(400,'selection_required','Select at least one photograph before submitting.');
+      const history=this.proofHistory(publicationId,clientId,listId),previous=history.at(-1);
+      if(previous?.draftVersion===list.draftVersion)
+        return JSON.parse(this.db.prepare('SELECT payload FROM gallery_selection_submissions WHERE id=?').get(previous.reference).payload);
+      const result={reference:randomUUID(),publicationId,clientId,listId,listName:list.name,
+        revision:(previous?.revision??0)+1,draftVersion:list.draftVersion,versionIds:items.map(item=>item.versionId),items,
+        submittedAt:this.now().toISOString(),importStatus:'Pending'};
       this.db.prepare('INSERT INTO gallery_selection_submissions(id,payload) VALUES(?,?)').run(result.reference,JSON.stringify(result));
       return result;
     });

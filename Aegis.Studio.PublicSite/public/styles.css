@@ -189,6 +189,18 @@ textarea { resize: vertical; }
 .private-gallery-nav button[aria-pressed="true"] { border-bottom-color:var(--gold-dark); }
 .private-gallery-nav button span:not(:empty) { margin-left:5px; color:var(--gold-dark); font-size:.8em; }
 .private-gallery-nav select { width:auto; max-width:46vw; padding:5px; border-color:var(--line); }
+.gallery-proof-controls,.gallery-proof-controls form,.gallery-proof-note {
+  display:flex; flex-wrap:wrap; align-items:end; gap:8px 12px;
+}
+.gallery-proof-controls { justify-content:center; margin:12px 0; }
+.gallery-proof-controls select,.gallery-proof-controls input { width:min(48vw,260px); }
+.gallery-proof-review { width:min(100%,900px); margin:24px auto; padding:clamp(12px,3vw,24px); border:1px solid var(--line); }
+.gallery-proof-review ol { padding-inline-start:1.1rem; }
+.gallery-proof-review li { margin-block:8px; overflow-wrap:anywhere; }
+.gallery-proof-note label { flex:1 1 210px; min-width:0; overflow-wrap:anywhere; }
+.gallery-proof-note textarea { display:block; width:100%; }
+.gallery-proof-note [role="status"] { flex-basis:100%; }
+.gallery-proof-note [role="status"]:empty { display:none; }
 .private-gallery-content .gallery-status { text-align:center; font-size:.88rem; }
 .private-gallery-content .gallery-status:empty { margin:0 0 18px; }
 .proof-grid { columns:3; column-gap:clamp(9px,1.5vw,23px); }
@@ -210,8 +222,7 @@ textarea { resize: vertical; }
 .gallery-empty { text-align:center; padding:40px 8px; }
 #load-more-photos:not([hidden]) { display:block; margin:22px auto 0; }
 .private-gallery-page #demo-checkout,
-.private-gallery-page #gallery-store,
-.private-gallery-page #signed-in>.gallery-actions { width:min(100% - 36px,900px); margin:0 auto 48px; justify-content:center; }
+.private-gallery-page #gallery-store { width:min(100% - 36px,900px); margin:0 auto 48px; justify-content:center; }
 #gallery-viewer {
   width:min(100vw - 24px,1400px); max-width:none; max-height:94dvh; box-sizing:border-box;
   color:#f8efe1; background:#201b19; border:1px solid #66594c; padding:0; overflow:auto;
@@ -227,6 +238,8 @@ textarea { resize: vertical; }
 }
 #gallery-viewer button:disabled { opacity:.38; }
 #gallery-viewer button[aria-pressed="true"] { background:#f5ecdc; color:#342621; }
+#gallery-viewer-note { flex-basis:min(100%,760px); }
+#gallery-viewer-note textarea { color:#342621; background:#f5ecdc; }
 #gallery-viewer-status { margin:0; }
 #gallery-viewer-status:empty { display:none; }
 .private-gallery-viewer-frame {

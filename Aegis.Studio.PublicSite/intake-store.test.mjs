@@ -74,9 +74,9 @@ test('immutable selection snapshots survive restart, lost responses, later edits
   s.db.prepare('UPDATE galleries SET payload=?').run(JSON.stringify({...g,published:true}));
   assert.throws(()=>s.submitGallerySelections('identity','other',g.id,'wrong-client'),e=>e.status===404);
   assert.throws(()=>s.submitGallerySelections('identity',g.clientId,g.id,'empty'),e=>e.code==='selection_required');
-  s.db.prepare('INSERT INTO selections VALUES(?,?,1)').run(g.id,g.items[0].versionId);
+  s.updateProofItem(g.id,g.clientId,g.id,g.items[0].versionId,{selected:true});
   const receipt=s.submitGallerySelections('identity',g.clientId,g.id,'one');s.close();s=new IntakeStore(path);
-  s.db.prepare('UPDATE selections SET selected=0').run();
+  s.updateProofItem(g.id,g.clientId,g.id,g.items[0].versionId,{selected:false});
   assert.deepEqual(s.submitGallerySelections('identity',g.clientId,g.id,'one'),receipt);assert.deepEqual(s.gallerySelectionFeed().items,[receipt]);
   s.acknowledgeGallerySelections(receipt.reference);s.acknowledgeGallerySelections(receipt.reference);assert.deepEqual(s.gallerySelectionFeed().items,[]);
   s.close();s=new IntakeStore(path);assert.deepEqual(s.gallerySelectionFeed().items,[]);assert.deepEqual(s.submitGallerySelections('identity',g.clientId,g.id,'one'),receipt);
