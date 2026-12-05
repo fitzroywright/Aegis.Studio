@@ -8732,6 +8732,11 @@ body .topbar {
 .studio-navigation-group > .studio-admin-popover {
   inset-inline: 0 auto;
 }
+.studio-navigation-split > .studio-navigation-group > .studio-admin-popover {
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+}
 .studio-navigation-chevron { line-height: 1; }
 :is(.studio-navigation-tools > button,.studio-navigation-split > button,.studio-navigation-group > summary) {
   display: inline-flex;
@@ -8836,6 +8841,9 @@ body .topbar {
     width: 40px;
   }
   .studio-navigation-group > .studio-admin-popover { padding-inline-start: 12px; }
+  .studio-navigation-split > .studio-navigation-group > .studio-admin-popover {
+    max-width: 100%;
+  }
   .studio-navigation-panel .studio-admin-menu {
     padding: 0;
     border: 0;
