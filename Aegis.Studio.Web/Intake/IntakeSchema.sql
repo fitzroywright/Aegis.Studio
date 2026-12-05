@@ -121,16 +121,28 @@ create table if not exists studio_website_gallery_selections(
 alter table studio_website_gallery_selections add column if not exists snapshot_items jsonb;
 create index if not exists ix_website_gallery_selection_publication on studio_website_gallery_selections(publication_id);
 
--- Preserve the recoverable original filenames in pre-proofing website submissions.
+-- Preserve names and any notes from submissions imported before Studio was upgraded.
+with backfilled as (
 update studio_website_gallery_selections s set snapshot_items=(
  select coalesce(jsonb_agg(jsonb_build_object(
   'versionId', selection.version_id,
   'photoReference', coalesce(v.asset_key,selection.version_id),
   'fileName',v.file_name,
-  'note',''
+  'note',coalesce((
+   select i.item->>'note'
+   from jsonb_array_elements(case when jsonb_typeof(s.payload->'items')='array' then s.payload->'items' else '[]'::jsonb end) i(item)
+   where i.item->>'versionId'=selection.version_id limit 1
+  ),'')
  ) order by selection.position),'[]'::jsonb)
  from jsonb_array_elements_text(s.payload->'versionIds') with ordinality selection(version_id,position)
  left join studio_asset_versions v on v.job_id=e.job_id and v.id=selection.version_id::uuid
 )
 from studio_gallery_exports e
-where s.snapshot_items is null and e.publication_id=s.publication_id;
+where s.snapshot_items is null and e.publication_id=s.publication_id
+returning s.source,s.external_id,s.publication_id,s.payload
+)
+select studio_workflow_notify(e.job_id,
+ 'gallery-selection:'||b.source||':'||b.external_id::text||':production',
+ 'Production','Client submitted photograph selections','Client submitted photograph selections')
+from backfilled b join studio_gallery_exports e on e.publication_id=b.publication_id
+where b.payload ? 'listId' and e.job_id is not null;

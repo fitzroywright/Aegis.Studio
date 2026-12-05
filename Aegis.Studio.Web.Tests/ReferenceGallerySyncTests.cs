@@ -529,12 +529,19 @@ public sealed class ReferenceGallerySyncTests
         var store = new GallerySelectionStore(db);
         const string origin = "https://reference.example.test";
         Guid original = Guid.NewGuid(), print = Guid.NewGuid(), revised = Guid.NewGuid(), legacy = Guid.NewGuid();
-        Guid legacyWebsite = Guid.NewGuid();
+        Guid legacyWebsite = Guid.NewGuid(), importedBeforeUpgrade = Guid.NewGuid();
         f.Sql("""
             insert into studio_website_gallery_selections(source,external_id,publication_id,client_id,conversation_id,payload)
             values('historical-site',$1,$2,$3,$4,$5::jsonb)
             """,legacyWebsite,f.Publication,f.Client,f.JobConversation,f.Selection(legacyWebsite).GetRawText());
+        f.Sql("""
+            insert into studio_website_gallery_selections(source,external_id,publication_id,client_id,conversation_id,payload)
+            values('older-worker',$1,$2,$3,$4,$5::jsonb)
+            """, importedBeforeUpgrade, f.Publication, f.Client, f.JobConversation,
+            Draft(importedBeforeUpgrade, Guid.NewGuid(), "Retouching", 1, "Keep this note.\nEven before upgrade.").GetRawText());
         f.ApplyAdditiveMigration();
+        f.ApplyAdditiveMigration();
+        Assert.Equal(1L, f.Scalar("select count(*) from studio_notifications where workflow_event_key like 'gallery-selection:older-worker:%'"));
         const string originalNote = " first note, \"keep it\"\nnext line";
         var first = Draft(original, albums, "Album Picks", 1, originalNote);
         store.Import(origin, first);
@@ -543,7 +550,7 @@ public sealed class ReferenceGallerySyncTests
         store.Import(origin, first);
         Assert.Throws<ArgumentException>(() => store.Import(origin, Draft(original, albums, "Album Picks", 1, "changed")));
         Assert.Equal(3L, f.Scalar("select count(*) from studio_messages where external_message_id like 'gallery-selection:%'"));
-        Assert.Equal(3L, f.Scalar("""
+        Assert.Equal(4L, f.Scalar("""
             select count(*) from studio_notifications where user_name='proof-producer'
             and workflow_event_key like 'gallery-selection:%' and channel='InApp'
             """));
@@ -601,7 +608,7 @@ public sealed class ReferenceGallerySyncTests
         Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync($"{path}/{original:D}/csv")).StatusCode);
         http.DefaultRequestHeaders.Add("X-Test-User","proof-producer");
         var history = (await http.GetFromJsonAsync<GallerySelectionRevision[]>(path))!.ToDictionary(item => item.Reference);
-        Assert.Equal(5,history.Count);
+        Assert.Equal(6,history.Count);
         Assert.Equal("Client",history[original].ClientName);
         Assert.Equal("Album Picks",history[original].ListName);
         Assert.Equal("Prints",history[print].ListName);
@@ -610,6 +617,8 @@ public sealed class ReferenceGallerySyncTests
         Assert.Equal("Favourites",history[legacy].ListName);
         Assert.Equal("Favourites",history[legacyWebsite].ListName);
         Assert.Equal(filename,Assert.Single(history[legacyWebsite].Items).FileName);
+        Assert.Equal("Retouching", history[importedBeforeUpgrade].ListName);
+        Assert.Equal("Keep this note.\nEven before upgrade.", Assert.Single(history[importedBeforeUpgrade].Items).Note);
         Assert.Equal(originalNote,Assert.Single(history[original].Items).Note);
         Assert.Equal("Print this.",Assert.Single(history[print].Items).Note);
         var photo = Assert.Single(history[revised].Items);
