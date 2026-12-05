@@ -5,8 +5,8 @@
   <meta name="theme-color" content="#f7f4ed"><title>Bryan’s Studios — More Than Photographs</title>
   <meta name="description" content="Portraits, weddings, families, generations. A Jamaican legacy since 1927. Book a session, revisit your private gallery, or sign in to WorkDay.">
   <link rel="icon" href="/assets/brand.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=private-gallery-v1"><script src="/roster-editor.js" defer></script><script src="/booking-session-card.js" defer></script>
-<script type="module" src="/app.js?v=private-gallery-v1"></script><script type="module" src="/workday-web.js?v=20261028-shoot-confirmation"></script>
+  <link rel="stylesheet" href="/styles.css?v=booking-cards"><script src="/roster-editor.js" defer></script><script src="/booking-session-card.js?v=booking-cards" defer></script>
+<script type="module" src="/app.js?v=booking-cards"></script><script type="module" src="/workday-web.js?v=20261028-shoot-confirmation"></script>
 </head>
 <body>
   <div class="site-shell">
@@ -31,18 +31,25 @@
         <section class="legacy"><p class="eyebrow">ROOTED IN JAMAICA. REMEMBERED FOR GENERATIONS.</p><h2>Some moments pass.<br><em>Some stay with you.</em></h2><p>From a family’s newest chapter to the day you say “I do”,<br>we’re here to help you keep what matters.</p><a class="text-button" href="#booking">Begin your story <span aria-hidden="true">↗</span></a></section>
       </div>
       <section id="booking" data-page hidden class="booking-section section-grid">
-        <div class="section-intro"><p class="eyebrow">01 / BOOKING</p><h2>A moment today.<br><em>A memory forever.</em></h2><p>Tell us what you’re imagining. Our Front Desk team will review your request and get back to you with the next steps.</p></div>
+        <div class="section-intro"><h2>Book a photography session</h2><p>Choose a session to see its studio locations and available times. Our Front Desk team will review your request and follow up.</p><p id="booking-catalog-note" class="form-footnote" role="status">Loading Studio sessions…</p></div>
         <section id="booking-cards" class="booking-cards" aria-label="Available photography sessions" hidden></section>
-        <div class="form-card"><div class="card-heading"><div><p class="eyebrow">YOUR SESSION</p><h3>Request a booking</h3></div><span class="step-chip">01 — 02</span></div>
+        <div class="form-card"><div class="card-heading"><h3 id="booking-form-title">Request a booking</h3></div>
           <form id="booking-form">
+            <label>Request type<select name="intakeKind"><option value="Booking">Booking request</option><option value="Inquiry">Inquiry</option></select></label>
+            <div id="booking-schedule">
+              <p id="booking-selection" class="form-footnote" role="status">Choose a session above to see its studio locations.</p>
+              <label hidden>Studio location<select name="locationCode" required disabled><option value="">Choose a location</option></select></label>
+              <div class="field-row">
+                <label hidden>Preferred date<input name="bookingDate" type="date" required disabled></label>
+                <label hidden>Available time<select name="slotId" required disabled aria-describedby="booking-slot-status"></select></label>
+              </div>
+              <p id="booking-slot-status" class="form-footnote" role="status" hidden></p>
+            </div>
             <div class="field-row"><label>Your name<input name="clientName" autocomplete="name" placeholder="First and last name" maxlength="200" required></label><label>Email address<input name="clientEmail" autocomplete="email" type="email" placeholder="you@example.com" required></label></div>
-            <div class="field-row"><label>Studio location<select name="locationCode" required><option value="">Choose a location</option></select></label><label>What are we photographing?<select name="sessionTypeId" required><option value="">Loading Studio sessions…</option></select></label><label>Preferred date<input name="bookingDate" type="date" required></label></div>
-            <div class="field-row"><label>Available time<select name="slotId" required><option value="">Choose a session and date first</option></select></label><label>Phone <span class="optional">OPTIONAL</span><input name="clientPhone" autocomplete="tel" placeholder="(876) 555-0100"></label></div>
-            <p id="booking-catalog-note" class="form-footnote" role="status"></p>
-            <p id="booking-price-note" class="form-footnote"></p>
+            <label>Phone <span class="optional">OPTIONAL</span><input name="clientPhone" autocomplete="tel" placeholder="(876) 555-0100"></label>
             <label>Tell us a little more <span class="optional">OPTIONAL</span><textarea name="notes" rows="3" placeholder="Location, people, ideas…"></textarea></label>
-            <p class="form-footnote">This is a request, not a confirmed appointment. We’ll follow up to confirm availability and any deposit required.</p>
-            <button class="button submit-button" type="submit">Send booking request <span>↗</span></button>
+            <p id="booking-confirmation-note" class="form-footnote">We’ll follow up to confirm your appointment and any deposit required.</p>
+            <button class="button submit-button" type="submit"><span id="booking-submit-label">Send booking request</span> <span aria-hidden="true">↗</span></button>
           </form>
           <div id="booking-result" class="result-box" role="status" hidden></div>
           <form id="track-form" class="track-form" hidden><label>Already have a reference? <span><input name="reference" placeholder="Booking reference" required><button class="text-button">Check status →</button></span></label><div id="track-result" role="status"></div></form>

@@ -16,7 +16,7 @@ window.StudioBookingSessionCard = (() => {
     node.loading = 'lazy';
     return node;
   };
-  function render(session, {locationName, book, preview = false} = {}) {
+  function render(session, {locationName, book, bookLabel = 'Book Now', preview = false} = {}) {
     const promo = session.promotion || {};
     const title = promo.headline || session.name;
     const card = element('article', '', 'booking-session-card');
@@ -25,6 +25,7 @@ window.StudioBookingSessionCard = (() => {
     const body = element('div', '', 'booking-card-body');
     if (promo.featured) body.append(element('span', 'Featured session', 'booking-card-featured'));
     body.append(element('h3', title));
+    if (title !== session.name) body.append(element('p', session.name, 'booking-card-meta'));
     if (promo.description || session.description) body.append(element('p', promo.description || session.description));
     const locations = session.locations?.map(code => locationName?.(code) || code).join(', ');
     body.append(element('p', [`${session.durationMinutes} min`, locations].filter(Boolean).join(' · '), 'booking-card-meta'));
@@ -58,6 +59,7 @@ window.StudioBookingSessionCard = (() => {
         link.target = '_blank';
         link.rel = 'noopener';
         link.append(image(asset, true));
+        if (!asset.altText) link.setAttribute('aria-label', 'View sample photograph');
         samples.append(link);
       }
       body.append(samples);
@@ -76,9 +78,9 @@ window.StudioBookingSessionCard = (() => {
       }
     }
     if (book || preview) {
-      const button = element('button', 'Book Now', 'button booking-card-action');
+      const button = element('button', bookLabel, 'button booking-card-action');
       button.type = 'button';
-      button.setAttribute('aria-label','Book '+session.name);
+      button.setAttribute('aria-label',bookLabel+': '+session.name);
       button.disabled = !book;
       if (book) button.onclick = () => book(session);
       body.append(button);

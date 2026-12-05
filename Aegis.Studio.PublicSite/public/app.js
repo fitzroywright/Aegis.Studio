@@ -507,7 +507,7 @@ async function startStaffPreview(){
 let intakeCsrf='';
 try{intakeCsrf=(await api('/api/intake-session')).csrf;}catch{}
 const bookingForm=$('booking-form');
-const kindLabel=document.createElement('label');kindLabel.textContent='Request type';const kindSelect=document.createElement('select');kindSelect.name='intakeKind';kindSelect.append(new Option('Booking request','Booking'),new Option('Inquiry','Inquiry'));kindLabel.append(kindSelect);bookingForm.prepend(kindLabel);
+const kindSelect=bookingForm.elements.intakeKind;
 const rosterBox=document.createElement('details'),rosterTitle=document.createElement('summary'),rosterHost=document.createElement('div');rosterTitle.textContent='Subjects and roster (optional)';rosterBox.append(rosterTitle,rosterHost);bookingForm.insertBefore(rosterBox, bookingForm.querySelector('.submit-button'));
 let draftReceipt=JSON.parse(sessionStorage.getItem('roster-draft')||'null'),draftData={};
 if(draftReceipt)try{draftData=await api('/api/roster-drafts/'+draftReceipt.id,{headers:{'X-Intake-Token':draftReceipt.accessToken}});}catch(e){$('booking-result').hidden=false;$('booking-result').textContent='Could not restore saved roster: '+e.message;}
@@ -515,53 +515,114 @@ const publicRoster=StudioRosterEditor.open(rosterHost,{...draftData,readFile:asy
  const result=await api('/api/roster-drafts'+(draftReceipt?'/'+draftReceipt.id:''),{method:draftReceipt?'PUT':'POST',headers:{'X-CSRF-Token':intakeCsrf,...(draftReceipt?{'X-Intake-Token':draftReceipt.accessToken}:{})},body:JSON.stringify(value)});
  if(!draftReceipt){draftReceipt={id:result.id,accessToken:result.accessToken};sessionStorage.setItem('roster-draft',JSON.stringify(draftReceipt));}return result;
 }});
-const sessionSelect=bookingForm.elements.sessionTypeId,locationSelect=bookingForm.elements.locationCode,dateSelect=bookingForm.elements.bookingDate,slotSelect=bookingForm.elements.slotId;
-let bookingCatalog=null,sessionById=new Map(),catalogTimer,catalogLoading=false,slotRequest=0;
+const {locationCode:locationSelect,bookingDate:dateSelect,slotId:slotSelect}=bookingForm.elements;
+const cards=$('booking-cards'),catalogNote=$('booking-catalog-note'),slotStatus=$('booking-slot-status');
+let bookingCatalog=null,sessionById=new Map(),locationByCode=new Map(),selectedSessionId='';
+let catalogTimer,catalogLoading=false,slotRequest=0;
+const cardButtons=new Map();
 const {money,render:renderBookingCard}=window.StudioBookingSessionCard;
 const displayPrice=session=>session.effectivePriceMinor??session.priceMinor;
 const legacyLocations=[{code:'BK',name:'Kings Plaza'},{code:'BE',name:'East Queen Street'}];
-function paintBookingCatalog(){
- const items=bookingCatalog.sessionTypes.filter(session=>session.active);
- const locations=(bookingCatalog.locations??legacyLocations).filter(location=>items.some(session=>session.locations.includes(location.code)));
- const locationName=code=>locations.find(location=>location.code===code)?.name;
- const selectedLocation=locationSelect.value,selectedSession=sessionSelect.value;
- locationSelect.replaceChildren(new Option('Choose a location',''),...locations.map(({code,name})=>new Option(name,code)));
- locationSelect.value=locations.some(x=>x.code===selectedLocation)?selectedLocation:'';
- renderSessionChoices();
- if(sessionById.has(selectedSession))sessionSelect.value=selectedSession;
- const book=session=>{
-  kindSelect.value='Booking';kindSelect.onchange();
-  if(!session.locations.includes(locationSelect.value))locationSelect.value=session.locations.length===1?session.locations[0]:'';
-  renderSessionChoices();
-  sessionSelect.value=session.id;
-  void refreshBookingSlots();
-  (locationSelect.value?dateSelect:locationSelect).focus();
- };
- const cards=$('booking-cards');
- cards.hidden=items.length===0;
- cards.replaceChildren(...items.map(session=>renderBookingCard(session,{locationName,book})));
+
+function updateBookingStep(field, visible) {
+ field.labels[0].hidden=!visible;
+ field.disabled=!visible;
 }
 
-function renderSessionChoices(){
- const selected=sessionSelect.value,location=locationSelect.value,items=(bookingCatalog?.sessionTypes||[]).filter(x=>x.active&&(!location||x.locations.includes(location)));
- sessionSelect.replaceChildren(new Option(items.length?'Choose a session':'No sessions published for this location',''));
- for(const item of items)sessionSelect.add(new Option(`${item.name} · ${money(displayPrice(item))}`,item.id));
- if(items.some(item=>item.id===selected))sessionSelect.value=selected;
- sessionById=new Map(items.map(x=>[x.id,x]));$('booking-price-note').textContent='';
+function updateBookingKind() {
+ const isBooking=kindSelect.value==='Booking';
+ $('booking-schedule').hidden=!isBooking;
+ bookingForm.elements.clientEmail.required=isBooking;
+ $('booking-form-title').textContent=isBooking?'Request a booking':'Send an inquiry';
+ $('booking-submit-label').textContent=isBooking?'Send booking request':'Send inquiry';
+ $('booking-confirmation-note').hidden=!isBooking;
+ updateBookingLocations();
 }
+
+function updateBookingLocations() {
+ const session=kindSelect.value==='Booking'?sessionById.get(selectedSessionId):null;
+ const locations=(session?.locations||[]).map(code=>locationByCode.get(code)).filter(Boolean);
+ const previous=locationSelect.value;
+ locationSelect.replaceChildren(new Option('Choose a location',''),...locations.map(({code,name})=>new Option(name,code)));
+ locationSelect.value=locations.some(location=>location.code===previous)?previous:'';
+ updateBookingStep(locationSelect,locations.length>0);
+ $('booking-selection').textContent=session
+  ? [session.name, money(displayPrice(session),session.currency), session.depositMinor
+      ? 'Deposit '+money(session.depositMinor,session.currency) : 'No deposit required',
+      locations.length?'':'No studio locations are available for this session.'].filter(Boolean).join(' · ')
+  : 'Choose a session above to see its studio locations.';
+ for(const [id,button] of cardButtons)button.setAttribute('aria-pressed',String(session?.id===id));
+ void refreshBookingSlots();
+}
+
+function selectBookingSession(session) {
+ if(selectedSessionId!==session.id){
+  selectedSessionId=session.id;
+  locationSelect.value='';
+  dateSelect.value='';
+ }
+ kindSelect.value='Booking';
+ updateBookingKind();
+ if(locationSelect.disabled)kindSelect.focus();
+ else locationSelect.focus();
+}
+
+function paintBookingCatalog() {
+ sessionById=new Map((bookingCatalog?.sessionTypes||[]).filter(session=>session.active).map(session=>[session.id,session]));
+ locationByCode=new Map((bookingCatalog?.locations??legacyLocations).map(location=>[location.code,location]));
+ if(!sessionById.has(selectedSessionId))selectedSessionId='';
+ const focused=[...cardButtons].find(([,button])=>button===document.activeElement)?.[0];
+ cardButtons.clear();
+ const rendered=[...sessionById.values()].map(session=>{
+  const card=renderBookingCard(session,{
+   locationName:code=>locationByCode.get(code)?.name,
+   book:selectBookingSession,
+   bookLabel:'Select session'
+  });
+  cardButtons.set(session.id,card.querySelector('.booking-card-action'));
+  return card;
+ });
+ cards.replaceChildren(...rendered);
+ cards.hidden=!rendered.length;
+ kindSelect.options[0].disabled=cards.hidden;
+ if(cards.hidden)kindSelect.value='Inquiry';
+ updateBookingKind();
+ if(focused)(cardButtons.get(focused)||kindSelect).focus();
+}
+
 async function refreshBookingSlots(){
  const request=++slotRequest;
- slotSelect.replaceChildren(new Option('Loading Studio availability…',''));
- const session=sessionById.get(sessionSelect.value),day=dateSelect.value,location=locationSelect.value;
- if(!session||!day||!location){slotSelect.replaceChildren(new Option('Choose a location, session and date first',''));$('booking-price-note').textContent=session?`Session price ${money(displayPrice(session))} · deposit ${money(session.depositMinor)}.`:'';return;}
+ const session=sessionById.get(selectedSessionId),location=locationSelect.value;
+ const hasLocation=!locationSelect.disabled&&Boolean(location);
+ updateBookingStep(dateSelect,hasLocation);
+ const day=dateSelect.value;
+ updateBookingStep(slotSelect,false);
+ slotSelect.replaceChildren();
+ slotStatus.hidden=!(hasLocation&&day&&dateSelect.validity.valid);
+ if(slotStatus.hidden)return;
+
+ slotStatus.textContent='Loading Studio availability…';
+ const revision=bookingCatalog.revision;
  try{
-  const query=new URLSearchParams({from:day,to:day,locationCode:location,sessionTypeId:session.id});const result=await api('/api/v1/booking/availability?'+query);
+  const query=new URLSearchParams({from:day,to:day,locationCode:location,sessionTypeId:session.id});
+  const result=await api('/api/v1/booking/availability?'+query);
   if(request!==slotRequest)return;
-  if(result.catalogRevision!==bookingCatalog.revision)throw new Error('Studio availability changed. Reload the booking page.');
-  slotSelect.replaceChildren(new Option(result.slots.length?'Choose an available time':'No times are published for this date',''));
-  for(const slot of result.slots){const start=new Date(slot.startsAt),label=new Intl.DateTimeFormat('en-JM',{timeZone:'America/Jamaica',hour:'numeric',minute:'2-digit'}).format(start);const option=new Option(label,slot.id);option.dataset.startsAt=slot.startsAt;option.dataset.endsAt=slot.endsAt;slotSelect.add(option);}
-  $('booking-price-note').textContent=`Session price ${money(displayPrice(session))} · deposit ${money(session.depositMinor)}.`;
- }catch(error){if(request!==slotRequest)return;slotSelect.replaceChildren(new Option('Availability could not be loaded',''));$('booking-catalog-note').textContent=error.message;}
+  if(result.catalogRevision!==revision)throw new Error('Studio availability changed. Please choose a date again.');
+  slotStatus.textContent=result.slots.length?'':'No times are published for this date.';
+  slotStatus.hidden=Boolean(result.slots.length);
+  if(!result.slots.length)return;
+  const formatTime=new Intl.DateTimeFormat('en-JM',{timeZone:'America/Jamaica',hour:'numeric',minute:'2-digit'});
+  slotSelect.replaceChildren(new Option('Choose an available time',''),...result.slots.map(slot=>{
+   const option=new Option(formatTime.format(new Date(slot.startsAt)),slot.id);
+   option.dataset.startsAt=slot.startsAt;
+   option.dataset.endsAt=slot.endsAt;
+   return option;
+  }));
+  updateBookingStep(slotSelect,true);
+ }catch(error){
+  if(request!==slotRequest)return;
+  slotStatus.textContent=error.message;
+ }
 }
 async function loadBookingCatalog(){
  if(catalogLoading)return;
@@ -570,36 +631,38 @@ async function loadBookingCatalog(){
  try{
   const previous=bookingCatalog;
   bookingCatalog=await api('/api/v1/booking/catalog');
-  if(JSON.stringify(previous)!==JSON.stringify(bookingCatalog)){
-   paintBookingCatalog();
-   if(previous && previous.revision!==bookingCatalog.revision)await refreshBookingSlots();
-   else if(sessionById.has(sessionSelect.value)){
-    const session=sessionById.get(sessionSelect.value);
-    $('booking-price-note').textContent=`Session price ${money(displayPrice(session))} · deposit ${money(session.depositMinor)}.`;
-   }
-  }
-  $('booking-catalog-note').textContent=bookingCatalog.revision?'Availability is confirmed by Studio.':'Studio has not published bookable sessions yet.';
+  if(JSON.stringify(previous)!==JSON.stringify(bookingCatalog))paintBookingCatalog();
+  catalogNote.textContent=sessionById.size?'':'Studio hasn’t published any sessions yet. You can send an inquiry below.';
   const change=Date.parse(bookingCatalog.nextPromotionChangeAt);
   catalogTimer=setTimeout(loadBookingCatalog,Number.isFinite(change)?Math.min(60000,Math.max(100,change-Date.now()+100)):60000);
- }catch(error){
+ }catch{
   bookingCatalog=null;
-  $('booking-cards').replaceChildren();$('booking-cards').hidden=true;
-  $('booking-catalog-note').textContent='Studio session information is temporarily unavailable. '+error.message;
-  sessionById.clear();sessionSelect.replaceChildren(new Option('Sessions unavailable',''));
+  paintBookingCatalog();
+  catalogNote.textContent='Studio session information is temporarily unavailable. You can still send an inquiry below.';
   catalogTimer=setTimeout(loadBookingCatalog,30000);
  }finally{catalogLoading=false;}
 }
-const jamaicaToday=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());dateSelect.min=jamaicaToday;
-kindSelect.onchange=()=>{const booking=kindSelect.value==='Booking';for(const name of ['clientEmail','locationCode','sessionTypeId','bookingDate','slotId'])if(bookingForm.elements[name])bookingForm.elements[name].required=booking;};
-locationSelect.addEventListener('change',()=>{renderSessionChoices();refreshBookingSlots();});
-sessionSelect.addEventListener('change',refreshBookingSlots);dateSelect.addEventListener('change',refreshBookingSlots);
-loadBookingCatalog();
+const jamaicaToday=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+dateSelect.min=jamaicaToday;
+kindSelect.addEventListener('change',updateBookingKind);
+locationSelect.addEventListener('change',()=>{
+ dateSelect.value='';
+ void refreshBookingSlots();
+});
+dateSelect.addEventListener('change',refreshBookingSlots);
+void loadBookingCatalog();
 $('booking-form').addEventListener('submit',async event=>{
  event.preventDefault();const form=event.currentTarget,button=form.querySelector('button[type=submit]');button.disabled=true;
  try{
-  const f=Object.fromEntries(new FormData(form)),session=sessionById.get(f.sessionTypeId),slot=slotSelect.selectedOptions[0],payload={kind:f.intakeKind,clientName:f.clientName,clientEmail:f.clientEmail||'',clientPhone:f.clientPhone||'',sessionTypeId:f.sessionTypeId||'',sessionType:session?.name||'',catalogRevision:bookingCatalog?.revision||0,slotId:f.slotId||'',locationCode:f.locationCode||'',notes:f.notes||'',timeZone:'America/Jamaica',roster:publicRoster.getRows()};
-  if(f.intakeKind==='Booking'&&(!slot?.dataset.startsAt||!slot.dataset.endsAt))throw new Error('Choose a time that Studio has published as available.');
-  if(f.intakeKind==='Booking'&&session)payload.expectedPriceMinor=displayPrice(session);
+  const f=Object.fromEntries(new FormData(form)),isBooking=f.intakeKind==='Booking';
+  const session=isBooking?sessionById.get(selectedSessionId):null;
+  if(isBooking&&!session){
+   (cardButtons.values().next().value||kindSelect).focus();
+   throw new Error('Choose a session before sending a booking request.');
+  }
+  const slot=slotSelect.selectedOptions[0],payload={kind:f.intakeKind,clientName:f.clientName,clientEmail:f.clientEmail||'',clientPhone:f.clientPhone||'',sessionTypeId:session?.id||'',sessionType:session?.name||'',catalogRevision:bookingCatalog?.revision||0,slotId:f.slotId||'',locationCode:f.locationCode||'',notes:f.notes||'',timeZone:'America/Jamaica',roster:publicRoster.getRows()};
+  if(isBooking&&(!slot?.dataset.startsAt||!slot.dataset.endsAt))throw new Error('Choose a time that Studio has published as available.');
+  if(isBooking)payload.expectedPriceMinor=displayPrice(session);
   const encoded=JSON.stringify(payload);let draft=JSON.parse(sessionStorage.getItem('intake-submit')||'null');if(!draft||draft.body!==encoded){draft={key:crypto.randomUUID(),body:encoded};sessionStorage.setItem('intake-submit',JSON.stringify(draft));}
   const receipt=await api('/api/bookings',{method:'POST',headers:{'Idempotency-Key':draft.key,'X-CSRF-Token':intakeCsrf},body:draft.body});
   sessionStorage.setItem('intake-receipt',JSON.stringify(receipt));sessionStorage.removeItem('intake-submit');
