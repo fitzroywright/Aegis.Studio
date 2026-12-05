@@ -82,6 +82,26 @@
   margin:0;
   padding:8px 0 0;
 }
+[data-studio-attachment-preview] img {
+  display:block;
+  max-width:100%;
+  max-height:66vh;
+  object-fit:contain;
+  margin-inline:auto;
+}
+[data-studio-attachment-preview] iframe {
+  display:block;
+  width:100%;
+  height:min(68vh,760px);
+  border:1px solid var(--theme-border);
+  box-sizing:border-box;
+}
+[data-studio-attachment-preview] pre {
+  max-height:66vh;
+  overflow:auto;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
 .studio-compact-form {
   display:grid;
   grid-template-columns:minmax(0,1fr);

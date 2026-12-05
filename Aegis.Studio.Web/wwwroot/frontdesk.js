@@ -495,7 +495,7 @@ async function bindFrontDeskMessageFiles(host, entry) {
   if (!host.isConnected || frontDeskDetails.get(key) !== request) return;
   const icon = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 11.5l-9.2 9.2a5 5 0 0 1-7.1-7.1l9.2-9.2a3.5 3.5 0 0 1 5 5l-9.2 9.2a1.5 1.5 0 0 1-2.1-2.1l8.5-8.5"/></svg>';
   host.innerHTML = files.filter(file => file.fileName && /^\/api\/(?:message-)?attachments\/[\w-]+$/.test(file.url))
-   .map(file => `<a href="${esc(file.url)}" target="_blank" rel="noopener">${icon}<span>${esc(file.fileName)}</span></a>`).join('');
+   .map(file => `<a href="${esc(file.url)}" data-studio-attachment-name="${esc(file.fileName)}" target="_blank" rel="noopener">${icon}<span>${esc(file.fileName)}</span></a>`).join('');
   host.hidden = !host.firstElementChild;
  } catch (error) {
   if (frontDeskDetails.get(key) === request) frontDeskDetails.delete(key);
