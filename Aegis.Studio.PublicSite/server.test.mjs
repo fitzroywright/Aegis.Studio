@@ -732,6 +732,7 @@ test('private favourites lists migrate selections, protect notes, and submit ind
   }
   assert.equal((await json(call())).lists.length,3);
   assert.equal((await call('','POST',{id:version,name:'prints'})).status,409);
+  assert.equal((await call('','POST',{id:version,name:'Print\u0085picks'})).status,400);
   assert.equal((await call('/'+albums+'/items/'+version,'PUT',{note:'Unauthorized'},stranger)).status,404);
   assert.equal((await call('/'+prints+'/items/'+version,'PUT',{note:'<p>plain</p>'},owner,{Origin:'https://invalid.example'})).status,403);
   const submit=async(id,key,draftVersion)=>json(call('/'+id+'/submit','POST',{draftVersion},owner,{'Idempotency-Key':key}));

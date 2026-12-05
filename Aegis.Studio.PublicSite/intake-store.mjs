@@ -432,7 +432,7 @@ export class IntakeStore {
   }
   saveProofList(publication, client, list, name, create) {
     name=typeof name==='string'?name.trim():'';
-    if(typeof list!=='string'||!proofId.test(list)||!name||name.length>80||/[\x00-\x1f\x7f]/.test(name))
+    if(typeof list!=='string'||!proofId.test(list)||!name||name.length>80||/\p{Cc}/u.test(name))
       fail(400,'invalid_list','Enter a list name of 1 to 80 characters.');
     return this.transaction(()=>{
       this.proofGallery(publication,client);

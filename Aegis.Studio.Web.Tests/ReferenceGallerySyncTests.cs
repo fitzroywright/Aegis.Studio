@@ -552,6 +552,10 @@ public sealed class ReferenceGallerySyncTests
             legacy, f.Publication, legacyPayload.GetRawText());
         var review = new GallerySelectionReview(db);
         Assert.All(review.Read(f.Context.Job), revision => Assert.True(Assert.Single(revision.Items).IsCurrent));
+        f.Sql("update studio_gallery_exports set state='PendingReview' where publication_id=$1",f.Publication);
+        Assert.All(review.Read(f.Context.Job), revision =>
+            Assert.Equal(revision.Reference == legacy, Assert.Single(revision.Items).IsCurrent));
+        f.Sql("update studio_gallery_exports set state='Published' where publication_id=$1",f.Publication);
 
         Guid replacement=Guid.NewGuid(), publication=Guid.NewGuid(), submission=Guid.NewGuid();
         f.Sql("""

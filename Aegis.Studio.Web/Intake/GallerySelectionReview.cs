@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.PublicApi;
 using Aegis.Studio.Web.Workflow;
 
 namespace Aegis.Studio.Web.Intake;
@@ -41,7 +42,7 @@ internal sealed class GallerySelectionReview(StudioDatabase database)
                 order by (payload->>'submittedAt')::timestamptz,reference) as calculated_revision
               from history h
             )
-            select n.reference,n.publication_id,n.client_id,c.display_name,n.payload::text,n.snapshot_items::text,n.calculated_revision
+            select n.reference,n.publication_id,n.client_id,c.display_name,n.payload::text,n.snapshot_items::text,n.calculated_revision,n.source<>''
             from numbered n left join studio_clients c on c.id=n.client_id
             where ($2::uuid is null or n.reference=$2)
             order by (n.payload->>'submittedAt')::timestamptz desc,n.reference
@@ -56,22 +57,30 @@ internal sealed class GallerySelectionReview(StudioDatabase database)
                     rows.IsDBNull(3) ? null : rows.GetString(3),
                     payload.TryGetProperty("listName", out var name) ? name.GetString()! : "Favourites",
                     payload.TryGetProperty("revision", out var revision) ? revision.GetInt32() : checked((int)rows.GetInt64(6)),
-                    payload.GetProperty("submittedAt").GetDateTimeOffset(), versions, frozen));
+                    payload.GetProperty("submittedAt").GetDateTimeOffset(), versions, frozen, rows.GetBoolean(7)));
             }
         if (snapshots.Count == 0) return [];
 
         var currentGallery = new HashSet<Guid>();
         var currentClient = WorkflowStore.Scalar(connection, transaction, "select client_id from studio_jobs where id=$1", job) as Guid?;
-        if (currentClient is Guid client &&
-            WorkflowStore.Scalar(connection, transaction, """
-                select s.manifest::text from studio_gallery_exports e
-                join studio_workflow_publications p on p.id=e.publication_id and p.job_id=e.job_id
-                join studio_workflow_submissions s on s.id=p.submission_id
-                where e.job_id=$1 and e.client_id=$2 and e.state='Published'
-                order by e.published_at_utc desc nulls last,p.created_at_utc desc,p.id desc limit 1
-                """, job, client) is string manifest)
+        Guid? liveReferenceClient = null;
+        try
+        {
+            var publication = PublicV1Store.Publication(connection, transaction, job);
+            var manifest = (string)WorkflowStore.Scalar(connection, transaction, """
+                select s.manifest::text from studio_workflow_publications p
+                join studio_workflow_submissions s on s.id=p.submission_id where p.id=$1
+                """, publication)!;
             currentGallery.UnionWith(JsonSerializer.Deserialize<JsonElement>(manifest).EnumerateArray()
                 .Select(item => item.GetProperty("versionId").GetGuid()));
+            liveReferenceClient = WorkflowStore.Scalar(connection, transaction, """
+                select client_id from studio_gallery_exports where publication_id=$1 and state='Published'
+                """, publication) as Guid?;
+        }
+        catch (PublicApiException error) when (error.Code == "gallery_unavailable")
+        {
+            // Keep historical selections readable without a current gallery.
+        }
 
         var versionsById = new Dictionary<Guid, (string Asset, string FileName, bool Latest)>();
         using (var command = WorkflowStore.Command(connection, transaction, """
@@ -92,7 +101,8 @@ internal sealed class GallerySelectionReview(StudioDatabase database)
                 var photo = frozen?.GetValueOrDefault(version) ?? new(version, asset.Asset ?? version.ToString("D"), asset.FileName, "");
                 return photo with
                 {
-                    IsCurrent = exists && asset.Latest && currentGallery.Contains(version) && currentClient == snapshot.Client,
+                    IsCurrent = exists && asset.Latest && currentGallery.Contains(version) && currentClient == snapshot.Client &&
+                        (!snapshot.ReferenceSite || liveReferenceClient == snapshot.Client),
                     ThumbnailUrl = exists ? $"/api/jobs/{job:D}/versions/by-id/{version:D}/preview?size=thumbnail" : null
                 };
             }).ToArray();
@@ -123,7 +133,7 @@ internal sealed class GallerySelectionReview(StudioDatabase database)
     }
 
     private sealed record Snapshot(Guid Reference, Guid Publication, Guid? Client, string? ClientName, string Name,
-        int Revision, DateTimeOffset SubmittedAt, Guid[] Versions, GallerySelectionPhoto[]? Frozen);
+        int Revision, DateTimeOffset SubmittedAt, Guid[] Versions, GallerySelectionPhoto[]? Frozen, bool ReferenceSite);
 }
 
 internal static class GallerySelectionReviewEndpoints
