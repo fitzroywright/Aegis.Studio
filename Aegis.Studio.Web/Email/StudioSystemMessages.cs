@@ -79,6 +79,13 @@ public sealed class StudioSystemMessages(StudioDatabase database, WorkspaceAcces
             subtypes = Enum.GetNames<SystemMessageSubtype>() };
     }
 
+    internal void AssertSystemMessageView(Guid id, ClaimsPrincipal user)
+    {
+        var entry = Get(id);
+        AssertView(entry, user);
+        if (entry.Summary is null) throw new KeyNotFoundException();
+    }
+
     public object ReadOriginal(Guid id, ClaimsPrincipal user, AttachmentStore legacyFiles, StudioMessageAttachmentStore threadFiles)
     {
         var entry = Get(id);

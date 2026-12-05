@@ -1,4 +1,5 @@
 using Aegis.Studio.Domain.Bookings;
+using Aegis.Studio.Web.Email;
 using Aegis.Studio.Web.FrontDesk;
 using Npgsql;
 using Xunit;
@@ -135,6 +136,76 @@ public sealed class FrontDeskIntakeTests
         Assert.Equal(DateTimeOffset.Parse("2020-02-03T09:00:00Z"),records[0].ReceivedAtUtc);
         Assert.Equal("Email",records[0].Source);Assert.Null(records[1].ReceivedAtUtc);Assert.Equal("Unknown",records[1].Source);
     }
+    [StudioPostgresFact]
+    public async Task DismissalsKeepOriginalsAndNewIncomingMailReturnsToFrontDesk()
+    {
+        await using var fixture = await FrontDeskBookingRequestTests.DatabaseFixture.Create();
+        Guid enquiryId = Guid.NewGuid(), systemId = Guid.NewGuid();
+        using var connection = fixture.Database.OpenConnection();
+        using (var schema = new NpgsqlCommand("""
+            alter table studio_messages add column external_message_id text, add column author_user_name text;
+            create table studio_system_message_classifications(message_id uuid primary key, classification jsonb);
+            create table studio_inbound_email_messages(id uuid, thread_id uuid);
+            """, connection))
+            schema.ExecuteNonQuery();
+        using (var seed = new NpgsqlCommand("""
+            with enquiry as (
+                insert into studio_conversations(id,workspace_id,subject,contact_name,contact_address,channel,is_closed,created_at_utc)
+                values($1,$2,'Unrelated enquiry','Sender','sender@example.test','Email',false,now()) returning id
+            ), first_message as (
+                insert into studio_messages(id,conversation_id,visibility,created_at_utc,external_message_id)
+                select $3,id,'External',now(),'initial' from enquiry
+            )
+            insert into studio_system_message_classifications values($4,'{}')
+            """, connection))
+        {
+            foreach (var id in new[] { enquiryId, fixture.Workspace, Guid.NewGuid(), systemId }) seed.Parameters.AddWithValue(id);
+            seed.ExecuteNonQuery();
+        }
+
+        var store = new FrontDeskIntakeStore(fixture.Database);
+        store.EnsureSchema();
+        Guid[] workspaces = [fixture.Workspace];
+        Assert.False(Assert.Single(store.ListEnquiries([])).CanDismiss);
+        Assert.False(store.DismissEnquiry(enquiryId, [], 1, "outside-workspace"));
+        Assert.True(Assert.Single(store.ListEnquiries(workspaces)).CanDismiss);
+        Assert.True(store.DismissEnquiry(enquiryId, workspaces, 1, "frontdesk"));
+        Assert.Empty(store.ListEnquiries(workspaces));
+
+        using (var note = new NpgsqlCommand("""
+            insert into studio_messages(id,conversation_id,visibility,created_at_utc,author_user_name)
+            values($1,$2,'External',now(),'staff')
+            """, connection))
+        {
+            note.Parameters.AddWithValue(Guid.NewGuid());
+            note.Parameters.AddWithValue(enquiryId);
+            note.ExecuteNonQuery();
+        }
+        Assert.Empty(store.ListEnquiries(workspaces));
+
+        using (var mail = new NpgsqlCommand("""
+            insert into studio_messages(id,conversation_id,visibility,created_at_utc,external_message_id)
+            values($1,$2,'External',now(),'new-incoming')
+            """, connection))
+        {
+            mail.Parameters.AddWithValue(Guid.NewGuid());
+            mail.Parameters.AddWithValue(enquiryId);
+            mail.ExecuteNonQuery();
+        }
+        Assert.False(store.DismissEnquiry(enquiryId, workspaces, 1, "frontdesk"));
+        Assert.Equal(2L, Assert.Single(store.ListEnquiries(workspaces)).IncomingMessageCount);
+        Assert.Equal(3, fixture.Count("studio_messages"));
+
+        var now = DateTimeOffset.UtcNow;
+        StudioSystemMessage message = new(systemId, Guid.NewGuid(), "Thread", fixture.Workspace, "Automatic reply",
+            now, new(SystemMessageSubtype.AutomaticReply, "Example", null, [], "", ""), null, null);
+        Assert.Contains(store.List("any", null, null, "Email", TimeZoneInfo.Utc, now, [message]), row => row.SystemMessage?.Id == systemId);
+        store.DismissSystemMessage(systemId, "frontdesk");
+        store.DismissSystemMessage(systemId, "frontdesk");
+        Assert.DoesNotContain(store.List("any", null, null, "Email", TimeZoneInfo.Utc, now, [message]), row => row.SystemMessage?.Id == systemId);
+        Assert.Equal(1, fixture.Count("studio_system_message_classifications"));
+    }
+
     [StudioPostgresFact]
     public void ManualEnquiriesPersistExplicitSourcesAndDefaultStaffEntry()
     {
