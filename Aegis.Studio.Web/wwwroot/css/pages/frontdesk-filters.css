@@ -156,13 +156,13 @@
 .fd-next-table th:has(.fd-header-filter[open]){z-index:5}
 
 /* Keep the quotation dates, amounts and status readable in the split view. */
-.studio-quotation-screen col[data-column=reference]{width:11%}
-.studio-quotation-screen col:is([data-column=customer],[data-column=description]){width:20%}
-.studio-quotation-screen col:is([data-column=issued],[data-column=expires]){width:10%}
-.studio-quotation-screen col[data-column=total]{width:12%}
-.studio-quotation-screen col[data-column=status]{width:17%}
+.studio-quotation-screen col[data-column=reference]{width:17%}
+.studio-quotation-screen col:is([data-column=customer],[data-column=description]){width:19%}
+.studio-quotation-screen col:is([data-column=issued],[data-column=expires]){width:9%}
+.studio-quotation-screen col[data-column=total]{width:11%}
+.studio-quotation-screen col[data-column=status]{width:16%}
 .studio-quotation-screen td .studio-status-pill{max-width:100%;box-sizing:border-box;white-space:normal}
-.studio-quotation-screen .sj-job-header{flex-direction:column;align-items:stretch}
+.studio-quotation-screen.fd-unified-work .sj-job-header{flex-wrap:nowrap}
 .studio-quotation-screen .quotation-status-heading{display:flex;align-items:center;gap:6px}
 .studio-quotation-screen .quotation-status-heading .sj-column-filter{flex:1}
 .studio-quotation-pdf { width: 100%; height: min(68vh, 760px); border: 1px solid var(--fd-border); }
