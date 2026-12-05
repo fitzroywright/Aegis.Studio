@@ -30,7 +30,7 @@ function quotationWindow(t, listed, records = listed) {
         this.open = false;
         this.dispatchEvent(new window.Event('close'));
     };
-    for (const file of ['studio-dialog.js', 'studio-quotations.js'])
+    for (const file of ['studio-dialog.js', 'studio-quotations.js', 'frontdesk.js'])
         window.eval(fs.readFileSync(path.join(webRoot, file), 'utf8'));
 
     return window;
@@ -166,4 +166,34 @@ test('a direct link selects the page that contains its quotation', async t => {
     await window.StudioQuotations.render({ quoteId: 'quote-50' });
     assert.equal(window.document.querySelector('[data-page]').textContent, 'Page 2 of 2');
     assert.equal(window.document.querySelector('[aria-selected=true]').dataset.quote, 'quote-50');
+});
+
+test('quotation rows and sidebar share the Front Desk pill style for each status', async t => {
+    const statuses = [
+        ['Draft', 'Draft', 'neutral'],
+        ['Issued', 'Issued', 'progress'],
+        ['AwaitingAcceptance', 'Awaiting Acceptance', 'pending'],
+        ['Accepted', 'Accepted', 'confirmed'],
+        ['Declined', 'Declined', 'cancelled'],
+        ['Expired', 'Expired', 'cancelled'],
+        ['Superseded', 'Superseded', 'neutral'],
+        ['Cancelled', 'Cancelled', 'cancelled'],
+        ['ConvertedToBooking', 'Converted To Booking', 'confirmed']
+    ];
+    const records = statuses.map(([status]) => ({ ...quote, id: status, status }));
+    const window = quotationWindow(t, records);
+    const { document } = window;
+    await window.StudioQuotations.render();
+
+    for (const [status, caption, tone] of statuses) {
+        const row = document.querySelector(`[data-quote="${status}"]`);
+        const pill = row.querySelector('.fd-status-pill');
+        assert.equal(pill.textContent, caption);
+        assert.ok(pill.classList.contains(`fd-status-${tone}`));
+        row.click();
+        await flush();
+        const detailPill = document.querySelector('[data-detail] header .fd-status-pill');
+        assert.equal(detailPill.textContent, caption);
+        assert.equal(detailPill.className, pill.className);
+    }
 });

@@ -118,6 +118,7 @@
 .fd-next-table small{display:block;margin-top:4px;font-size:10px}
 .fd-next-table .fd-due-overdue{display:inline-flex;padding:5px 10px;border:1px solid #f2c5bc;border-radius:16px;background:var(--theme-danger-surface,#ffe8e1);color:var(--theme-danger,#a52d20);font-weight:700}
 .fd-status-pill{border:1px solid currentColor;font-size:11px;font-weight:600;padding:5px 10px;line-height:1.2}
+.fd-status-neutral{background:var(--theme-neutral-surface,#edf0f3);color:var(--theme-neutral,#4b5563)}
 .fd-status-pending{background:var(--theme-warning-surface,#fff1d8);color:var(--theme-warning,#905607)}
 .fd-status-confirmed{background:var(--theme-success-surface,#e9f4df);color:var(--theme-success,#35641e)}
 .fd-status-progress{background:var(--theme-info-surface,#e6efff);color:var(--theme-info,#245d9b)}
@@ -161,7 +162,6 @@
 .studio-quotation-screen col:is([data-column=issued],[data-column=expires]){width:9%}
 .studio-quotation-screen col[data-column=total]{width:11%}
 .studio-quotation-screen col[data-column=status]{width:16%}
-.studio-quotation-screen td .studio-status-pill{max-width:100%;box-sizing:border-box;white-space:normal}
 .studio-quotation-screen.fd-unified-work .sj-job-header{flex-wrap:nowrap}
 .studio-quotation-screen .quotation-status-heading{display:flex;align-items:center;gap:6px}
 .studio-quotation-screen .quotation-status-heading .sj-column-filter{flex:1}
@@ -171,6 +171,9 @@
 .fd-unified-work .fd-service-desk{grid-template-columns:minmax(0,1fr) minmax(320px,36%)}
 .fd-unified-work .fd-appointment-list{min-width:0}
 .fd-unified-work .fd-next-table{min-width:877px;table-layout:fixed}
+.fd-register-settings{flex:1}
+.fd-register-settings .fd-appointment-scroll{flex:none;margin:0}
+.fd-register-settings .fd-next-table{min-width:560px}
 .fd-unified-work .sj-job-header{min-width:0;flex-wrap:wrap}
 .fd-unified-work .sj-job-header input{min-width:0;width:100%}
 @media(max-width:900px){.fd-unified-work .fd-service-desk{display:flex;flex-direction:column;overflow:auto}.fd-unified-work .fd-appointment-list{flex:none;max-height:420px}.fd-unified-work .fd-selected-request{flex:none;overflow:visible}}
@@ -298,10 +301,15 @@
 .fd-enquiry-panel .fd-context-title{flex-wrap:nowrap;align-items:center}
 .fd-enquiry-panel .fd-context-title h3{flex:1;min-width:0;overflow-wrap:anywhere}
 .fd-enquiry-panel .fd-context-title>.fd-status-pill{flex:0 1 auto;max-width:48%}
-.fd-enquiry-panel .fd-enquiry-body-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,.65fr);gap:12px;align-items:start}
-.fd-enquiry-panel .fd-enquiry-actions{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin:0;min-width:0}
-.fd-enquiry-panel .fd-enquiry-actions>button{flex:0 0 auto;width:100%;min-height:34px;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
-@container(max-width:360px){.fd-enquiry-panel .fd-enquiry-body-layout{grid-template-columns:minmax(0,1fr)}}
+.fd-enquiry-panel .fd-enquiry-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.fd-unified-work .fd-enquiry-panel .fd-enquiry-actions>button:is(.primary,.action){
+  min-height:var(--studio-compact-button-height);
+  max-width:100%;
+  padding:2px 7px;
+  font-size:var(--studio-compact-button-font-size);
+  line-height:var(--studio-compact-button-line-height);
+  overflow-wrap:anywhere;
+}
 @container(max-width:260px){.fd-enquiry-panel .fd-context-title{flex-wrap:wrap}.fd-enquiry-panel .fd-context-title>.fd-status-pill{max-width:100%}}
 
 /* Studio accent titles and deposit actions aligned with the payment button column. */

@@ -35,6 +35,7 @@ module.exports=function setup(t){
  w.studioNavigate=async(view,options)=>fixture.actions.push(['navigate',view,options]);w.studioLaunchNewBooking=async()=>fixture.actions.push(['booking']);w.launchFrontDeskPos=async(action,context)=>fixture.actions.push(['pos',action,context]);w.pickFrontDeskFinancialAction=async action=>fixture.actions.push(['financial',action]);w.StudioWorkflow={open:async(job,selector)=>{fixture.actions.push(['workflow',job,selector]);return w.studioDialog('Report','');}};
  w.takeFrontDeskPayment=entry=>w.launchFrontDeskPos('TakePayment',{jobId:entry.jobId});
  w.eval(fs.readFileSync(path.join(root,'client-galleries.js'),'utf8'));
+ w.eval(fs.readFileSync(path.join(root,'studio-email-body.js'),'utf8'));
  w.eval(fs.readFileSync(path.join(root,'frontdesk.js'),'utf8')+"\nfrontDeskDate='2026-10-29';frontDeskTab='today';window.fdTest={render:()=>renderFrontDesk(),clearDetails:()=>frontDeskDetails.clear()};");
  w.studioLaunchNewBooking=async()=>fixture.actions.push(['booking']);
  return{w,fixture,render:()=>w.showFrontDesk(),settle:()=>new Promise(resolve=>setImmediate(resolve))};

@@ -74,6 +74,11 @@
   box-sizing:border-box;
 }
 .studio-work-dialog>.studio-dialog-body>form:is(.subject-form,.request-form) { padding:0;min-width:0;gap:9px; }
+.studio-diagnostic { padding:12px 14px; overflow-wrap:anywhere; }
+.studio-diagnostic dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 14px; margin:0; }
+.studio-diagnostic dt { color:var(--theme-muted,#667383); font-size:12px; }
+.studio-diagnostic dd { margin:3px 0 0; }
+.studio-diagnostic pre { margin:0; white-space:pre-wrap; }
 .studio-work-dialog .dialog-actions {
   display:flex;
   justify-content:flex-end;

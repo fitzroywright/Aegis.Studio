@@ -6,22 +6,20 @@ function setup(t,administrator=true){
  w.json=async url=>url==='/api/auth/me'?{user:{isAdministrator:administrator}}:url==='/api/studio/about'?{deployedVersion:'abc123',deployedAtUtc:'2026-11-01T07:00:00Z',environment:'Demo',isDemo:true,publicSiteConfigured:true,lastSuccessfulPublicSiteSyncAtUtc:'2026-11-01T07:30:00Z'}:url==='/api/admin/studio-status'?{database:'Ready',storage:{provider:'Local',available:true,writable:true},previews:{queued:2,failed:0,unsupported:0},messaging:{queuedEmails:1,failedNotifications:0},checkedAtUtc:'2026-10-27T22:00:00Z'}:[];
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  w.ResizeObserver=class{observe(){} disconnect(){}};w.requestAnimationFrame=fn=>w.setTimeout(fn,0);
- for(const file of ['studio-access.js','studio-message-card.js','studio-page.js','studio-admin.js','booking-sessions.js','commercial.js','studio-navigation.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
+ for(const file of ['studio-access.js','studio-message-card.js','studio-page.js','studio-dialog.js','studio-admin.js','intake-roster.js','booking-sessions.js','commercial.js','studio-navigation.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
  return {w,dom};
 }
-test('About contains product, support, service health and demo tools; Staff and Roles share one page',async t=>{
+test('About contains product, support and demo tools; Staff and Roles share one page',async t=>{
  const {w}=setup(t);await new Promise(resolve=>w.setTimeout(resolve,0));await w.studioNavigate('about');
  assert.equal(w.document.querySelector('.st-page').getAttribute('aria-label'),'About');assert.equal(w.document.querySelector('.st-toolbar h1'),null);
- assert.ok(w.document.querySelector('[data-service-status]'));assert.ok(w.document.querySelector('[data-demo-remove]'));assert.ok(w.document.querySelector('[data-load-demo]'));
+ assert.equal(w.document.querySelector('[data-service-status],[data-service-audit]'),null);assert.ok(w.document.querySelector('[data-demo-remove]'));assert.ok(w.document.querySelector('[data-load-demo]'));
  assert.equal(w.document.querySelector('.studio-about-logo-player .studio-about-logo').getAttribute('src'),'/thinking-machines-about-once.gif');
  assert.equal(w.document.querySelectorAll('.studio-about-logo-player').length,1);
  assert.match(w.document.querySelector('.studio-about').textContent,/it@thinkingmachines.ltd.*America\/Jamaica/s);
  assert.equal(w.document.querySelector('.studio-about h2'),null);
- assert.equal(w.document.querySelectorAll('.studio-about-grid > .studio-about-card').length,3);
+ assert.equal(w.document.querySelectorAll('.studio-about-grid > .studio-about-card').length,2);
  assert.equal(w.document.querySelector('.st-content.st-card-scroll'),null);
- assert.ok(w.document.querySelector('[data-service-status] .studio-health-details'));
- assert.equal(w.document.querySelector('[data-service-status]').closest('.studio-about'),null);
- assert.equal(w.StudioAdmin.entries.map(entry=>entry.view).join(','),'opening-hours,staff-roles,catalog,taxes-discounts,workspace-management,job-templates,work-order-templates,session-plan-templates,quotation-templates,workflow-automation,intake-diagnostics,about');assert.equal(w.StudioAdmin.entries.some(entry=>['studio-management','demo-data','staff-admin','roles-admin','api-site-key','booking-sessions'].includes(entry.view)),false);
+ assert.equal(w.StudioAdmin.entries.map(entry=>entry.view).join(','),'opening-hours,staff-roles,catalog,taxes-discounts,workspace-management,job-templates,work-order-templates,session-plan-templates,quotation-templates,workflow-automation,intake-diagnostics,service-health,website-sync,operational-audit,about');assert.equal(w.StudioAdmin.entries.some(entry=>['studio-management','demo-data','staff-admin','roles-admin','api-site-key','booking-sessions'].includes(entry.view)),false);
  for(const [view,text] of [['staff-roles','Staff directory']]){
   await w.studioNavigate(view);assert.ok(w.document.getElementById('genericView').textContent.includes(text),view);assert.equal(w.document.querySelector('[data-service-status],#studioDemoLoader'),null);assert.equal(w.location.hash.includes('studio='+view),true);
   if(view==='staff-roles')assert.match(w.document.getElementById('genericView').textContent,/Staff directory.*Roles/s);
@@ -87,18 +85,59 @@ test('About shows deployment metadata, Jamaica dates and Demo label to signed-in
  const {w}=setup(t,false);await new Promise(resolve=>w.setTimeout(resolve,0));await w.studioNavigate('about');
  const card=w.document.querySelector('.studio-about');
  assert.match(card.textContent,/DEMO ENVIRONMENT/);assert.match(card.textContent,/Deployed versionabc123/);
- assert.match(card.textContent,/Deploy date.*Jamaica.*Last successful public-site sync.*Jamaica/s);
- assert.equal(card.querySelectorAll('dl dt').length,8);
+ assert.match(card.textContent,/Deploy date.*Jamaica/s);
+ assert.equal(card.querySelectorAll('dl dt').length,7);
 });
 test('Production never shows Demo and missing timestamps are explicit',async t=>{
  const {w}=setup(t,false);await new Promise(resolve=>w.setTimeout(resolve,0));const read=w.json;
  w.json=async url=>url==='/api/studio/about'?{deployedVersion:'v1',environment:'Production',isDemo:false,publicSiteConfigured:true}:read(url);
  await w.studioNavigate('about');const text=w.document.querySelector('.studio-about').textContent;
- assert.doesNotMatch(text,/DEMO ENVIRONMENT/);assert.match(text,/Production/);assert.match(text,/Deploy dateNot recorded/);assert.match(text,/No successful sync recorded/);
+ assert.doesNotMatch(text,/DEMO ENVIRONMENT/);assert.match(text,/Production/);assert.match(text,/Deploy dateNot recorded/);assert.doesNotMatch(text,/Last successful public-site sync/);
 });
 test('About metadata failure leaves support available and reports unavailable information',async t=>{
  const {w}=setup(t,false);await new Promise(resolve=>w.setTimeout(resolve,0));const read=w.json;
  w.json=async url=>{if(url==='/api/studio/about')throw Error('Unavailable');return read(url);};
  await w.studioNavigate('about');const text=w.document.querySelector('.studio-about').textContent;
  assert.match(text,/Deployed versionUnavailable/);assert.match(text,/it@thinkingmachines.ltd/);assert.doesNotMatch(text,/DEMO ENVIRONMENT/);
+});
+
+test('Diagnostics opens the tools as dialogs from the shared Admin submenu',async t=>{
+ const {w}=setup(t);
+ const host=w.document.createElement('div');w.document.body.append(host);
+ const original=w.json;
+ let healthReads=0;
+ w.json=async url=>{
+  if(url==='/api/admin/studio-status'&&++healthReads===1)throw Error('Health check unavailable');
+  if(url==='/api/admin/operations/audit?count=100')return [{path:'/studio'}];
+  return original(url);
+ };
+ w.StudioAdmin.mountMenu(host);await new Promise(resolve=>w.setTimeout(resolve,0));
+ const diagnostics=host.querySelector('[aria-label=Diagnostics]');
+ assert.deepEqual([...diagnostics.children].map(button=>button.textContent),
+  ['Intake and Email Delivery','Service Health','Website Sync','Operational Audit']);
+ const group=diagnostics.closest('details');
+ const summary=group.querySelector('summary');
+ host.querySelector('.studio-admin-menu').open=true;
+ summary.focus();
+ summary.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+ assert.equal(w.document.activeElement,diagnostics.firstElementChild);
+ w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+ assert.equal(w.document.activeElement.textContent,'Service Health');
+ for(const [view,title,size,content] of [
+  ['intake-diagnostics','Intake and Email Delivery','small',/Select intake/],
+  ['service-health','Service Health','small',/Health check unavailable/],
+  ['website-sync','Website Sync','small',/Last successful sync.*Jamaica/s],
+  ['operational-audit','Operational Audit','wide',/\/studio/]
+ ]){
+  await diagnostics.querySelector('[data-studio-admin-view="'+view+'"]').onclick();
+  const dialog=w.document.querySelector('dialog[open]');
+  assert.equal(dialog.querySelector('h2').textContent,title);
+  assert.equal(dialog.dataset.dialogSize,size);
+  assert.match(dialog.textContent,content);
+  if(view==='service-health'){
+   await dialog.querySelector('[data-refresh-diagnostic]').onclick();
+   assert.match(dialog.textContent,/DatabaseReady.*StorageLocal · Writable/s);
+  }
+  dialog.close();
+ }
 });

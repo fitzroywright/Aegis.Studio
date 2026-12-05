@@ -187,7 +187,7 @@ test('Front Desk and Operations group their destinations in toolbar order',t=>{
  assert.equal(operations.querySelector('summary > span:first-of-type').textContent,'Operations');
  assert.equal(media.textContent,'Media');
  assert.deepEqual([...operations.querySelectorAll('button')].map(button=>button.textContent),['Clients','Jobs','Production','Schedule']);
- assert.deepEqual([...frontDesk.querySelectorAll('details button')].map(button=>button.textContent),['Register','Register Settings']);
+ assert.deepEqual([...frontDesk.querySelectorAll('details button')].map(button=>button.textContent),['Register']);
  const expected=[['frontdesk','Front Desk'],['register','Register'],['clients','Clients'],['jobs','Jobs'],['production','Production'],['schedule','Schedule'],['media','Media']];
  const buttons=[...tools.querySelectorAll('[data-studio-side]')];
  assert.deepEqual(buttons.map(b=>[b.dataset.studioSide,b.textContent]),expected);
@@ -222,24 +222,6 @@ test('Front Desk opens directly and both dropdowns work from the compact Menu wi
  assert.equal(registry.open,false);
  assert.equal(toggle.getAttribute('aria-expanded'),'false');
 });
-
-test('Register Settings uses the existing settings action and retains administrator visibility',async t=>{
- for(const admin of [true,false]){
-  const {w,dom,calls}=setup({admin});t.after(()=>dom.window.close());
-  let opened=0;
-  w.StudioRegister={settings:async()=>{opened++;}};
-  await new Promise(resolve=>setImmediate(resolve));
-  const settings=w.document.querySelector('[data-studio-register-settings]');
-  assert.equal(settings.hidden,!admin);
-  const registry=settings.closest('details');
-  registry.open=true;
-  settings.click();
-  assert.equal(opened,admin?1:0);
-  assert.deepEqual(calls,[]);
-  assert.equal(registry.open,!admin);
- }
-});
-
 
 test('Jobs renders through repeated real navigation without Page actions',async t=>{
  const root=path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot');

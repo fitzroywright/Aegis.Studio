@@ -136,7 +136,6 @@
                     <summary aria-label="Front Desk options">${chevron}</summary>
                     <div class="studio-admin-popover" aria-label="Front Desk options">
                         ${navigationButton('register', 'studio-admin-item')}
-                        <button type="button" class="studio-admin-item" data-studio-register-settings hidden>${navigationIcon('<use href="#i-settings"/>')}<span>Register Settings</span></button>
                     </div>
                 </details>
             </div>
@@ -148,11 +147,6 @@
             </details>
             ${navigationButton('media')}
         `;
-
-        const settings = tools.querySelector('[data-studio-register-settings]');
-        Promise.resolve(window.studioSignedInUserReady || window.json?.('/api/auth/me')).then(payload => {
-            settings.hidden = (payload?.user || payload)?.isAdministrator !== true || Boolean(window.StudioAccess?.pending());
-        }).catch(() => {});
 
         for (const group of tools.querySelectorAll('.studio-navigation-group')) {
             const summary = group.querySelector('summary');
@@ -176,20 +170,15 @@
             window.addEventListener('studio-view-changed', () => { group.open = false; });
         }
 
-        tools.addEventListener('click', async event => {
-            const button = event.target.closest('[data-studio-side],[data-studio-register-settings]');
+        tools.addEventListener('click', event => {
+            const button = event.target.closest('[data-studio-side]');
             if (!button || button.hidden) return;
             const group = button.closest('.studio-navigation-group');
             if (group?.open) {
                 group.open = false;
                 group.querySelector('summary').focus();
             }
-            if (button === settings) {
-                try { await window.StudioRegister.settings(); }
-                catch (error) { alert(error.message); }
-            } else {
-                window.studioNavigate?.(button.dataset.studioSide);
-            }
+            window.studioNavigate?.(button.dataset.studioSide);
         });
     }
 
@@ -253,7 +242,7 @@
                 closeMenu();
             });
             panel.addEventListener('click', event => {
-                if (event.target.closest('[data-studio-side],[data-studio-register-settings],[data-studio-report-view],[data-studio-admin-view]')) closeMenu();
+                if (event.target.closest('[data-studio-side],[data-studio-report-view],[data-studio-admin-view]')) closeMenu();
             }, true);
             document.addEventListener('click', event => {
                 if (!toggle.contains(event.target) && !panel.contains(event.target)) closeMenu();
