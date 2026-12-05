@@ -187,8 +187,8 @@ test('Front Desk and Operations group their destinations in toolbar order',t=>{
  assert.equal(operations.querySelector('summary > span:first-of-type').textContent,'Operations');
  assert.equal(media.textContent,'Media');
  assert.deepEqual([...operations.querySelectorAll('button')].map(button=>button.textContent),['Clients','Jobs','Production','Schedule']);
- assert.deepEqual([...frontDesk.querySelectorAll('details button')].map(button=>button.textContent),['Registry','Registry Settings']);
- const expected=[['frontdesk','Front Desk'],['register','Registry'],['clients','Clients'],['jobs','Jobs'],['production','Production'],['schedule','Schedule'],['media','Media']];
+ assert.deepEqual([...frontDesk.querySelectorAll('details button')].map(button=>button.textContent),['Register','Register Settings']);
+ const expected=[['frontdesk','Front Desk'],['register','Register'],['clients','Clients'],['jobs','Jobs'],['production','Production'],['schedule','Schedule'],['media','Media']];
  const buttons=[...tools.querySelectorAll('[data-studio-side]')];
  assert.deepEqual(buttons.map(b=>[b.dataset.studioSide,b.textContent]),expected);
  for(const button of buttons){const icon=button.querySelector('svg.studio-navigation-icon');assert.ok(icon);assert.equal(icon.getAttribute('viewBox'),'0 0 24 24');assert.equal(icon.getAttribute('aria-hidden'),'true');assert.equal(icon.getAttribute('fill'),'none');assert.equal(icon.getAttribute('stroke'),'currentColor');assert.ok(icon.querySelector('.studio-navigation-accent'));assert.equal(icon.querySelector('[fill]'),null);button.click();}
@@ -223,13 +223,13 @@ test('Front Desk opens directly and both dropdowns work from the compact Menu wi
  assert.equal(toggle.getAttribute('aria-expanded'),'false');
 });
 
-test('Registry Settings uses the existing settings action and retains administrator visibility',async t=>{
+test('Register Settings uses the existing settings action and retains administrator visibility',async t=>{
  for(const admin of [true,false]){
   const {w,dom,calls}=setup({admin});t.after(()=>dom.window.close());
   let opened=0;
   w.StudioRegister={settings:async()=>{opened++;}};
   await new Promise(resolve=>setImmediate(resolve));
-  const settings=w.document.querySelector('[data-studio-registry-settings]');
+  const settings=w.document.querySelector('[data-studio-register-settings]');
   assert.equal(settings.hidden,!admin);
   const registry=settings.closest('details');
   registry.open=true;

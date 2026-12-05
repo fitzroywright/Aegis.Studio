@@ -122,9 +122,9 @@
         host.append(menu);
     }
 
-    function navigationButton(view, label, itemClass = '') {
-        const [, defaultLabel, icon] = quickLinks.find(([key]) => key === view);
-        return `<button type="button" class="${itemClass}" data-studio-side="${view}">${icon}<span>${label || defaultLabel}</span></button>`;
+    function navigationButton(view, itemClass = '') {
+        const [, label, icon] = quickLinks.find(([key]) => key === view);
+        return `<button type="button" class="${itemClass}" data-studio-side="${view}">${icon}<span>${label}</span></button>`;
     }
 
     function mountPrimaryNavigation(tools) {
@@ -135,21 +135,21 @@
                 <details class="studio-navigation-group">
                     <summary aria-label="Front Desk options">${chevron}</summary>
                     <div class="studio-admin-popover" aria-label="Front Desk options">
-                        ${navigationButton('register', 'Registry', 'studio-admin-item')}
-                        <button type="button" class="studio-admin-item" data-studio-registry-settings hidden>${navigationIcon('<use href="#i-settings"/>')}<span>Registry Settings</span></button>
+                        ${navigationButton('register', 'studio-admin-item')}
+                        <button type="button" class="studio-admin-item" data-studio-register-settings hidden>${navigationIcon('<use href="#i-settings"/>')}<span>Register Settings</span></button>
                     </div>
                 </details>
             </div>
             <details class="studio-navigation-group">
                 <summary>${navigationIcon('<use href="#i-work"/>')}<span>Operations</span>${chevron}</summary>
                 <div class="studio-admin-popover" aria-label="Operations">
-                    ${['clients', 'jobs', 'production', 'schedule'].map(view => navigationButton(view, null, 'studio-admin-item')).join('')}
+                    ${['clients', 'jobs', 'production', 'schedule'].map(view => navigationButton(view, 'studio-admin-item')).join('')}
                 </div>
             </details>
             ${navigationButton('media')}
         `;
 
-        const settings = tools.querySelector('[data-studio-registry-settings]');
+        const settings = tools.querySelector('[data-studio-register-settings]');
         Promise.resolve(window.studioSignedInUserReady || window.json?.('/api/auth/me')).then(payload => {
             settings.hidden = (payload?.user || payload)?.isAdministrator !== true || Boolean(window.StudioAccess?.pending());
         }).catch(() => {});
@@ -177,7 +177,7 @@
         }
 
         tools.addEventListener('click', async event => {
-            const button = event.target.closest('[data-studio-side],[data-studio-registry-settings]');
+            const button = event.target.closest('[data-studio-side],[data-studio-register-settings]');
             if (!button || button.hidden) return;
             const group = button.closest('.studio-navigation-group');
             if (group?.open) {
@@ -253,7 +253,7 @@
                 closeMenu();
             });
             panel.addEventListener('click', event => {
-                if (event.target.closest('[data-studio-side],[data-studio-registry-settings],[data-studio-report-view],[data-studio-admin-view]')) closeMenu();
+                if (event.target.closest('[data-studio-side],[data-studio-register-settings],[data-studio-report-view],[data-studio-admin-view]')) closeMenu();
             }, true);
             document.addEventListener('click', event => {
                 if (!toggle.contains(event.target) && !panel.contains(event.target)) closeMenu();
