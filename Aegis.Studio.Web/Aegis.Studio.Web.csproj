@@ -36,6 +36,7 @@
     <EmbeddedResource Include="Workers/WorkerSchema.sql" />
     <EmbeddedResource Include="Reminders/ClientReminders.sql" />
     <EmbeddedResource Include="Authentication/ComingSoon.html" />
+    <EmbeddedResource Include="wwwroot/studio-combined-logo.svg" LogicalName="Studio.Preview.Logo.svg" />
     <EmbeddedResource Include="Messaging/UnifiedMessagingSchema.sql" />
     <EmbeddedResource Include="Email/EmailAssociations.sql" />
     <EmbeddedResource Include="Email/SystemMessages.sql" />

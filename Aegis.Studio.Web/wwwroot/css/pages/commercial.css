@@ -85,19 +85,21 @@
 .booking-detail-form > footer { display:flex;align-items:center;gap:10px;flex-wrap:wrap; }
 .booking-detail-form > footer > small { flex:1;min-width:200px; }
 .booking-detail-form [role="alert"] { margin:0;font-size:12px; }
-.booking-promotion { border:1px solid var(--studio-grid-border,#dce4ec);border-radius:6px;margin:0 0 12px;padding:8px 10px;background:var(--catalog-header-surface,#f0f4f7);color:var(--theme-text,#172d4a); }
-.booking-promotion summary { cursor:pointer;font-weight:650; }
+.booking-promotion { border:1px solid var(--studio-grid-border,#dce4ec);border-radius:8px;margin:0 0 8px;padding:7px 10px;background:color-mix(in srgb,var(--studio-card-bg,#fff) 94%,#b88635);color:var(--theme-text,#172d4a); }
+.booking-promotion > summary { cursor:pointer;font-weight:650;line-height:1.45; }
 .booking-promotion-hint,.booking-promotion [role="status"] { margin:6px 0;color:var(--theme-muted,#667383);font-size:11px; }
 .booking-promotion [role="status"]:empty { display:none; }
-.booking-promotion-fields,.booking-promotion-media { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,166px),1fr));gap:8px;margin:8px 0; }
+.booking-promotion-fields,.booking-promotion-media { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,166px),1fr));gap:6px 8px;margin:7px 0; }
 .booking-promotion-wide { grid-column:1/-1; }
 .booking-detail-form .booking-promotion-featured { flex-direction:row;align-items:center; }
 .booking-promotion-asset { min-width:0;display:grid;align-content:start;gap:6px;padding:8px;border:1px solid var(--studio-grid-border,#dce4ec);border-radius:5px; }
 .booking-promotion-asset img { width:100%;max-height:80px;object-fit:contain;object-position:left; }
 .booking-promotion-asset button { justify-self:start; }
 .booking-promotion :is(input[type="file"],audio) { width:100%;min-width:0; }
-.booking-promotion-preview { margin-top:8px; }
-.booking-promotion-preview .booking-session-card { margin-top:6px;border:1px solid var(--studio-grid-border,#dce4ec);border-radius:5px;background:var(--studio-card-bg,#fff);overflow:hidden; }
+.booking-promotion-preview { margin:7px 0 0;border:1px solid var(--studio-grid-border,#dce4ec);border-radius:6px;background:var(--studio-card-bg,#fff); }
+.booking-promotion-preview > summary { cursor:pointer;padding:6px 8px;font-size:12px;font-weight:650; }
+.booking-promotion-preview > div { padding:0 6px 6px; }
+.booking-promotion-preview .booking-session-card {border:1px solid var(--studio-grid-border,#dce4ec);border-radius:5px;background:var(--studio-card-bg,#fff);overflow:hidden; }
 .booking-promotion-preview .booking-card-cover { display:block;width:100%;max-height:200px;object-fit:cover; }
 .booking-promotion-preview .booking-card-body { display:grid;gap:6px;padding:10px;overflow-wrap:anywhere; }
 .booking-promotion-preview .booking-card-body :is(h3,p,ul) { margin:0; }
@@ -348,7 +350,7 @@
 
 /* Approved service editor layout: flat form, three-column detail body. */
 .catalog-page .booking-catalog-workspace .booking-details:not([hidden]){padding:16px 16px 10px}
-.catalog-page .booking-detail-basic{margin:0 0 18px}
+.catalog-page .booking-detail-basic{margin:0 0 8px}
 .catalog-page .booking-detail-basic .booking-editor-basics{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(100px,.8fr) minmax(110px,auto);gap:10px;align-items:end}
 .catalog-page .booking-detail-basic .booking-online-indicator{display:flex;flex-direction:row;align-items:center;gap:7px;justify-content:flex-start;white-space:nowrap;padding:0 0 6px;font-size:11px}
 .catalog-page .booking-detail-basic .booking-online-indicator .booking-toggle{appearance:none;display:inline-block;position:relative;width:35px;height:20px;min-width:35px;min-height:20px;margin:0;border:0;border-radius:20px;background:#778399;cursor:pointer;vertical-align:middle}
@@ -408,7 +410,7 @@
 @media(max-width:1100px){.catalog-page .booking-detail-content{grid-template-columns:1fr}}
 
 /* Service editor: description/timing, routing/pricing, resources/locations. */
-.catalog-page .booking-detail-content.booking-detail-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"description timing" "routing pricing" "resources locations";gap:16px 18px;align-items:start}
+.catalog-page .booking-detail-content.booking-detail-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"description timing" "routing pricing" "resources locations";gap:9px 12px;align-items:start}
 .catalog-page .booking-detail-layout>.booking-detail-description{grid-area:description;min-width:0}
 .catalog-page .booking-detail-layout>.booking-section-timing{grid-area:timing}
 .catalog-page .booking-detail-layout>.booking-section-routing{grid-area:routing}
@@ -434,7 +436,7 @@
 .catalog-page .booking-detail-layout>.booking-section-pricing input{width:100%;min-width:0}
 .catalog-page .booking-detail-layout>.booking-section-timing label{grid-template-columns:minmax(0,1fr) 82px}
 .catalog-page .booking-detail-layout>.booking-section-routing select{width:100%;min-width:0}
-.catalog-page .booking-detail-layout>.booking-detail-description textarea{min-height:115px}
+.catalog-page .booking-detail-layout>.booking-detail-description textarea{min-height:84px}
 
 /* Services detail alignment: locations left, resources right, timing aligned with textarea. */
 .catalog-page .booking-detail-content.booking-detail-layout{grid-template-areas:"description timing" "routing pricing" "locations resources";}
@@ -814,22 +816,46 @@
   align-items:center;
 }
 
-/* Package components: compact collapsed disclosure, matching advanced permissions. */
+/* Product pricing and package components share compact collapsible rows. */
 .catalog-page .catalog-product-editor .commercial-form.commercial-product-form{
-  grid-template-rows:auto auto auto auto auto auto minmax(0,1fr);
+  grid-template-rows:repeat(9,auto) minmax(0,1fr);
+  overflow:auto;
 }
-.catalog-page .catalog-product-editor .commercial-product-form>.commercial-bundle-disclosure{
-  grid-column:1/-1;grid-row:6;display:block;min-height:0;height:auto;max-height:none;
+.catalog-page .catalog-product-editor .commercial-product-form>label:has(>[name="taxInclusive"]){
+  grid-column:1/span 5;grid-row:6;
+}
+.catalog-page .catalog-product-editor .commercial-product-form>label:has(>[name="discountEligible"]){
+  grid-column:6/span 4;grid-row:6;flex-direction:row;align-items:center;align-self:end;min-height:29px;
+}
+.catalog-page .catalog-product-editor .commercial-product-form>label>input[name="discountEligible"]{
+  width:14px;height:14px;flex:0 0 14px;margin:0;
+}
+.catalog-page .catalog-product-editor .commercial-product-form>label:has(>[name="tax"]){
+  grid-column:10/-1;grid-row:6;
+}
+.catalog-page .catalog-product-editor .commercial-product-form>label:has(>[name="thumbnailUrl"]){
+  grid-column:1/-1;grid-row:7;
+}
+.catalog-page .catalog-product-editor .commercial-product-form>:is(.catalog-product-price-preview,.commercial-bundle-disclosure){
+  grid-column:1/-1;display:block;min-height:0;height:auto;max-height:none;
   margin:0;padding:0;border:1px solid var(--studio-grid-border,#dce4ec);
   border-radius:7px;overflow:visible;align-self:start;background:transparent;
 }
-.catalog-page .catalog-product-editor .commercial-product-form>.commercial-bundle-disclosure>summary{
-  cursor:pointer;display:list-item;padding:7px 10px;font-size:12px;font-weight:600;
+.catalog-page .catalog-product-editor .commercial-product-form>.catalog-product-price-preview{
+  grid-row:8;background:color-mix(in srgb,var(--studio-card-bg,#fff) 94%,#b88635);
+}
+.catalog-page .catalog-product-editor .commercial-product-form>.commercial-bundle-disclosure{grid-row:9}
+.catalog-page .catalog-product-editor .commercial-product-form>:is(.catalog-product-price-preview,.commercial-bundle-disclosure)>summary{
+  cursor:pointer;display:list-item;padding:6px 9px;font-size:12px;font-weight:600;
   line-height:16px;list-style-position:inside;
 }
+.catalog-page .catalog-product-price-preview [data-product-price-preview]{
+  border-top:1px solid var(--studio-grid-border,#dce4ec);padding:7px 9px;font-size:12px;
+}
+.catalog-page .catalog-product-price-preview .studio-payment-summary{margin:0 0 7px}
 .catalog-page .catalog-product-editor .commercial-product-form>.commercial-bundle-disclosure:not([open])>.commercial-bundle-items{display:none}
 .catalog-page .catalog-product-editor .commercial-product-form>.commercial-bundle-disclosure>.commercial-bundle-items{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px;
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,146px),1fr));gap:4px 8px;
   padding:7px 10px 10px;border-top:1px solid var(--studio-grid-border,#dce4ec);
   max-height:180px;overflow-y:auto;
 }
@@ -889,9 +915,6 @@
 }
 .catalog-page .catalog-product-editor .commercial-product-form>.commercial-bundle-disclosure>.commercial-bundle-items{
   max-height:none;height:auto;overflow:visible;
-}
-.catalog-page .catalog-product-editor .commercial-form.commercial-product-form:has(>.commercial-bundle-disclosure[open]){
-  overflow-y:auto;overflow-x:hidden;align-content:start;
 }
 /* Services detail outline matches the Product detail's restrained 1px border. */
 .catalog-page .booking-sessions .booking-catalog-workspace>.booking-details:not([hidden]),

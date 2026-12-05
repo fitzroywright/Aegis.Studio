@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Common.Security.Hosting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 
@@ -8,6 +9,15 @@ internal static class StudioPreviewAccess
 {
     internal const string ComingSoonPath = "/coming-soon";
     private static readonly object RetiredSession = new();
+    private static readonly Lazy<string> PageHtml = new(() =>
+    {
+        var assembly = typeof(StudioPreviewAccess).Assembly;
+        using var template = new StreamReader(assembly.GetManifestResourceStream("Aegis.Studio.Web.Authentication.ComingSoon.html")!);
+        using var logo = assembly.GetManifestResourceStream("Studio.Preview.Logo.svg")!;
+        using var bytes = new MemoryStream();
+        logo.CopyTo(bytes);
+        return template.ReadToEnd().Replace("{{studio-logo}}", Convert.ToBase64String(bytes.ToArray()), StringComparison.Ordinal);
+    });
 
     internal static bool IsRetiredLogin(string? login)
     {
@@ -54,7 +64,14 @@ internal static class StudioPreviewAccess
     internal static IResult Page(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
-        return Results.Stream(typeof(StudioPreviewAccess).Assembly.GetManifestResourceStream(
-            "Aegis.Studio.Web.Authentication.ComingSoon.html")!, "text/html; charset=utf-8");
+        return Results.Content(PageHtml.Value, "text/html; charset=utf-8");
+    }
+
+    internal static async Task<IResult> LogoutAsync(HttpContext context)
+    {
+        if (!BrowserMutationPolicy.IsAllowed(context.Request)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        context.Response.Headers.CacheControl = "no-store";
+        await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        return Results.Redirect("/login");
     }
 }

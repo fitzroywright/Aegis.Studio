@@ -190,10 +190,11 @@ window.StudioBookingSessions=(()=>{
             promo??={};
             return `<details class="booking-promotion" data-promotion ${state.promotionOpen?'open':''}><summary>Advertising &amp; Promotion</summary>
               <p class="booking-promotion-status" role="status" data-promotion-status></p>
+              <details class="booking-promotion-preview" data-promotion-preview ${state.previewOpen?'open':''}><summary>Customer advertisement preview</summary><div data-promotion-card></div></details>
               <div class="booking-promotion-fields">
                 <label class="booking-promotion-wide">Promotional headline<input name="promotionHeadline" maxlength="160" value="${esc(promo.headline||'')}"></label>
-                <label class="booking-promotion-wide">Marketing description<textarea name="promotionDescription" rows="2" maxlength="2000">${esc(promo.description||'')}</textarea></label>
-                <label class="booking-promotion-wide">Package inclusions (one per line)<textarea name="promotionInclusions" rows="2" maxlength="3219">${esc(promo.inclusions?.join('\n')||'')}</textarea></label>
+                <label>Marketing description<textarea name="promotionDescription" rows="2" maxlength="2000">${esc(promo.description||'')}</textarea></label>
+                <label>Package inclusions (one per line)<textarea name="promotionInclusions" rows="2" maxlength="3219">${esc(promo.inclusions?.join('\n')||'')}</textarea></label>
                 <label>Promotional price (JMD)<input name="promotionPrice" type="number" min="0" step=".01" value="${promo.priceMinor==null?'':promo.priceMinor/100}"></label>
                 <label>Display order<input name="promotionOrder" type="number" min="0" max="10000" step="1" value="${promo.displayOrder??''}"></label>
                 <label>Starts (Jamaica time)<input name="promotionStart" type="datetime-local" step="1" value="${esc(dateDisplay(promo.startsAt))}"></label>
@@ -205,7 +206,6 @@ window.StudioBookingSessions=(()=>{
               <div class="booking-promotion-media" data-promotion-media></div>
               <label>Audio transcript<textarea name="promotionTranscript" rows="2" maxlength="5000">${esc(promo.audioTranscript||'')}</textarea></label>
               <p role="status" data-promotion-upload-status></p>
-              <details class="booking-promotion-preview" data-promotion-preview ${state.previewOpen?'open':''}><summary>Customer advertisement preview</summary><div data-promotion-card></div></details>
             </details>`;
         }
         function readPromotion(form, existing){

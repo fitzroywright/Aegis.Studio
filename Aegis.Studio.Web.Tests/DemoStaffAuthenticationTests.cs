@@ -257,6 +257,9 @@ public sealed class DemoStaffAuthenticationTests
             Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/protected")).StatusCode);
             string html = await client.GetStringAsync("/coming-soon");
             Assert.Contains("slide-print",html);
+            Assert.Contains("src=\"data:image/svg+xml;base64,", html);
+            Assert.DoesNotContain("{{studio-logo}}", html);
+            Assert.Contains("method=\"post\"><button type=\"submit\">Log out</button>", html);
             Assert.DoesNotContain("href=",html);
             Assert.DoesNotContain("/api/",html);
             Assert.DoesNotContain("private.test-operator",html);
@@ -279,6 +282,20 @@ public sealed class DemoStaffAuthenticationTests
             Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
             Assert.Contains("\"isAdministrator\":true", await approved.Content.ReadAsStringAsync());
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/protected")).StatusCode);
+
+            using var crossSite = new HttpRequestMessage(HttpMethod.Post, "/coming-soon");
+            crossSite.Headers.Add("Sec-Fetch-Site", "cross-site");
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(crossSite)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/protected")).StatusCode);
+
+            using var logout = new HttpRequestMessage(HttpMethod.Post, "/coming-soon");
+            logout.Headers.Add("Origin", address.GetLeftPart(UriPartial.Authority));
+            logout.Headers.Add("Sec-Fetch-Site", "same-origin");
+            using var loggedOut = await client.SendAsync(logout);
+            Assert.Equal(HttpStatusCode.Found, loggedOut.StatusCode);
+            Assert.Equal("/login", loggedOut.Headers.Location?.OriginalString);
+            Assert.Empty(jar.GetCookies(address));
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/protected")).StatusCode);
         }
         finally { await app.StopAsync(); }
     }

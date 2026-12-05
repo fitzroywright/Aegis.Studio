@@ -81,6 +81,7 @@ public static class AuthenticationEndpoints
             return Results.Ok(new { signedOut = true });
         }).RequireAuthorization();
         app.MapGet(StudioPreviewAccess.ComingSoonPath, StudioPreviewAccess.Page).AllowAnonymous();
+        app.MapPost(StudioPreviewAccess.ComingSoonPath, (Delegate)StudioPreviewAccess.LogoutAsync).AllowAnonymous();
         app.MapDemoStaffAccounts(mock, provider, privateAdministrator);
         app.MapCommonAccountAdministration("/api/admin/security/accounts", AccountPopulation.Staff,
             new Dictionary<AuthenticationProviderKind, string>

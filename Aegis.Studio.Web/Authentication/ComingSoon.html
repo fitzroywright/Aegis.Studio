@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'self'">
+<meta name="referrer" content="same-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Aegis Studio | Coming Soon</title>
 <style>
@@ -33,8 +34,12 @@ main{min-height:100svh;display:grid;grid-template-rows:minmax(620px,1fr) auto}
 }
 .hero::after{content:"";position:absolute;inset:0 47% 0 0;z-index:-1;background:radial-gradient(ellipse at 0 85%,#22263b,var(--night) 71%);pointer-events:none}
 .copy{grid-column:1;grid-row:1;min-width:0;padding:52px 30px 68px clamp(45px,7vw,108px);display:flex;flex-direction:column;justify-content:space-between}
-.brand{display:flex;align-items:center;gap:14px}.brand-mark{width:41px;height:41px;border:1px solid #e5b569a0;border-radius:50%;display:grid;place-items:center;color:var(--gold);font:24px Georgia,serif}
-.brand-name{font:700 12px Arial,sans-serif;letter-spacing:.26em;white-space:nowrap}.brand-name em{font:italic 27px Georgia,serif;letter-spacing:0;margin-left:5px}
+.brand-bar{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{display:block;width:clamp(134px,16vw,206px);height:auto}
+.logout{margin:0}
+.logout button{border:1px solid #e5b56988;border-radius:6px;background:#111522d9;color:var(--cream);padding:8px 13px;font:600 13px/1.3 Arial,sans-serif;white-space:nowrap;cursor:pointer}
+.logout button:hover{background:#332b24;border-color:var(--gold)}
+.logout button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .message{margin-top:76px}.eyebrow{margin:0 0 23px;display:flex;align-items:center;gap:12px;color:var(--gold);font:700 11px Arial,sans-serif;letter-spacing:.27em;text-transform:uppercase}.eyebrow::before{content:"";width:33px;height:1px;background:var(--gold)}
 h1{font:400 clamp(60px,6.8vw,108px)/.98 Georgia,serif;letter-spacing:-.062em;margin:0}.line{display:block;white-space:nowrap}h1 em{color:#e9bc7a;font-weight:400}
 .lede{margin:28px 0 0;max-width:390px;color:var(--linen);font:400 17px/1.65 Arial,sans-serif}
@@ -50,7 +55,10 @@ h1{font:400 clamp(60px,6.8vw,108px)/.98 Georgia,serif;letter-spacing:-.062em;mar
       <div class="scene" aria-hidden="true"><div class="clear-desk"></div><div class="print"></div><div class="print"></div><div class="print"></div><div class="print"></div><div class="print"></div></div>
     </div>
     <div class="copy">
-      <div class="brand" aria-label="Aegis Studio"><span class="brand-mark" aria-hidden="true">A</span><span class="brand-name">AEGIS <em>Studio</em></span></div>
+      <div class="brand-bar">
+        <img class="brand" src="data:image/svg+xml;base64,{{studio-logo}}" alt="Studio">
+        <form class="logout" method="post"><button type="submit">Log out</button></form>
+      </div>
       <div class="message">
         <p class="eyebrow">Coming soon</p>
         <h1 id="headline"><span class="line">A more creative</span><span class="line"><em>way to work.</em></span></h1>
