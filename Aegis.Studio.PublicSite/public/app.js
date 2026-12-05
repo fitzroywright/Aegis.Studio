@@ -55,6 +55,8 @@ function showAuth(user) {
   showPage();
   $('sign-out').hidden=Boolean(user?.staffPreview);
   $('demo-checkout').hidden=true;
+  $('gallery-store').hidden=true;
+  if($('gallery-buy-dialog')?.open)$('gallery-buy-dialog').close();
   $('load-more-photos').hidden=true;
   $('client-gallery-picker').hidden=true;
   $('retry-gallery-list').hidden=true;
@@ -86,7 +88,7 @@ async function openGallery(reference) {
   status.textContent='Loading your photographs…';
   grid.replaceChildren();
   state.selected.clear();
-  for(const id of ['gallery-cover','gallery-navigation','gallery-empty','demo-checkout','submit-selections','load-more-photos'])
+  for(const id of ['gallery-cover','gallery-navigation','gallery-empty','demo-checkout','gallery-store','submit-selections','load-more-photos'])
     $(id).hidden=true;
 
   try{
@@ -124,6 +126,14 @@ async function openGallery(reference) {
     status.textContent=activity.join(' · ');
     const addToCart=page.demoCheckout?configureDemoCheckout(reference,page.demoCheckout,current):null;
     const records=[];
+    let addBuyAction=null;
+    if(page.galleryCommerce && !user.staffPreview && window.StudioGalleryCommerce){
+      void window.StudioGalleryCommerce.mount({reference,request:api,current}).then(decorate=>{
+        if(!current()||!decorate)return;
+        addBuyAction=decorate;
+        records.forEach(addBuyAction);
+      }).catch(()=>{ /* Viewing remains available while the optional store is offline. */ });
+    }
     const collections=new Set(page.collections||[]);
     const collection=$('gallery-collection'), favouriteToggle=$('gallery-favourites'), empty=$('gallery-empty');
     const photo=$('gallery-viewer-photo'), fav=$('gallery-viewer-favourite'), zoom=$('gallery-viewer-zoom');
@@ -219,6 +229,7 @@ async function openGallery(reference) {
             card.append(label);
           }
         }
+        addBuyAction?.(record);
         records.push(record);
         grid.append(card);
       }

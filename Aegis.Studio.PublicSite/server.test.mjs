@@ -579,3 +579,101 @@ test('demo-only gallery preview cannot be promoted to a customer publication',as
  assert.equal((await post(api,{...metadata,previewOnly:false})).status,409);
  assert.equal((await post(api+'/'+id+'/publish',{})).status,409);
 });
+
+test('gallery commerce signs the verified client cart and authorizes every file in a paid ZIP',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'studio-purchase-test-'));
+ const dbPath=join(directory,'intake.sqlite'), secret=randomBytes(32).toString('hex');
+ const gallery='11111111-1111-4111-8111-111111111111', client='22222222-2222-4222-8222-222222222222';
+ const first='33333333-3333-4333-8333-333333333333', second='55555555-5555-4555-8555-555555555555';
+ const order='66666666-6666-4666-8666-666666666666', otherId='44444444-4444-4444-8444-444444444444';
+ let paid=false, uploaded, seen=[];
+ const upstream=createHttpServer(async(req,res)=>{
+  const chunks=[];
+  for await(const chunk of req)chunks.push(chunk);
+  const bytes=Buffer.concat(chunks);
+  const signature=sign(secret,req.method,req.url,req.headers['x-studio-timestamp'],req.headers['x-studio-nonce'],bytes);
+  if(req.headers['x-studio-client']!=='gallery-test'||req.headers['x-studio-signature']!==signature){
+   res.writeHead(401).end();return;
+  }
+  if(req.url.startsWith('/api/public/v1/gallery-downloads/')){
+   res.writeHead(403,{'Content-Type':'application/json'}).end('{}');return;
+  }
+  const path=new URL(req.url,'http://localhost');
+  if(!path.pathname.startsWith('/api/public/v1/gallery-commerce/'+gallery+'/'+client)){
+   res.writeHead(404).end();return;
+  }
+  seen.push(path.pathname+path.search);
+  let status=200,data={enabled:true,products:[],eligibleVersions:[first,second],orders:[]};
+  if(req.method==='POST'){
+   uploaded=JSON.parse(bytes);
+   data={id:order,status:'Open'};
+  }
+  if(path.pathname.endsWith('/downloads')){
+   const version=path.searchParams.get('version');
+   data={versions:version?[first,second].filter(id=>id===version):[first,second]};
+   status=paid?200:403;
+  }
+  res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(data));
+ });
+ await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>upstream.close(resolve)));
+ const origin=await fixture(t,{INTAKE_DB_PATH:dbPath,STUDIO_GALLERY_API_ORIGIN:'http://127.0.0.1:'+upstream.address().port,
+  STUDIO_GALLERY_API_CLIENT:'gallery-test',STUDIO_GALLERY_API_SECRET:secret,STUDIO_GALLERY_COMMERCE_ENABLED:'true',
+  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'publisher',secret,scopes:['gallery:publish']}])});
+ const store=new IntakeStore(dbPath);
+ t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
+ const signIn=(subject,id)=>{
+  const proof=store.createClientLinkChallenge(id);
+  store.redeemClientLinkChallenge(proof.code,'google',subject);
+  const token=randomBytes(32).toString('hex');
+  store.db.prepare('INSERT INTO client_auth_sessions VALUES(?,?,?,?,?,?)')
+   .run(createHash('sha256').update(token).digest('hex'),'google',subject,'Test client','verified@example.invalid',Date.now()+60000);
+  return {Cookie:'bryans_client_session='+token};
+ };
+ const owner=signIn('gallery-owner',client),other=signIn('different-customer',otherId);
+ const headers={Authorization:'Bearer '+secret,'Content-Type':'application/json'};
+ const galleries=origin+'/api/v1/galleries',publication=galleries+'/'+gallery;
+ assert.equal((await fetch(galleries,{method:'POST',headers,body:JSON.stringify({id:gallery,clientId:client,title:'Gallery commerce test',
+  items:[{versionId:first,fileName:'portrait.jpg'},{versionId:second,fileName:'family.jpg'}]})})).status,200);
+ const photo=Buffer.from([255,216,255,217]);
+ for(const version of [first,second])
+  assert.equal((await fetch(publication+'/media/'+version,{method:'PUT',headers:{...headers,'Content-Type':'image/jpeg'},body:photo})).status,200);
+ assert.equal((await fetch(publication+'/publish',{method:'POST',headers,body:'{}'})).status,200);
+
+ const shop=origin+'/api/galleries/'+gallery+'/store';
+ assert.equal((await fetch(shop)).status,401);
+ assert.equal((await fetch(shop,{headers:other})).status,404);
+ assert.equal(seen.length,0);
+ const checkout=await fetch(shop+'/orders',{method:'POST',headers:{...owner,Origin:origin,'Content-Type':'application/json'},
+  body:JSON.stringify({id:order,email:'forged@example.invalid',lines:[{versionId:first,productId:order,quantity:1}]})});
+ assert.equal(checkout.status,200);
+ assert.equal(uploaded.email,'verified@example.invalid');
+ const download=shop+'/orders/'+order+'/download';
+ assert.equal((await fetch(download,{headers:owner})).status,403);
+ paid=true;
+ const single=await fetch(download+'?version='+first,{headers:owner});
+ assert.equal(single.status,200);
+ assert.deepEqual(Buffer.from(await single.arrayBuffer()),photo);
+ const archive=await fetch(download,{headers:owner});
+ assert.equal(archive.status,200);
+ assert.equal(archive.headers.get('content-type'),'application/zip');
+ const zipped=Buffer.from(await archive.arrayBuffer());
+ assert.ok(zipped.includes(Buffer.from('Photograph-1.jpg'))&&zipped.includes(Buffer.from('Photograph-2.jpg')));
+ assert.ok(seen.includes('/api/public/v1/gallery-commerce/'+gallery+'/'+client+'/orders/'+order+'/downloads?version='+first));
+ assert.ok(seen.includes('/api/public/v1/gallery-commerce/'+gallery+'/'+client+'/orders/'+order+'/downloads?version='+second));
+ assert.equal((await fetch(download+'?version='+otherId,{headers:owner})).status,404);
+ assert.equal((await fetch(download,{headers:other})).status,404);
+ const returned=await fetch(origin+'/gallery-payment-return/'+gallery+'?status=success&transaction_id=untrusted',{redirect:'manual'});
+ assert.equal(returned.status,303);
+ assert.equal(returned.headers.get('location'),'/?gallery='+gallery+'&paymentReturn=1#galleries');
+ assert.equal((await fetch(publication+'/revoke',{method:'POST',headers,body:'{}'})).status,200);
+ assert.equal((await fetch(download,{headers:owner})).status,404);
+});
+
+test('gallery sandbox commerce cannot start in a production Public Site',()=>{
+ assert.throws(()=>createServer({SESSION_SECRET:'test-only-session-secret-at-least-32-chars',
+  NODE_ENV:'production',PUBLIC_ALLOWED_HOSTS:'web.bryanstudiosltd.com,api.bryanstudiosltd.com',
+  STUDIO_GALLERY_API_ORIGIN:'https://studio.example.test',STUDIO_GALLERY_API_CLIENT:'sandbox',
+  STUDIO_GALLERY_API_SECRET:'test-only-checkout-secret-at-least-32-chars',
+  STUDIO_GALLERY_COMMERCE_ENABLED:'true'}),/isolated site/);
+});

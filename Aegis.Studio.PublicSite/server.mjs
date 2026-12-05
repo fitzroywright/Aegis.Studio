@@ -2,8 +2,8 @@ import { createIntakeApi } from './intake-api.mjs';
 import { galleryIsAvailable } from './intake-store.mjs';
 import { ClientAuthentication } from './client-auth.mjs';
 import http from 'node:http';
-import archiver from 'archiver';
-import { once } from 'node:events';
+import { sendGalleryArchive } from './gallery-delivery.mjs';
+import { serveGalleryCommerce } from './gallery-commerce.mjs';
 import { pipeline } from 'node:stream/promises';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -66,6 +66,10 @@ export function createServer(env = process.env) {
   const gallerySecret = env.STUDIO_GALLERY_API_SECRET || '';
   if (galleryApi && (!/^[A-Za-z0-9_-]{1,100}$/.test(galleryIntegration) || gallerySecret.length < 32))
     throw new Error('Configure a scoped Studio gallery credential with a secret of at least 32 characters.');
+
+  const galleryCommerce = env.STUDIO_GALLERY_COMMERCE_ENABLED === 'true';
+  if (galleryCommerce && (!galleryApi || env.NODE_ENV === 'production'))
+    throw new Error('Gallery sandbox commerce requires an isolated site and a scoped Studio gallery connection.');
 
   const mockGallery = env.STUDIO_MOCK_GALLERY_PUBLICATION?.toLowerCase();
   if (mockGallery && (env.NODE_ENV === 'production' || !galleryApi || !/^[0-9a-f-]{36}$/.test(mockGallery)))
@@ -182,7 +186,7 @@ export function createServer(env = process.env) {
         }
       }
       if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); res.end(await readFile(new URL('index.html', ROOT))); return; }
-      if (req.method === 'GET' && ['/styles.css', '/app.js', '/roster-editor.js', '/booking-session-card.js', '/workday-web.js', '/quotation.js'].includes(url.pathname)) {
+      if (req.method === 'GET' && ['/styles.css', '/app.js', '/roster-editor.js', '/booking-session-card.js', '/gallery-commerce.js', '/workday-web.js', '/quotation.js'].includes(url.pathname)) {
         const type = url.pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=300' }); res.end(await readFile(new URL(url.pathname.slice(1), ROOT))); return;
       }
@@ -218,6 +222,10 @@ export function createServer(env = process.env) {
       if(req.method==='POST'&&url.pathname==='/api/logout'){
         clientAuth.logout(req,res);return;
       }
+      const paymentReturn = url.pathname.match(/^\/gallery-payment-return\/([0-9a-f-]{36})$/i);
+      if(galleryCommerce && req.method==='GET' && paymentReturn){
+        res.writeHead(303,{'Location':'/?gallery='+paymentReturn[1]+'&paymentReturn=1#galleries','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).end();return;
+      }
       const galleryPath=staffPath ? '/api/galleries/'+staffPath[1]+staffPath[2].slice(3) : url.pathname;
       const galleryPage = galleryPath.match(/^\/api\/galleries\/([0-9a-f-]{36})$/i);
       const galleryItem = galleryPath.match(/^\/api\/galleries\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/(preview|thumbnail|download)$/i);
@@ -225,8 +233,9 @@ export function createServer(env = process.env) {
       const selection = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/selections\/([0-9a-f-]{36})$/i);
       const submit = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/selections\/submit$/i);
       const checkout = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})\/checkout(?:\/([0-9a-f-]{36}))?$/i);
-      if(galleryPage||galleryItem||archiveDownload||selection||submit||checkout){
-        const galleryId=(galleryPage||galleryItem||archiveDownload||selection||submit||checkout)[1];
+      const shop = url.pathname.match(/^\/api\/galleries\/([0-9a-f-]{36})(\/store(?:\/orders(?:\/([0-9a-f-]{36})(?:\/(payment|reconcile|download))?)?)?)$/i);
+      if(galleryPage||galleryItem||archiveDownload||selection||submit||checkout||shop){
+        const galleryId=(galleryPage||galleryItem||archiveDownload||selection||submit||checkout||shop)[1];
         let gallery;
         if(staffPath){
           const session=String(req.headers.cookie||'').match(/(?:^|; *)StudioStaffGallery=([0-9a-f]{64})(?:;|$)/)?.[1];
@@ -244,6 +253,25 @@ export function createServer(env = process.env) {
         }
         const isDemo = !staffPath && galleryId === mockGallery;
         const mockPath = '/api/public/v1/mock-gallery/' + galleryId + '/' + user?.clientId;
+        function currentGallery(version, requireLegacyDownloads = false){
+          if(clientAuth.current(req)?.clientId!==user?.clientId)return false;
+          const row=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
+          if(!row||row.client_id!==user?.clientId)return false;
+          const available=JSON.parse(row.payload);
+          return galleryIsAvailable(available)&&(!requireLegacyDownloads||available.presentation?.downloadsAllowed!==false)&&
+            (!version||available.items.some(item=>item.versionId===version));
+        }
+        async function openOriginal(version){
+          const original=await intake.mediaStorage.get(galleryId,version,'original')??
+            intake.store.db.prepare('SELECT content,type FROM media WHERE gallery_id=? AND id=?').get(galleryId,version);
+          return original?.stream||original?.content?.length ? original : null;
+        }
+        if(shop){
+          if(!galleryCommerce||isDemo||staffPath){json(res,404,{message:'Gallery store unavailable.'});return;}
+          await serveGalleryCommerce({req,res,url,route:shop.slice(2),publication:galleryId,user,
+            eligible:currentGallery,openPhoto:openOriginal,studio:studioGalleryRequest,readBody,json});
+          return;
+        }
         if(checkout){
           if(!isDemo){json(res,404,{message:'Checkout is unavailable.'});return;}
           if(!['GET','POST'].includes(req.method)){json(res,405,{message:'Method not allowed.'});return;}
@@ -281,49 +309,23 @@ export function createServer(env = process.env) {
             coverPosition:settings.coverPosition??'center',photoCount:ordered.length,
             collections:settings.collectionOrder??[...new Set(ordered.map(item=>item.collection).filter(Boolean))],
             expiresAt:gallery.expiresAt??null,finalDeliveryAvailable, ...(isDemo ? {demoCheckout} : {}),
+            ...(galleryCommerce && !staffPath && !isDemo ? {galleryCommerce:true} : {}),
             items:items.map(({versionId,fileName,collection})=>({versionId,fileName,collection:collection??null,selected:selected.has(versionId)})),
             ...(hasPage && after === null ? {selectedVersions:[...selected]} : {}),nextCursor});return;
         }
         if(archiveDownload&&req.method==='GET'){
-          const permitted=()=>{
-            const row=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
-            if(row?.client_id!==user.clientId||clientAuth.current(req)?.clientId!==user.clientId)return false;
-            const current=JSON.parse(row.payload);
-            return galleryIsAvailable(current)&&current.presentation?.downloadsAllowed!==false;
-          };
-          if(isDemo||gallery.presentation?.downloadsAllowed===false||!await authorizeDownload(galleryId,user.clientId)||!permitted()){
+          if(isDemo||gallery.presentation?.downloadsAllowed===false||!await authorizeDownload(galleryId,user.clientId)||!currentGallery(undefined,true)){
             json(res,403,{code:'gallery_download_unavailable',message:'This gallery is not available for download.'});return;
           }
-          const archive=archiver('zip',{store:true});
-          const downloadClosed=new AbortController();
-          res.once('close',()=>downloadClosed.abort());
-          res.writeHead(200,{'Content-Type':'application/zip','Cache-Control':'private, no-store',
-            'X-Content-Type-Options':'nosniff','Content-Disposition':'attachment; filename="Studio-Gallery.zip"'});
-          const transfer=pipeline(archive,res);
-          // Observe early disconnects while a source photograph is being opened.
-          transfer.catch(()=>{});
-          try{
-            for(const [index,item] of gallery.items.entries()){
-              if(res.destroyed||!permitted()||!await authorizeDownload(galleryId,user.clientId,item.versionId))
-                throw new Error('Gallery access changed during download.');
-              const original=await intake.mediaStorage.get(galleryId,item.versionId,'original')??
-                intake.store.db.prepare('SELECT content,type FROM media WHERE gallery_id=? AND id=?').get(galleryId,item.versionId);
-              if(!original?.stream&&!original?.content?.length)throw new Error('A gallery original was unavailable.');
-              if(res.destroyed||!permitted()){
-                original.stream?.destroy();
-                throw new Error('Gallery access changed during download.');
-              }
-              const extension={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[original.type]||'photo';
-              const saved=once(archive,'entry',{signal:AbortSignal.any([AbortSignal.timeout(120000),downloadClosed.signal])});
-              archive.append(original.stream??Buffer.from(original.content),{name:`Photograph-${index+1}.${extension}`});
-              await saved;
+          await sendGalleryArchive(res,gallery.items.map(item=>item.versionId),'Studio-Gallery.zip',async version=>{
+            if(!currentGallery(version,true)||!await authorizeDownload(galleryId,user.clientId,version))return null;
+            const original=await openOriginal(version);
+            if(!currentGallery(version,true)){
+              original?.stream?.destroy();
+              return null;
             }
-            await archive.finalize();
-            await transfer;
-          }catch(error){
-            archive.destroy(error);
-            await transfer.catch(()=>{});
-          }
+            return original;
+          });
           return;
         }
         if(galleryItem&&req.method==='GET'){

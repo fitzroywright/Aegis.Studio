@@ -116,6 +116,35 @@
                 <p id="gallery-viewer-status" role="status"></p>
               </footer>
             </dialog>
+            <section id="gallery-store" hidden aria-labelledby="gallery-store-title">
+              <h3 id="gallery-store-title">Gallery store</h3>
+              <div id="gallery-store-cart-panel" hidden>
+                <h4>Your cart</h4>
+                <ul id="gallery-store-cart"></ul>
+                <form id="gallery-store-delivery" hidden>
+                  <label>Receive prints<select name="method"><option value="Pickup">Pick up at a studio</option><option value="Delivery">Delivery</option></select></label>
+                  <label>Contact name<input name="contactName" autocomplete="name" maxlength="120" required></label>
+                  <label>Pickup studio<select name="pickup"><option>Kings Plaza</option><option>East Queen Street</option></select></label>
+                  <label hidden>Delivery address<textarea name="destination" rows="2" maxlength="500" autocomplete="street-address" disabled></textarea></label>
+                  <label>Telephone<input name="telephone" type="tel" autocomplete="tel" maxlength="50"></label>
+                </form>
+                <form id="gallery-store-cart-form"><button type="submit" class="button">Review cart</button></form>
+              </div>
+              <div id="gallery-store-review" hidden></div>
+              <p id="gallery-store-status" role="status"></p>
+              <section id="gallery-store-orders" hidden></section>
+            </section>
+            <dialog id="gallery-buy-dialog" aria-labelledby="gallery-buy-title">
+              <h3 id="gallery-buy-title">Buy photograph</h3>
+              <form>
+                <label>Product<select name="product" required></select></label>
+                <label hidden>Print size<select name="size" disabled></select></label>
+                <label hidden>Finish<select name="finish" disabled></select></label>
+                <label hidden>Quantity<input name="quantity" type="number" min="1" max="100" value="1" disabled></label>
+                <button type="submit" class="button">Add to cart</button>
+                <button id="gallery-buy-cancel" type="button">Cancel</button>
+              </form>
+            </dialog>
             <section id="demo-checkout" hidden aria-labelledby="demo-checkout-title">
               <h3 id="demo-checkout-title">Demo checkout</h3>
               <p>Simulated payment for sample photographs. No money is collected.</p>

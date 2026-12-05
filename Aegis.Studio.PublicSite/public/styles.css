@@ -198,10 +198,11 @@ textarea { resize: vertical; }
 }
 .private-gallery-open img { display:block; width:100%; height:auto; }
 .private-gallery-missing { min-height:125px; color:var(--muted); }
-.private-gallery-favourite {
+.private-gallery-favourite,.private-gallery-buy {
   position:absolute; right:8px; bottom:8px; border:1px solid rgb(255 255 255 / 65%);
   background:rgb(37 28 23 / 80%); color:#fff9ed; padding:7px 10px; font-size:.75rem;
 }
+.private-gallery-buy { left:8px; right:auto; }
 .private-gallery-favourite[aria-pressed="true"] { background:#f5ecdc; color:#4b3322; border-color:#f5ecdc; }
 .proof .purchase-photo { display:flex; align-items:center; gap:8px; padding:10px 8px; }
 .proof .purchase-photo input { width:auto; margin:0; }
@@ -209,6 +210,7 @@ textarea { resize: vertical; }
 .gallery-empty { text-align:center; padding:40px 8px; }
 #load-more-photos:not([hidden]) { display:block; margin:22px auto 0; }
 .private-gallery-page #demo-checkout,
+.private-gallery-page #gallery-store,
 .private-gallery-page #signed-in>.gallery-actions { width:min(100% - 36px,900px); margin:0 auto 48px; justify-content:center; }
 #gallery-viewer {
   width:min(100vw - 24px,1400px); max-width:none; max-height:94dvh; box-sizing:border-box;
@@ -241,9 +243,18 @@ textarea { resize: vertical; }
   #gallery-viewer { width:100%; max-height:96dvh; }
   .private-gallery-viewer-frame { height:60dvh; }
 }
-#demo-checkout { margin-top: 20px; padding: 16px; border: 1px solid var(--line); background: var(--panel); }
+:is(#demo-checkout,#gallery-store) { margin-top: 20px; padding: 16px; border: 1px solid var(--line); background: var(--panel); }
 #demo-checkout form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 #demo-checkout form label { flex: 1 1 200px; }
+#gallery-store-cart { list-style:none; margin:0 0 16px; padding:0; }
+#gallery-store-cart li,.gallery-store-order { padding:10px 0; border-bottom:1px solid var(--line); }
+#gallery-store :is(button.text-button,a.text-button) { margin:0 12px 0 0; }
+#gallery-store-cart li button { margin-inline-start:12px; }
+#gallery-store-delivery { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:4px 14px; }
+#gallery-store-orders { margin-top:24px; }
+.gallery-store-order p { margin:4px 0; }
+#gallery-buy-dialog { width:min(100% - 32px,440px); color:var(--ink); background:var(--panel); border:1px solid var(--line); padding:24px; }
+#gallery-buy-dialog::backdrop { background:rgb(17 14 12 / 70%); }
 #demo-order-totals { flex: 1 0 100%; display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 0; }
 #demo-order-totals dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .booking-section { row-gap:clamp(20px,4vw,42px); }
