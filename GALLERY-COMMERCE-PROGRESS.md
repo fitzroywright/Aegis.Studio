@@ -1,30 +1,44 @@
 # Gallery commerce checkpoint
 
-## Worktree and window
+## Worktree
 
 - Branch `feature/gallery-commerce`, based on GitHub `main` at `4511db7d2444f88cea4ef9f7bbb392c757329aaf`.
-- Work window began on 2026-12-05 at 08:40:58 UTC and closed at 11:40:58 UTC. The next recorded checkpoint check was at 12:27 UTC.
-- `4da06185` commits the interchangeable gateway contract, WiPay Jamaica sandbox adapter, and nine passing focused tests.
-- No deployment, main push, live processing, or production payment was performed.
+- Initial work window ran on 2026-12-05 from 08:40:58 to 11:40:58 UTC. Resumed at 12:29:37 UTC and completed local verification in the resumed window.
+- `4da06185` adds the payment gateway contract and Jamaica sandbox adapter. `80dee7b0` connects the existing private gallery to checkout and authorized downloads. `f805c1da` adds Studio sales, staff controls, receipts, print work orders, and the lab test adapter. `c47455bf` hardens reconciliation and tests the signed reference-site checkout against Studio.
+- All changes are local to this branch. Gallery commerce defaults to disabled and the code permits sandbox processing only. No deployment, push, or production payment was performed.
 
-## Verified
+## Implemented
 
-- The baseline Studio Web tests project built locally without errors or warnings.
-- The nine focused payment-adapter tests passed locally. They exercise the sandbox request, merchant-scoped retrieval, capture/decline/pending/refund and chargeback snapshots, shared-account/live-mode rejection, and webhook HMAC/replay validation.
-- The expanded Studio Web tests project built locally without errors or warnings with the in-progress commerce backend.
-- **Real WiPay Sandbox was exercised for shared-account hosted checkout initialization only.** Jamaica sandbox returned HTTP 200, a hosted checkout URL, and a transaction reference. No card was submitted. Merchant transaction lookup, payment capture, webhook receipt, delay/decline behavior, and refunds were not verified against WiPay.
+- Staff choose the digital and print products sold in each gallery. A private-gallery customer can buy eligible photographs in one cart. Studio applies its catalog pricing and tax rules and saves the final order before checkout.
+- Each payment attempt retains its original gateway, mode, expected amount, currency, and references. Studio verifies payment with the provider before recording the gallery sale or granting access. A verified refund or restriction blocks purchase downloads. The Administrator can look up an order, refresh the original provider's status, and request a full refund where supported.
+- Paid digital purchases use the gallery's file delivery path. Every download checks gallery access and purchase rights, with a ZIP for multiple files. Studio queues a receipt once through its existing outbound email system when a sandbox recipient and transport are configured.
+- Bryan’s print lines produce one Production work order per paid order with the approved photo version, crop, size, finish, quantity, and pickup or delivery details. Customers can see fulfillment status. The optional in-process lab adapter demonstrates submission, status, and tracking. External lab submission is disabled.
+- Gallery orders, payments, sale records, and work orders use their own persistence. The booking request, Front Desk review, legacy gallery download, and isolated demo checkout paths remain available.
 
-## In progress
+## Local verification
 
-The uncommitted Studio changes add a disabled-by-default, isolated sandbox commerce backend with gallery offers, server-rated order snapshots, provider-pinned attempts, separate gallery sale and download grant records, print work-order records, a receipt outbox, and a lab test adapter. Public V1 and staff API handlers are present. The database and application behavior of these changes still need verification; the clean build is a compile check.
+| Check | Result |
+| --- | --- |
+| Studio Web build and full test suite | 517 passed, 177 database-dependent tests skipped in the general run, zero failures. |
+| Focused gallery commerce tests | 19 passed with a disposable local PGlite PostgreSQL wire server. Includes digital-only, print-only, and mixed carts, payment failure and recovery, provider switching while pending, amount and currency mismatches, unauthorized downloads, duplicate and out-of-order observations, receipt queue handoff, one print work order per paid order, and lab tracking. |
+| Signed HTTP checkout across both applications | The real reference-site server talked to local Studio Kestrel using its signed integration. The fixture confirmed pending checkout could not download, the wrong gallery customer could not read the order, and capture released only the purchased photo and created one print work order. This used a fixture payment gateway. |
+| Reference site | 75 passed. Covers booking API behavior, gallery access, and purchase photo and ZIP routes. |
+| Focused DOM regression | 17 passed for the existing booking flow, booking cards, and private-gallery commerce. |
+| Full UI regression | 654 passed, four failed. All four failures reproduced on the exact main base. Two browser fixtures timed out at startup, and two Admin navigation expectations still require the old Products and Services location. |
+| Desktop and mobile browser | Unverified. Chromium startup failed locally, and a Playwright WebKit attempt timed out at startup. |
+| Native PostgreSQL | The local native server could not initialize shared memory under the Mac session restrictions. PGlite verified functional persistence but did not establish native concurrent-session behavior. |
+| Receipt delivery | The outbound queue handoff passed locally. Delivery to a mailbox requires a configured outbound transport and a designated sandbox inbox. |
 
-- Connect the reference site's signed Studio bridge, private-gallery Buy/cart UI, purchased single-file/ZIP downloads, and customer fulfillment status. The booking and existing private gallery UI were not edited in this window.
-- Complete Studio staff UI for opening a gallery store, selecting products, selecting/administering a gateway, and managing print fulfillment from Production. Review the separate gallery sale records against accounting/reporting expectations.
-- Add and run mixed, digital, and print cart tests, provider switching with a pending order, amount/currency mismatch, unauthorized download, duplicate/out-of-order events, and one work order per paid print order. Run receipt/lab delivery checks and desktop/mobile browser regression for booking and gallery access.
-- Native PostgreSQL initialization failed because this Mac session blocked shared-memory creation. A disposable local PGlite wire server was started, but no commerce persistence tests were run within the window. PGlite does not establish native concurrent-session correctness.
+## Isolated sandbox setup
 
-## External dependencies
+- Studio requires `GalleryCommerce:Enabled=true` in Development or Demo, `GalleryCommerce:SandboxDatabase` set to the exact isolated database name, and `GalleryCommerce:PublicReturnOrigin` set to the HTTPS origin of the isolated reference site. Any external integration isolation setting also applies to gallery payments.
+- The reference site requires `STUDIO_GALLERY_COMMERCE_ENABLED=true` in its isolated non-production instance, with `STUDIO_GALLERY_API_ORIGIN`, `STUDIO_GALLERY_API_CLIENT`, and a scoped `STUDIO_GALLERY_API_SECRET`. Give the matching Studio integration client the `gallery.commerce` V1 scope. Keep actual values in the configured secret stores.
+- In Products and Services, an Administrator selects WiPay Jamaica and Sandbox. Staff select the offers for each gallery before buyers see the store. Configure print product options under `Size` and `Finish`. Optional settings are `GalleryCommerce:TestLabEnabled` and `GalleryCommerce:SandboxReceiptRecipient`.
+- The WiPay checkout return route is `/gallery-payment-return/{publication}`. Register the dedicated Payments API webhook on the isolated Studio deployment at `POST /api/public/v1/gallery-payments/wipay/sandbox`. Configure `GalleryCommerce:WiPay:Sandbox:AccountNumber`, `WapiKey`, and `WebhookSigningSecret` through Studio's secret provider.
 
-- **WiPay Jamaica** — Merchant-owned sandbox account and environment-matched WAPI key with transaction retrieval and, if approved, refund scope. For webhook acceptance, register a sandbox Payments API endpoint and supply its signing secret through Studio's secret store. Confirm the merchant sandbox can own hosted Payments API transactions. The public sandbox account cannot provide merchant-scoped retrieval or webhook delivery. Live processing remains disabled. Before live enablement, Bryan’s needs a verified WiPay Jamaica business account, live merchant credentials, registered return/webhook URLs, and completed capture/refund/settlement acceptance. See [WiPay platforms and account ownership](https://docs.wipayfinancial.com/platforms-and-environments#account-ownership-and-verification).
-- **Lab** — Bryan’s needs to identify the partner lab and supply its API documentation, sandbox/base URL, credentials, product/size/finish mapping, approved image transport and crop contract, carrier/tracking format, and retry/idempotency and cancellation rules. No external submission adapter is enabled; the repository contains an unverified in-process test adapter.
-- **Receipt email** — Connected acceptance needs a working Studio outbound email configuration and designated sandbox receipt mailbox.
+## External verification and dependencies
+
+- **Real WiPay Jamaica Sandbox was exercised for hosted checkout initialization only.** The public sample account returned HTTP 200, a hosted checkout URL, and a transaction reference. No card was submitted. Verify card completion, merchant transaction lookup, amount and currency matching, signed webhook delivery and redelivery, pending/declined recovery, and refund against a merchant-owned Jamaica sandbox account with a scoped WAPI key and Payments API webhook signing secret. The shared public account cannot verify merchant-owned transactions. [WiPay account ownership](https://docs.wipayfinancial.com/platforms-and-environments#account-ownership-and-verification), [Hosted payment request](https://docs.wipayfinancial.com/payments-api/payment-request), [Transaction lookup](https://docs.wipayfinancial.com/wapi/transactions/retrieveTransaction), [Payments API webhooks](https://docs.wipayfinancial.com/webhooks/payments-api), [Refunds](https://docs.wipayfinancial.com/wapi/transactions/createRefundRequest)
+- **Live payments** require a verified WiPay Jamaica business account and live merchant credentials, scoped verification and refund access, registered return and webhook URLs, and completed sandbox capture, refund, and settlement acceptance. A separate reviewed change is required to enable live processing.
+- **A real lab** requires Bryan’s to identify the provider and supply its API documentation, sandbox URL and credentials, product/size/finish mapping, approved photo transport and crop contract, carrier and tracking formats, and cancellation and idempotency rules.
+- **Connected acceptance** still includes desktop and mobile browser verification of booking and private galleries, native PostgreSQL concurrency, and a receipt delivered to the designated test inbox.
