@@ -43,10 +43,33 @@ public sealed class ClientReminderTests
         Run("update studio_shoot_sessions set call_time_utc=call_time_utc-interval '1 day'; update studio_jobs set status='Cancelled'");Assert.False(Dispatchable());
         Run("""
           update studio_jobs set status='Pending';
-          insert into studio_frontdesk_requests values('55555555-5555-5555-5555-555555555555','11111111-1111-1111-1111-111111111111',now(),'AwaitingDeposit','{"requiredDeposit":100,"currency":"JMD"}');
+          insert into studio_frontdesk_requests(id,job_id,created_at_utc,status,payload)
+          values('55555555-5555-5555-5555-555555555555','11111111-1111-1111-1111-111111111111',now(),'AwaitingDeposit','{"requiredDeposit":100,"currency":"JMD"}');
           """);
         Assert.Equal(1L,Count("Deposit"));
+        Assert.Equal("Deposit",Assert.Single(ClientReminderStore.DefaultBookingRules(c,tx)).Rule.Kind);
+        Run("insert into studio_client_reminder_rules values('11111111-1111-1111-1111-111111111111','Deposit',false,'Email',24,'Deposit','Text','staff')");
+        Assert.DoesNotContain(ClientReminderStore.DefaultBookingRules(c,tx), item=>item.Rule.Kind=="Deposit");
+        Run("update studio_client_reminder_preferences set email_allowed=false");
+        Assert.Empty(ClientReminderStore.DefaultBookingRules(c,tx));
+        Run("update studio_client_reminder_preferences set email_allowed=true");
+        Run("insert into studio_financial_events values('11111111-1111-1111-1111-111111111111','Payment',100,now())");
+        Assert.Equal(0L,Count("Deposit"));
+        Run("delete from studio_financial_events");
+        Assert.Equal(1L,Count("Deposit"));
         Run("insert into studio_frontdesk_deposits values('55555555-5555-5555-5555-555555555555',100)");Assert.Equal(0L,Count("Deposit"));
+        Run("""
+          update studio_frontdesk_requests set status='Confirmed',confirmed_at_utc=now(),
+            payload=payload || jsonb_build_object('startsAtUtc',now()+interval '3 days','location','BK');
+          delete from studio_shoot_sessions;
+          """);
+        Assert.Equal(1L,Count("Confirmation"));
+        Assert.Equal(1L,Count("Shoot"));
+        Assert.Equal(new[] {"Confirmation","Shoot"},ClientReminderStore.DefaultBookingRules(c,tx)
+            .Select(item=>item.Rule.Kind).OrderBy(kind=>kind).ToArray());
+        Run("update studio_frontdesk_requests set status='Cancelled'");
+        Assert.Equal(0L,Count("Confirmation"));
+        Assert.Equal(0L,Count("Shoot"));
         Run("update studio_jobs set status='Ready for Delivery'");Assert.Equal(1L,Count("Collection"));
         Run("insert into studio_job_fulfillment values('11111111-1111-1111-1111-111111111111')");Assert.Equal(0L,Count("Collection"));
         Run("insert into studio_job_activities values('66666666-6666-6666-6666-666666666666','11111111-1111-1111-1111-111111111111',now(),'Approve client layout','WaitingOnClient')");Assert.Equal(1L,Count("Approval"));
@@ -76,8 +99,10 @@ public sealed class ClientReminderTests
       create table studio_job_subjects(id uuid primary key,job_id uuid,is_system boolean default false,production_status text,updated_at_utc timestamptz default now(),contact_email text default '',contact_phone text default '');
       create table studio_jobs(id uuid primary key,status text,created_at_utc timestamptz,stage_entered_at_utc timestamptz,client_id uuid,conversation_id uuid,title text);
       create table studio_shoot_sessions(id uuid,job_id uuid,call_time_utc timestamptz,location text,status text);
-      create table studio_frontdesk_requests(id uuid,job_id uuid,created_at_utc timestamptz,status text,payload jsonb);
+      create table studio_frontdesk_requests(id uuid,job_id uuid,created_at_utc timestamptz,status text,payload jsonb,deposit_requested_at_utc timestamptz,confirmed_at_utc timestamptz);
       create table studio_frontdesk_deposits(request_id uuid,amount numeric);
+      create table studio_financial_events(job_id uuid,kind text,amount numeric,created_at_utc timestamptz);
+      create table studio_schedule_entries(id uuid,job_id uuid,starts_at_utc timestamptz,location text,status text);
       create table studio_job_activities(id uuid,job_id uuid,updated_at_utc timestamptz,title text,status text);
       create table studio_workflow_history(job_id uuid,new_stage text,entered_at_utc timestamptz);
       create table studio_job_fulfillment(job_id uuid);

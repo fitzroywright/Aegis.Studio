@@ -24,7 +24,7 @@ public sealed class ClientReminderStore(StudioDatabase database,IConfiguration c
     {using var c=database.OpenConnection();return Sources(c,null,job);}
     static List<ReminderSource> Sources(NpgsqlConnection c,NpgsqlTransaction? tx,Guid job)
     {
-        using var q=new NpgsqlCommand("select kind,source_id,anchor_at_utc,detail,location from studio_client_reminder_sources where job_id=$1 and exists(select 1 from studio_jobs j where j.id=$1 and j.status not in ('Completed','Cancelled','Delivered','Archived')) order by anchor_at_utc",c,tx);q.Parameters.AddWithValue(job);
+        using var q=new NpgsqlCommand("select kind,source_id,anchor_at_utc,detail,location from studio_client_reminder_sources where job_id=$1 and exists(select 1 from studio_jobs j where j.id=$1 and j.status not in ('Completed','Cancelled','Delivered','Archived','Closed')) order by anchor_at_utc",c,tx);q.Parameters.AddWithValue(job);
         using var r=q.ExecuteReader();var values=new List<ReminderSource>();while(r.Read())values.Add(new(r.GetString(0),r.GetGuid(1),r.GetFieldValue<DateTimeOffset>(2),r.GetString(3),r.GetString(4)));return values;
     }
     public object Preview(Guid job)
@@ -41,10 +41,41 @@ public sealed class ClientReminderStore(StudioDatabase database,IConfiguration c
     {using var c=database.OpenConnection();Exec(c,null,"insert into studio_client_reminder_preferences(job_id,email_allowed,whatsapp_allowed,updated_by) values($1,$2,$3,$4) on conflict(job_id) do update set email_allowed=$2,whatsapp_allowed=$3,updated_by=$4,updated_at_utc=now()",job,p.EmailAllowed,p.WhatsAppAllowed,actor);}
     public ReminderRuleRequest[] Rules(Guid job)
     {
-        using var c=database.OpenConnection();using var q=new NpgsqlCommand("select kind,enabled,channel,offset_hours,subject,body from studio_client_reminder_rules where job_id=$1",c);
-        q.Parameters.AddWithValue(job);using var r=q.ExecuteReader();var list=new List<ReminderRuleRequest>();
-        while(r.Read())list.Add(new(r.GetString(0),r.GetBoolean(1),r.GetString(2),r.GetInt32(3),r.GetString(4),r.GetString(5)));
+        using var c=database.OpenConnection();
+        var list=new List<ReminderRuleRequest>();
+        using (var q=new NpgsqlCommand("select kind,enabled,channel,offset_hours,subject,body from studio_client_reminder_rules where job_id=$1",c))
+        {
+            q.Parameters.AddWithValue(job);
+            using var r=q.ExecuteReader();
+            while(r.Read())list.Add(new(r.GetString(0),r.GetBoolean(1),r.GetString(2),r.GetInt32(3),r.GetString(4),r.GetString(5)));
+        }
+        list.AddRange(DefaultBookingRules(c,null,job,onlyApplicable:false).Select(item=>item.Rule));
         return list.ToArray();
+    }
+
+    internal static List<(Guid Job, ReminderRuleRequest Rule)> DefaultBookingRules(
+        NpgsqlConnection c,NpgsqlTransaction? tx,Guid? job=null,bool onlyApplicable=true)
+    {
+        var templates=ClientReminderRules.BookingEmailDefaults;
+        using var query=new NpgsqlCommand("""
+            select p.job_id, defaults.kind
+            from studio_client_reminder_preferences p
+            join studio_jobs j on j.id=p.job_id
+            cross join unnest($2::text[]) as defaults(kind)
+            where p.email_allowed and ($1::uuid is null or p.job_id=$1)
+              and j.status not in ('Completed','Cancelled','Delivered','Archived','Closed')
+              and exists(select 1 from studio_frontdesk_requests b where b.job_id=p.job_id
+                  and b.status in ('Pending','AwaitingDeposit','AwaitingConfirmation','Confirmed')
+                  and (not $3 or (defaults.kind='Deposit') = (b.status<>'Confirmed')))
+              and not exists(select 1 from studio_client_reminder_rules r where r.job_id=p.job_id and r.kind=defaults.kind)
+            """,c,tx);
+        query.Parameters.AddWithValue((object?)job??DBNull.Value);
+        query.Parameters.AddWithValue(templates.Select(rule=>rule.Kind).ToArray());
+        query.Parameters.AddWithValue(onlyApplicable);
+        var rules=new List<(Guid Job,ReminderRuleRequest Rule)>();
+        using var rows=query.ExecuteReader();
+        while(rows.Read())rules.Add((rows.GetGuid(0),templates.Single(rule=>rule.Kind==rows.GetString(1))));
+        return rules;
     }
 
     public void SaveRule(Guid job,ReminderRuleRequest rule,string actor)
@@ -159,12 +190,18 @@ public sealed class ClientReminderStore(StudioDatabase database,IConfiguration c
         Exec(c,tx,"update studio_client_reminders set status='Cancelled',last_error='Client action completed, event changed or contact permission withdrawn',updated_at_utc=now() where status in ('Scheduled','Queued') and (not studio_client_reminder_current(id) or (subject_id is null and not exists(select 1 from studio_client_reminder_preferences p where p.job_id=studio_client_reminders.job_id and case when channel='Email' then p.email_allowed else p.whatsapp_allowed end)))");
         Exec(c,tx,"update studio_client_reminders set status='Cancelled',last_error='Client contact changed; create a new reminder',updated_at_utc=now() where status='Queued' and not studio_client_reminder_dispatchable(message_id) and exists(select 1 from studio_outbound_email e where e.id=message_id and e.status in ('Pending','Retry'))");
         Exec(c,tx,"update studio_outbound_email e set status='Cancelled',last_error='Client reminder cancelled' from studio_client_reminders r where r.message_id=e.id and r.status='Cancelled' and e.status in ('Pending','Retry')");
-        var rules=new List<(Guid Job,ReminderRuleRequest Rule,string Actor)>();
-        using(var q=new NpgsqlCommand("select job_id,kind,channel,offset_hours,subject,body,created_by from studio_client_reminder_rules where enabled",c,tx))using(var r=q.ExecuteReader())while(r.Read())rules.Add((r.GetGuid(0),new(r.GetString(1),true,r.GetString(2),r.GetInt32(3),r.GetString(4),r.GetString(5)),r.GetString(6)));
+        var rules=new List<(Guid Job,ReminderRuleRequest Rule,string Actor,bool BookingDefault)>();
+        using(var q=new NpgsqlCommand("select job_id,kind,channel,offset_hours,subject,body,created_by from studio_client_reminder_rules where enabled",c,tx))using(var r=q.ExecuteReader())while(r.Read())rules.Add((r.GetGuid(0),new(r.GetString(1),true,r.GetString(2),r.GetInt32(3),r.GetString(4),r.GetString(5)),r.GetString(6),false));
+        rules.AddRange(DefaultBookingRules(c,tx).Select(item=>(item.Job,item.Rule,"System",true)));
+        var now=DateTimeOffset.UtcNow;
         foreach(var rule in rules)
         foreach(var source in Sources(c,tx,rule.Job).Where(s=>s.Kind==rule.Rule.Kind))
         {
-            if(Scalar<bool>(c,tx,"select exists(select 1 from studio_client_reminders where job_id=$1 and kind=$2 and source_id=$3 and anchor_at_utc=$4 and automatic)",rule.Job,source.Kind,source.SourceId,source.AnchorAtUtc))continue;
+            if(rule.BookingDefault && source.Kind!="Shoot" && source.AnchorAtUtc<now.AddDays(-7))continue;
+            if(Scalar<bool>(c,tx,"""
+                select exists(select 1 from studio_client_reminders where job_id=$1 and kind=$2 and source_id=$3
+                 and anchor_at_utc=$4 and (automatic or status not in ('Cancelled','Failed')))
+                """,rule.Job,source.Kind,source.SourceId,source.AnchorAtUtc))continue;
             if(Scalar<long>(c,tx,"select count(*) from studio_client_reminders where job_id=$1 and kind=$2 and automatic and created_at_utc>now()-interval '7 days'",rule.Job,source.Kind)>=3)continue;
             // Savepoints keep a single invalid contact/provider from blocking unrelated jobs.
             tx.Save("reminder_rule");

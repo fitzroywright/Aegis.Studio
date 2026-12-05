@@ -387,7 +387,7 @@ public sealed class WorkflowStore(StudioDatabase database,JobAccessService acces
                         and not exists(select 1 from studio_financial_events e where e.job_id=$1 and e.kind='Charge')
                     on conflict(id) do nothing
                     """, job, actor);
-                Sql(c,tx,"update studio_frontdesk_requests set status='Confirmed' where job_id=$1",job);EnsureDraft(c,tx,job);stateAction=true;break;
+                Sql(c,tx,"update studio_frontdesk_requests set status='Confirmed',confirmed_at_utc=coalesce(confirmed_at_utc,now()) where job_id=$1",job);EnsureDraft(c,tx,job);stateAction=true;break;
             case "record-upload-batch":
                 if(!manage)throw new UnauthorizedAccessException();
                 if(stage is not ("Awaiting Upload" or "Changes Requested"))throw new ArgumentException("Upload batches are recorded after photography.");

@@ -22,6 +22,22 @@ public sealed class BookingPromotionTests
             new Dictionary<string,int>(), true, true, Promotion: promotion);
 
     [Fact]
+    public void HomepageBannerRequiresAnImageAndHeadlineAndIsOptIn()
+    {
+        var image = new BookingPromotionAsset(Guid.NewGuid(), Guid.NewGuid(), "A portrait");
+        var banner = new BookingPromotion(Headline: "Family portraits", Image: image, HomepageBanner: true);
+        banner.Validate(12500, 2500);
+        Assert.Throws<ArgumentException>(() => (banner with { Image = null }).Validate(12500, 2500));
+        Assert.Throws<ArgumentException>(() => (banner with { Headline = " " }).Validate(12500, 2500));
+
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        Assert.True(JsonSerializer.SerializeToElement(banner, options).GetProperty("homepageBanner").GetBoolean());
+        Assert.False(JsonSerializer.SerializeToElement(banner with { HomepageBanner = false }, options)
+            .TryGetProperty("homepageBanner", out _));
+        Assert.False(JsonSerializer.Deserialize<BookingPromotion>("{}", options)!.HomepageBanner);
+    }
+
+    [Fact]
     public void OnlySupportedStillImagesAreOptimizedAndThumbnailed()
     {
         foreach (var (type,format) in new[]

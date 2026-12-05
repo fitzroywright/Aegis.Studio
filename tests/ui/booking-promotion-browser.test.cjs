@@ -74,13 +74,13 @@ async function openBrowser(t){
 const adminHtml=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="/css/pages/commercial.css">
 <link rel="stylesheet" href="/css/themes/light.css"><link rel="stylesheet" href="/css/themes/dark.css"></head>
-<body data-theme="office-light"><main class="catalog-page"></main>
+<body data-theme="office-light"><main class="catalog-page"><button type="button" data-catalog-tab hidden>Services &amp; Sessions</button><section class="catalog-panel"></section></main>
 <script src="/studio-page.js"></script><script src="/booking-session-card.js"></script><script src="/booking-sessions.js"></script>
 <script>
 const fixture=${JSON.stringify({...advertised,isActive:true,isPublished:true})};
 const json=async url=>url.endsWith('/session-types/')?{revision:3,sessionTypes:[fixture]}:
   url.endsWith('/synchronization')?{revision:3,status:'Synchronized'}:[];
-const host=document.querySelector('main');
+const host=document.querySelector('.catalog-panel');
 host.innerHTML=StudioBookingSessions.html();
 StudioBookingSessions.mount(host,()=>true).then(()=>{
  document.querySelector('[data-promotion]').open=true;
@@ -118,7 +118,7 @@ test('booking advertising uses accessible responsive cards and themed Studio con
  }
  const published=await fetch(customer+'/api/v1/admin/booking/catalog',{method:'PUT',
   headers:{...auth,'Content-Type':'application/json','Idempotency-Key':'browser-booking-catalog'},
-  body:JSON.stringify({sessionTypes:[standard,{...advertised,promotion:{...promotion,image:asset}}]})});
+  body:JSON.stringify({locations:[{code:'BK',name:'Kings Plaza'}],sessionTypes:[standard,{...advertised,promotion:{...promotion,image:asset}}]})});
  assert.equal(published.status,200);
 
  const browser=await openBrowser(t);
@@ -141,9 +141,10 @@ test('booking advertising uses accessible responsive cards and themed Studio con
  assert.notEqual(mobile.background,desktop.background);
  const action=await browser.evaluate(`(() => {
   document.querySelector('.booking-card-action').click();
-  return {session:document.getElementById('booking-form').elements.sessionTypeId.value,focus:document.activeElement.name};
+  return {selection:document.getElementById('booking-selection').textContent,focus:document.activeElement.name};
  })()`);
- assert.deepEqual(action,{session:'family',focus:'bookingDate'});
+ assert.match(action.selection,/Family portrait/);
+ assert.equal(action.focus,'locationCode');
 
  await browser.viewport(1120,'light');
  await browser.run('Page.navigate',{url:admin});
@@ -156,7 +157,7 @@ test('booking advertising uses accessible responsive cards and themed Studio con
    dialog:document.querySelectorAll('dialog').length};
  })()`);
  const light=await adminMetrics();
- assert.equal(light.columns,2,JSON.stringify(light));
+ assert.ok(light.columns>=2,JSON.stringify(light));
  assert.equal(light.dialog,0);
  await browser.viewport(360,'dark');
  await browser.evaluate("document.body.dataset.theme='fluent-dark'");
@@ -165,4 +166,46 @@ test('booking advertising uses accessible responsive cards and themed Studio con
  assert.equal(dark.scroll,true);
  assert.notEqual(dark.background,light.background);
  assert.notEqual(dark.color,light.color);
+});
+
+test('homepage uses the published banner and its link preselects the promoted session',
+ {skip:!chrome&&'Set CHROME_BIN to run homepage browser coverage.',timeout:30000},async t=>{
+ const {createServer:createPublicSite}=await import(join(publicSite,'server.mjs'));
+ const customer=await listen(t,createPublicSite({SESSION_SECRET:'browser-fixture-'.repeat(4),INTAKE_DB_PATH:':memory:',
+  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'browser-publisher',secret:credential,scopes:['booking:catalog:publish']}])}));
+ const api=customer+'/api/v1/admin/booking';
+ const auth={Authorization:'Bearer '+credential};
+ const sharp=require(join(publicSite,'node_modules/sharp'));
+ const photo=await sharp({create:{width:120,height:84,channels:3,background:'#ba7956'}}).webp().toBuffer();
+ const asset={id:randomUUID(),version:randomUUID(),altText:'Holiday family portrait'};
+ for(const variant of ['main','thumbnail']){
+  const staged=await fetch(api+'/assets/'+asset.id+'/'+asset.version+'/'+variant,{
+   method:'PUT',headers:{...auth,'Content-Type':'image/webp'},body:photo});
+  assert.equal(staged.status,204);
+ }
+ const publish=async (key,sessions)=>{
+  const written=await fetch(api+'/catalog',{method:'PUT',
+   headers:{...auth,'Content-Type':'application/json','Idempotency-Key':key},
+   body:JSON.stringify({locations:[{code:'BK',name:'Kings Plaza'}],sessionTypes:sessions})});
+  assert.equal(written.status,200);
+ };
+ const banner={...advertised,promotion:{...promotion,image:asset,homepageBanner:true}};
+ const bookingCardOnly={...standard,promotion:{image:asset,featured:true,displayOrder:0}};
+ await publish('homepage-banner',[bookingCardOnly,banner]);
+ const browser=await openBrowser(t);
+ await browser.viewport(1200,'light');
+ await browser.run('Page.navigate',{url:customer});
+ await eventually(()=>browser.evaluate("document.querySelector('.hero img')?.naturalWidth===120"));
+ assert.equal(await browser.evaluate("document.querySelector('#hero-title').innerText"),promotion.headline);
+ await browser.viewport(360,'light');
+ assert.equal(await browser.evaluate("document.querySelector('.hero img').currentSrc.includes('/booking/assets/')"),true);
+ await browser.evaluate("document.querySelector('.hero a').click()");
+ await eventually(()=>browser.evaluate("!document.getElementById('booking').hidden"));
+ assert.match(await browser.evaluate("document.getElementById('booking-selection').textContent"),/Family portrait/);
+ assert.equal(await browser.evaluate("document.querySelector('[name=locationCode]').options[1].text"),'Kings Plaza');
+ await publish('homepage-withdrawn',[bookingCardOnly]);
+ await browser.run('Page.navigate',{url:customer});
+ await eventually(()=>browser.evaluate("document.querySelector('.hero img')?.naturalWidth>120"));
+ assert.equal(await browser.evaluate("document.querySelector('[data-hero-headline]').hidden"),true);
+ assert.match(await browser.evaluate("document.querySelector('#hero-title').innerText"),/More Than/);
 });

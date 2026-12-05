@@ -73,7 +73,7 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
             "alter table studio_frontdesk_deposits add column if not exists operation_id uuid, add column if not exists receipt_summary jsonb",
             "create index if not exists ix_frontdesk_deposit_operation on studio_frontdesk_deposits(request_id,operation_id)",
             "create index if not exists ix_frontdesk_request_deposits on studio_frontdesk_deposits(request_id)",
-            "alter table studio_frontdesk_requests add column if not exists deposit_message_id uuid",
+            "alter table studio_frontdesk_requests add column if not exists deposit_message_id uuid, add column if not exists confirmed_at_utc timestamptz",
             "drop index if exists ux_frontdesk_external_booking",
             "create unique index if not exists ux_frontdesk_external_booking_source on studio_frontdesk_requests(coalesce(payload->>'bookingSource','FrontDesk'),(payload->>'externalBookingId')) where nullif(payload->>'externalBookingId','') is not null"
         ];
@@ -479,6 +479,7 @@ public static class FrontDeskBookingRequestEndpoints
                         return Results.Forbid();
                     return Results.Ok(store.GetReceipt(id,operation));
                 }));
+        group.MapGet("/booking-calendar", BookingCalendar.Read);
         group.MapGet("/booking-requests",(ClaimsPrincipal user,StudioDatabase db)=>
         {
             if (!Allowed(user,db)) return Results.Forbid();

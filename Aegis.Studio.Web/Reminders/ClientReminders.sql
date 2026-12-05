@@ -48,20 +48,50 @@ create or replace view studio_client_reminder_sources as
  coalesce(s.location,'') AS location from studio_shoot_sessions s
  where s.status not in ('Cancelled','ShootComplete','Completed') and s.call_time_utc>now()
  union all
- select r.job_id,'Deposit',r.id,r.created_at_utc,
- concat(r.payload->>'currency',' ',greatest(0,(r.payload->>'requiredDeposit')::numeric-coalesce((select sum(d.amount) from studio_frontdesk_deposits d where d.request_id=r.id),0))),''
- from studio_frontdesk_requests r where r.job_id is not null and r.status not in ('Cancelled','Confirmed')
- and (r.payload->>'requiredDeposit')::numeric>coalesce((select sum(d.amount) from studio_frontdesk_deposits d where d.request_id=r.id),0)
+ select r.job_id,'Deposit',r.id,greatest(r.created_at_utc,r.deposit_requested_at_utc,
+   (select max(e.created_at_utc) from studio_financial_events e where e.job_id=r.job_id
+     and e.kind in ('Deposit','Payment','POS Sale','POS Refund','Refund','Reversal'))),
+ concat(r.payload->>'currency',' ',outstanding.amount),''
+ from studio_frontdesk_requests r
+ cross join lateral (
+   select greatest(0, coalesce((r.payload->>'requiredDeposit')::numeric,0) -
+     greatest(0, greatest(
+       coalesce((select sum(d.amount) from studio_frontdesk_deposits d where d.request_id=r.id),0),
+       coalesce((select sum(e.amount) from studio_financial_events e where e.job_id=r.job_id and e.kind in ('Deposit','Payment','POS Sale')),0)
+     ) + coalesce((select sum(e.amount) from studio_financial_events e where e.job_id=r.job_id and e.kind in ('POS Refund','Refund','Reversal')),0))
+   ) as amount
+ ) outstanding
+ where r.job_id is not null and r.status in ('Pending','AwaitingDeposit','AwaitingConfirmation') and outstanding.amount>0
  union all
  select a.job_id,case when a.title ilike '%approv%' then 'Approval' else 'Selection' end,a.id,a.updated_at_utc,a.title,''
  from studio_job_activities a where a.status='WaitingOnClient'
  union all
  select j.id,'Collection',j.id,coalesce((select max(h.entered_at_utc) from studio_workflow_history h where h.job_id=j.id and h.new_stage='Ready for Delivery'),j.stage_entered_at_utc,j.created_at_utc),j.title,''
- from studio_jobs j where j.status='Ready for Delivery' and not exists(select 1 from studio_job_fulfillment f where f.job_id=j.id);
+ from studio_jobs j where j.status='Ready for Delivery' and not exists(select 1 from studio_job_fulfillment f where f.job_id=j.id)
+ union all
+ select r.job_id,'Confirmation',r.id,r.confirmed_at_utc,
+ concat('Session date: ',to_char((r.payload->>'eventDate')::date,'DD Mon YYYY'),
+   case when r.payload->>'startsAtUtc' is not null then
+     concat(' at ',to_char((r.payload->>'startsAtUtc')::timestamptz at time zone 'America/Jamaica','FMHH12:MI AM'),' Jamaica time')
+   else '' end,'.'),''
+ from studio_frontdesk_requests r
+ where r.job_id is not null and r.status='Confirmed' and r.confirmed_at_utc is not null
+ union all
+ select r.job_id,'Shoot',coalesce(s.id,r.id),slot.starts_at,
+ concat(to_char(slot.starts_at at time zone 'America/Jamaica','DD Mon YYYY HH24:MI'),' Jamaica time'),
+ case coalesce(nullif(s.location,''),r.payload->>'location')
+   when 'BK' then 'Kings Plaza' when 'BE' then 'East Queen Street'
+   else coalesce(nullif(s.location,''),nullif(r.payload->>'location',''),'the agreed location') end
+ from studio_frontdesk_requests r
+ left join studio_schedule_entries s on s.job_id=r.job_id
+ cross join lateral (select coalesce(s.starts_at_utc,(r.payload->>'startsAtUtc')::timestamptz) as starts_at) slot
+ where r.job_id is not null and r.status='Confirmed' and slot.starts_at>now()
+ and (s.id is null or s.status not in ('Cancelled','Completed','Closed'))
+ and not exists (select 1 from studio_shoot_sessions shoot where shoot.job_id=r.job_id);
 
 create or replace function studio_client_reminder_needed(job uuid,reminder_kind text,source uuid,anchor timestamptz)
 returns boolean language sql stable as $$
- select exists(select 1 from studio_jobs j where j.id=job and j.status not in ('Completed','Cancelled','Delivered','Archived')
+ select exists(select 1 from studio_jobs j where j.id=job and j.status not in ('Completed','Cancelled','Delivered','Archived','Closed')
  and (reminder_kind='FollowUp' or exists(select 1 from studio_client_reminder_sources s where s.job_id=j.id and s.kind=reminder_kind and s.source_id=source and s.anchor_at_utc=anchor)))
 $$;
 

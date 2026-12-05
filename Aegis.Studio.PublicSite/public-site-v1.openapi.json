@@ -1016,6 +1016,10 @@
           "featured": {
             "type": "boolean"
           },
+          "homepageBanner": {
+            "type": "boolean",
+            "description": "Use this active promotion’s headline and cover image as the website homepage banner. The first eligible session in display order is shown."
+          },
           "displayOrder": {
             "type": [
               "integer",

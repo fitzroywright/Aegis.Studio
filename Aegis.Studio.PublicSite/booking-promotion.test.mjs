@@ -49,10 +49,15 @@ test('scoped immutable publication, replacement and withdrawal control all publi
   const publicCatalog=()=>fetch(api+'/booking/catalog');
   const image=await imageBytes();
   const promo={image:cover,audio,audioTranscript:'A studio announcement.',headline:'Portrait promotion',
-    description:'<img src=x onerror=alert(1)>',inclusions:['Two prints'],featured:true,priceMinor:9000,displayOrder:5};
+    description:'<img src=x onerror=alert(1)>',inclusions:['Two prints'],featured:true,homepageBanner:true,priceMinor:9000,displayOrder:5};
   const initial={studioRevision:1,sessionTypes:[{...session,promotion:promo}]};
   assert.equal((await upload(cover,image,'image/webp','main','')).status,401);
   assert.equal((await upload(cover,image,'image/webp','main',viewer)).status,403);
+  for (const invalid of [{homepageBanner:'yes'}, {headline:' '}, {image:null}]) {
+    const rejected=await catalog({...initial,sessionTypes:[{...session,promotion:{...promo,...invalid}}]},'invalid-banner');
+    assert.equal(rejected.status,400);
+    assert.equal((await rejected.json()).code,'invalid_promotion');
+  }
   assert.equal((await catalog(initial,'initial')).status,409);
   assert.equal((await upload(cover,Buffer.from('wrong format'))).status,400);
   assert.equal((await upload(audio,mp3(),'audio/aac')).status,400);
@@ -74,6 +79,7 @@ test('scoped immutable publication, replacement and withdrawal control all publi
   assert.equal(published.priceMinor,12000);
   assert.equal(published.effectivePriceMinor,9000);
   assert.equal(published.promotion.description,promo.description);
+  assert.equal(published.promotion.homepageBanner,true);
   assert.equal(published.promotion.image.publicationStatus,'Published');
   for (const url of [published.promotion.image.url,published.promotion.image.thumbnailUrl])
     assert.deepEqual(Buffer.from(await (await fetch(endpoint+url)).arrayBuffer()),image);

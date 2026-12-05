@@ -5,8 +5,8 @@
   <meta name="theme-color" content="#f7f4ed"><title>Bryan’s Studios — More Than Photographs</title>
   <meta name="description" content="Portraits, weddings, families, generations. A Jamaican legacy since 1927. Book a session, revisit your private gallery, or sign in to WorkDay.">
   <link rel="icon" href="/assets/brand.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=booking-cards"><script src="/roster-editor.js" defer></script><script src="/booking-session-card.js?v=booking-cards" defer></script>
-<script type="module" src="/app.js?v=booking-cards"></script><script type="module" src="/workday-web.js?v=20261028-shoot-confirmation"></script>
+  <link rel="stylesheet" href="/styles.css?v=studio-story-banner"><script src="/roster-editor.js" defer></script><script src="/booking-session-card.js?v=booking-cards" defer></script>
+<script type="module" src="/app.js?v=homepage-banner"></script><script type="module" src="/workday-web.js?v=20261028-shoot-confirmation"></script>
 </head>
 <body>
   <div class="site-shell">
@@ -20,7 +20,7 @@
       <div id="home" data-page>
         <section class="hero" aria-labelledby="hero-title">
           <picture class="hero-photo"><source media="(max-width: 600px)" srcset="/assets/photography/wedding-mobile.webp" width="780" height="1000"><img src="/assets/photography/wedding-hero.webp" alt="A wedding couple sharing a quiet moment together" width="1448" height="1086" fetchpriority="high"></picture>
-          <div class="hero-copy"><p class="eyebrow">PORTRAITS · WEDDINGS · FAMILIES · GENERATIONS</p><h1 id="hero-title">More Than<br><em>Photographs</em></h1><p class="hero-legacy">A JAMAICAN LEGACY SINCE 1927</p><a class="button" href="#booking">BOOK A SESSION <span aria-hidden="true">↗</span></a></div>
+          <div class="hero-copy"><p class="eyebrow">PORTRAITS · WEDDINGS · FAMILIES · GENERATIONS</p><h1 id="hero-title"><span data-hero-default>More Than<br><em>Photographs</em></span><span data-hero-headline hidden></span></h1><p class="hero-legacy">A JAMAICAN LEGACY SINCE 1927</p><a class="button" href="#booking">BOOK A SESSION <span aria-hidden="true">↗</span></a></div>
           <span class="hero-caption">Life, beautifully remembered.</span>
         </section>
         <section class="features" aria-label="Your experience at Bryan’s Studios">
@@ -28,7 +28,19 @@
           <a class="feature" href="#galleries"><div class="feature-image"><img src="/assets/photography/client-portrait.webp" alt="A bride holding her bouquet beside a window" width="425" height="510" loading="lazy"><span class="feature-number">02</span></div><div class="feature-heading"><h2>Client Galleries</h2><span aria-hidden="true">↗</span></div><p>Your photographs. Your story. Yours to revisit.</p><span class="feature-link">FIND YOUR PHOTOGRAPHS</span></a>
           <a class="feature" href="#workday"><div class="feature-image"><img src="/assets/photography/photographer-at-work.webp" alt="A photographer reviewing photographs on his camera" width="425" height="510" loading="lazy"><span class="feature-number">03</span></div><div class="feature-heading"><h2>WorkDay</h2><span aria-hidden="true">↗</span></div><p>Behind every photograph, a thoughtful team.</p><span class="feature-link">YOUR DAY, IN FOCUS</span></a>
         </section>
-        <section class="legacy"><p class="eyebrow">ROOTED IN JAMAICA. REMEMBERED FOR GENERATIONS.</p><h2>Some moments pass.<br><em>Some stay with you.</em></h2><p>From a family’s newest chapter to the day you say “I do”,<br>we’re here to help you keep what matters.</p><a class="text-button" href="#booking">Begin your story <span aria-hidden="true">↗</span></a></section>
+        <section class="legacy" aria-labelledby="legacy-title">
+          <p class="eyebrow">A JAMAICAN STUDIO SINCE 1927</p>
+          <h2 id="legacy-title">Some moments pass.<br><em>Some stay with you.</em></h2>
+          <p>Henry Martin Bryan Sr. travelled across Jamaica taking portraits before opening his first studio in West Parade, Kingston. Since 1927, generations of the Bryan family have helped Jamaicans remember the people and milestones that matter to them.</p>
+          <a class="text-button" href="#booking">Begin your story <span aria-hidden="true">↗</span></a>
+          <div class="legacy-reels">
+            <h3>Behind the scenes on Instagram</h3>
+            <ul>
+              <li><a class="text-button" href="https://www.instagram.com/reel/DUWE7VwkhXs/">Inside the process <span aria-hidden="true">↗</span></a></li>
+              <li><a class="text-button" href="https://www.instagram.com/reel/DQNR6BnEhtz/">See the studio in motion <span aria-hidden="true">↗</span></a></li>
+            </ul>
+          </div>
+        </section>
       </div>
       <section id="booking" data-page hidden class="booking-section section-grid">
         <div class="section-intro"><h2>Book a photography session</h2><p>Choose a session to see its studio locations and available times. Our Front Desk team will review your request and follow up.</p><p id="booking-catalog-note" class="form-footnote" role="status">Loading Studio sessions…</p></div>

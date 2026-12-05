@@ -179,16 +179,17 @@ test('shared footer restores count and keeps history and workspace selection acr
 });
 
 
-test('Front Desk and Operations group their destinations in toolbar order',t=>{
- const {w,dom,calls}=setup();t.after(()=>dom.window.close());
+test('Front Desk and Operations group their destinations in toolbar order',async t=>{
+ const {w,dom,calls}=setup({admin:true});t.after(()=>dom.window.close());
  const tools=w.document.getElementById('studioNavigationTools');
  const [frontDesk,operations,media]=tools.children;
+ await new Promise(resolve=>setImmediate(resolve));
  assert.equal(frontDesk.querySelector(':scope > button').textContent,'Front Desk');
  assert.equal(operations.querySelector('summary > span:first-of-type').textContent,'Operations');
  assert.equal(media.textContent,'Media');
- assert.deepEqual([...operations.querySelectorAll('button')].map(button=>button.textContent),['Clients','Jobs','Production','Schedule']);
+ assert.deepEqual([...operations.querySelectorAll('button:not([hidden])')].map(button=>button.textContent),['Clients','Jobs','Production','Schedule','Booking Calendar','Products and Services']);
  assert.deepEqual([...frontDesk.querySelectorAll('details button')].map(button=>button.textContent),['Register']);
- const expected=[['frontdesk','Front Desk'],['register','Register'],['clients','Clients'],['jobs','Jobs'],['production','Production'],['schedule','Schedule'],['media','Media']];
+ const expected=[['frontdesk','Front Desk'],['register','Register'],['clients','Clients'],['jobs','Jobs'],['production','Production'],['schedule','Schedule'],['booking-calendar','Booking Calendar'],['catalog','Products and Services'],['media','Media']];
  const buttons=[...tools.querySelectorAll('[data-studio-side]')];
  assert.deepEqual(buttons.map(b=>[b.dataset.studioSide,b.textContent]),expected);
  for(const button of buttons){const icon=button.querySelector('svg.studio-navigation-icon');assert.ok(icon);assert.equal(icon.getAttribute('viewBox'),'0 0 24 24');assert.equal(icon.getAttribute('aria-hidden'),'true');assert.equal(icon.getAttribute('fill'),'none');assert.equal(icon.getAttribute('stroke'),'currentColor');assert.ok(icon.querySelector('.studio-navigation-accent'));assert.equal(icon.querySelector('[fill]'),null);button.click();}
@@ -211,7 +212,8 @@ test('Front Desk opens directly and both dropdowns work from the compact Menu wi
  assert.equal(operations.open,true);
  assert.equal(w.document.activeElement.textContent,'Clients');
  press('ArrowUp');
- assert.equal(w.document.activeElement.textContent,'Schedule');
+ assert.equal(w.document.activeElement.textContent,'Booking Calendar');
+ assert.equal(operations.querySelector('[data-studio-side="catalog"]').hidden,true);
  press('Escape');
  assert.equal(operations.open,false);
  assert.equal(toggle.getAttribute('aria-expanded'),'true');

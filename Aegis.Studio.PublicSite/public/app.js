@@ -524,6 +524,62 @@ const {money,render:renderBookingCard}=window.StudioBookingSessionCard;
 const displayPrice=session=>session.effectivePriceMinor??session.priceMinor;
 const legacyLocations=[{code:'BK',name:'Kings Plaza'},{code:'BE',name:'East Queen Street'}];
 
+const hero=document.querySelector('.hero');
+const heroImage=hero.querySelector('img');
+const heroMobileImage=hero.querySelector('source');
+const heroDefaultTitle=hero.querySelector('[data-hero-default]');
+const heroHeadline=hero.querySelector('[data-hero-headline]');
+const heroCaption=hero.querySelector('.hero-caption');
+const heroBookingLink=hero.querySelector('a[href="#booking"]');
+const heroDefaultImage={
+ src:heroImage.getAttribute('src'),
+ alt:heroImage.alt,
+ mobile:heroMobileImage.getAttribute('srcset')
+};
+let heroRequest='', heroSessionId='';
+
+function paintHomepageBanner(session) {
+ const promotion=session?.promotion;
+ heroSessionId=session?.id||'';
+ if(promotion){
+  heroMobileImage.removeAttribute('srcset');
+  heroBookingLink.setAttribute('aria-label','Book '+session.name);
+ }else{
+  heroMobileImage.setAttribute('srcset',heroDefaultImage.mobile);
+  heroBookingLink.removeAttribute('aria-label');
+ }
+ heroImage.src=promotion?.image.url||heroDefaultImage.src;
+ heroImage.alt=promotion?.image.altText||heroDefaultImage.alt;
+ heroHeadline.textContent=promotion?.headline||'';
+ heroHeadline.hidden=!promotion;
+ heroDefaultTitle.hidden=heroCaption.hidden=Boolean(promotion);
+}
+
+async function refreshHomepageBanner() {
+ const session=[...sessionById.values()].find(({promotion})=>
+  promotion?.homepageBanner && promotion.headline && promotion.image?.url);
+ const key=session?JSON.stringify([session.id,session.name,session.promotion.headline,session.promotion.image]):'';
+ if(key===heroRequest)return;
+ heroRequest=key;
+ if(!session){paintHomepageBanner();return;}
+
+ // Keep the current photo visible until the replacement is ready.
+ const image=new Image();
+ image.src=session.promotion.image.url;
+ try{await image.decode();}
+ catch{
+  if(heroRequest===key){heroRequest='';paintHomepageBanner();}
+  return;
+ }
+ if(heroRequest===key)paintHomepageBanner(session);
+}
+
+heroBookingLink.addEventListener('click',event=>{
+ if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+ const session=sessionById.get(heroSessionId);
+ if(session)selectBookingSession(session,false);
+});
+
 function updateBookingStep(field, visible) {
  field.labels[0].hidden=!visible;
  field.disabled=!visible;
@@ -555,7 +611,7 @@ function updateBookingLocations() {
  void refreshBookingSlots();
 }
 
-function selectBookingSession(session) {
+function selectBookingSession(session, focusOnForm = true) {
  if(selectedSessionId!==session.id){
   selectedSessionId=session.id;
   locationSelect.value='';
@@ -563,6 +619,7 @@ function selectBookingSession(session) {
  }
  kindSelect.value='Booking';
  updateBookingKind();
+ if(!focusOnForm)return;
  if(locationSelect.disabled)kindSelect.focus();
  else locationSelect.focus();
 }
@@ -632,12 +689,14 @@ async function loadBookingCatalog(){
   const previous=bookingCatalog;
   bookingCatalog=await api('/api/v1/booking/catalog');
   if(JSON.stringify(previous)!==JSON.stringify(bookingCatalog))paintBookingCatalog();
+  void refreshHomepageBanner();
   catalogNote.textContent=sessionById.size?'':'Studio hasn’t published any sessions yet. You can send an inquiry below.';
   const change=Date.parse(bookingCatalog.nextPromotionChangeAt);
   catalogTimer=setTimeout(loadBookingCatalog,Number.isFinite(change)?Math.min(60000,Math.max(100,change-Date.now()+100)):60000);
  }catch{
   bookingCatalog=null;
   paintBookingCatalog();
+  void refreshHomepageBanner();
   catalogNote.textContent='Studio session information is temporarily unavailable. You can still send an inquiry below.';
   catalogTimer=setTimeout(loadBookingCatalog,30000);
  }finally{catalogLoading=false;}

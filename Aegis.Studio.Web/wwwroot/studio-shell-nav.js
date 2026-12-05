@@ -9,6 +9,8 @@
         ['jobs', 'Jobs', navigationIcon('<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V4h8v3M3 12a24 24 0 0 0 18 0"/><path class="studio-navigation-accent" d="M10 13h4v3h-4z"/>')],
         ['production', 'Production', navigationIcon('<path d="M4 6h16M4 12h16M4 18h16"/><path class="studio-navigation-accent" d="M8 3v6m8 0v6m-6 0v6"/>')],
         ['schedule', 'Schedule', navigationIcon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/><path class="studio-navigation-accent" d="M7 14h3m4 0h3M7 18h3"/>')],
+        ['booking-calendar', 'Booking Calendar', navigationIcon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/><path class="studio-navigation-accent" d="M12 13a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm0 4v2"/>')],
+        ['catalog', 'Products and Services', navigationIcon('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8"/><path class="studio-navigation-accent" d="M8 15h3m3 0h2"/>')],
         ['media', 'Media', navigationIcon('<rect x="5" y="6" width="16" height="15" rx="2"/><path d="M17 3H5a2 2 0 0 0-2 2v12m2 1 5-5 4 4 3-3 4 4"/><circle class="studio-navigation-accent" cx="16.5" cy="10.5" r="1.5"/>')],
         ['register','Register',navigationIcon('<rect x="3" y="9" width="18" height="12" rx="2"/><path d="M7 9V3h10v6M3 14h18"/><path class="studio-navigation-accent" d="M10 17h4"/>')]
     ];
@@ -53,6 +55,8 @@
         schedule: 'View scheduled shoots, assignments and staff availability.',
         pipeline: 'Track jobs through their workflow stages and next actions.',
         register: 'Manage register sessions, opening float and cash reconciliation.',
+        'booking-calendar': 'See active Studio bookings and appointments by date.',
+        catalog: 'Manage products, bookable services and website promotions.',
         finance: 'Review invoices, payments and outstanding balances.',
         about: 'About Aegis.Studio, service health, support and demo data.',
         'job-templates': 'Define reusable job structures, services and workflow graphs.',
@@ -122,9 +126,9 @@
         host.append(menu);
     }
 
-    function navigationButton(view, itemClass = '') {
+    function navigationButton(view, itemClass = '', hidden = false) {
         const [, label, icon] = quickLinks.find(([key]) => key === view);
-        return `<button type="button" class="${itemClass}" data-studio-side="${view}">${icon}<span>${label}</span></button>`;
+        return `<button type="button" class="${itemClass}" data-studio-side="${view}"${hidden ? ' hidden' : ''}>${icon}<span>${label}</span></button>`;
     }
 
     function mountPrimaryNavigation(tools) {
@@ -142,11 +146,17 @@
             <details class="studio-navigation-group">
                 <summary>${navigationIcon('<use href="#i-work"/>')}<span>Operations</span>${chevron}</summary>
                 <div class="studio-admin-popover" aria-label="Operations">
-                    ${['clients', 'jobs', 'production', 'schedule'].map(view => navigationButton(view, 'studio-admin-item')).join('')}
+                    ${['clients', 'jobs', 'production', 'schedule', 'booking-calendar'].map(view => navigationButton(view, 'studio-admin-item')).join('')}
+                    ${navigationButton('catalog', 'studio-admin-item', true)}
                 </div>
             </details>
             ${navigationButton('media')}
         `;
+
+        const catalog = tools.querySelector('[data-studio-side="catalog"]');
+        Promise.resolve(window.studioSignedInUserReady || window.json?.('/api/auth/me'))
+            .then(payload => { catalog.hidden = (payload?.user || payload)?.isAdministrator !== true; })
+            .catch(() => {});
 
         for (const group of tools.querySelectorAll('.studio-navigation-group')) {
             const summary = group.querySelector('summary');

@@ -453,7 +453,7 @@ function frontDeskSelectedMarkup(entry){
  <div class="fd-appointment-columns">
   <section class="fd-appointment-column" aria-label="Appointment information"><dl class="fd-context-facts">${fact('Type',esc(frontDeskEntryType(entry)))}${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
   <section class="fd-appointment-column" aria-label="Dates and time"><dl class="fd-context-facts">${fact('Time',esc(start))}${fact('Appointment date',frontDeskPanelDate(entry.startsAtUtc||entry.date))}${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
-  <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${receptionNext}<div class="fd-context-quick">${pending?confirmation:''}</div></section>
+  <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${receptionNext}<div class="fd-context-quick">${pending?confirmation:''}${entry.request&&entry.jobId&&access.viewConversation?'<button type="button" class="fd-text-action" data-fd-reminders>Client reminders</button>':''}</div></section>
  </div></section>
  ${showArrival?`<section class="fd-context-section"><h3>Customer arrival</h3>${arrival.key==='unknown'?(frontDeskVisitDate(entry)!==frontDeskDate?'<button type="button" class="action" data-fd-reception-date>Open appointment date</button>':'<p class="muted">Arrival status unavailable for this date.</p>'):`<ol class="fd-arrival-progress" aria-label="Customer arrival progress">${frontDeskArrivalStages.map(([key,label,field],i)=>{
      const value=field&&receptionState?.[field];
@@ -590,6 +590,7 @@ function bindFrontDeskSelection(entry){
   frontDeskPage=1;
   showFrontDesk({workspaceId:frontDeskDashboardWorkspace}).catch(fail);
  });
+ host.querySelector('[data-fd-reminders]')?.addEventListener('click',()=>window.StudioClientReminders.open(entry.jobId));
  host.querySelector('[data-fd-confirm]')?.addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{if(!entry.jobId)throw Error('This request has no linked job.');const workflow=await json('/api/jobs/'+entry.jobId+'/workflow-graph');await json('/api/jobs/'+entry.jobId+'/workflow-graph/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'confirm-booking',expectedRevision:workflow.revision,operationId:crypto.randomUUID(),reason:''})});frontDeskDetails.delete(String(entry.jobId));await showFrontDesk({workspaceId:frontDeskDashboardWorkspace});}catch(error){fail(error);button.disabled=false;}});
  const depositStatus=host.querySelector('[data-fd-deposit-status]'),depositButton=host.querySelector('[data-fd-deposit-request]');
  let depositState=null,depositSending=false;

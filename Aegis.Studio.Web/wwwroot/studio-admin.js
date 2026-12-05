@@ -2,7 +2,6 @@
     const entries = [
         {view:'opening-hours',icon:'i-calendar',label:'Opening Hours'},
         {view:'staff-roles',icon:'i-people',label:'Staff and Roles'},
-        {view:'catalog',icon:'i-pos',label:'Products and Services'},
         {view:'taxes-discounts',icon:'i-pos',label:'Taxes and Discounts',permissions:['studio.tax.manage','studio.discounts.manage','studio.promotions.manage']},
         {view:'workspace-management',icon:'i-grid',label:'Workspaces',staff:true},
         {view:'job-templates',icon:'i-jobs',label:'Job Templates',parent:'templates',href:'/admin/job-templates'},

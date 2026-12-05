@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Aegis.Studio.Web.Media;
 using SkiaSharp;
 
@@ -17,7 +18,8 @@ public sealed record BookingPromotion(
     DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null,
     bool Featured = false,
-    int? DisplayOrder = null)
+    int? DisplayOrder = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HomepageBanner = false)
 {
     internal IEnumerable<(BookingPromotionAsset Asset, bool Audio)> Assets()
     {
@@ -32,6 +34,8 @@ public sealed record BookingPromotion(
             Inclusions?.Count > 20 || Inclusions?.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 160) == true ||
             Samples?.Count > 8 || Samples?.Any(x => x is null) == true || DisplayOrder is < 0 or > 10000)
             throw new ArgumentException("Advertising text, inclusions, samples or display order exceed the supported limits.");
+        if (HomepageBanner && (Image is null || string.IsNullOrWhiteSpace(Headline)))
+            throw new ArgumentException("Add a promotional headline and cover image for the homepage banner.");
         if (StartsAt >= EndsAt)
             throw new ArgumentException("The promotion must end after it starts.");
         if (PriceMinor is long offer && (offer < deposit || offer >= price))

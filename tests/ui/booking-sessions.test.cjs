@@ -110,6 +110,7 @@ test('booking promotion edits, uploads, replacement, removal and preview share t
  input(w,'[name=promotionPrice]','10000');
  input(w,'[name=promotionOrder]','0');
  input(w,'[name=promotionFeatured]',true);
+ input(w,'[name=promotionHomepageBanner]',true);
  const upload=async (kind,name,type)=>{
   const picker=editor().querySelector('[data-kind="'+kind+'"] input[type=file]');
   Object.defineProperty(picker,'files',{value:[new w.File(['content'],name,{type})]});
@@ -141,6 +142,7 @@ test('booking promotion edits, uploads, replacement, removal and preview share t
  const {promotion}=fixture.sessions[0];
  assert.equal(promotion.priceMinor,1000000);
  assert.equal(promotion.displayOrder,0);
+ assert.equal(promotion.homepageBanner,true);
  assert.equal(promotion.startsAt,'2026-12-01T14:30:00.000Z');
  assert.equal(promotion.endsAt,'2026-12-10T22:30:00.000Z');
  assert.deepEqual(promotion.inclusions,['Two retouched portraits','A print']);

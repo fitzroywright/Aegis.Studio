@@ -36,6 +36,11 @@ export function normalizePromotion(value, session, db, fail) {
     invalid('Promotional price must cover the deposit and be lower than the standard price.');
   if ((displayOrder !== null && (!Number.isInteger(displayOrder) || displayOrder < 0 || displayOrder > 10000)) ||
       (value.featured != null && typeof value.featured !== 'boolean')) invalid('Invalid display order or featured flag.');
+  if (value.homepageBanner != null && typeof value.homepageBanner !== 'boolean')
+    invalid('Invalid homepage banner flag.');
+  const headline = text(value.headline,160);
+  if (value.homepageBanner && (!headline || !value.image))
+    invalid('Add a promotional headline and cover image for the homepage banner.');
   const inclusionInput = value.inclusions ?? [], sampleInput = value.samples ?? [];
   if (!Array.isArray(inclusionInput) || inclusionInput.length > 20 || !Array.isArray(sampleInput) || sampleInput.length > 8)
     invalid('Use at most 20 inclusions and 8 sample photographs.');
@@ -62,9 +67,9 @@ export function normalizePromotion(value, session, db, fail) {
   if (audio && !audioTranscript) invalid('Advertising audio needs a transcript.');
   const samples = sampleInput.map(x => media(x,false));
   if (samples.includes(null)) invalid('Each sample must reference a photograph.');
-  return {headline:text(value.headline,160), description:text(value.description,2000),
+  return {headline, description:text(value.description,2000),
     image:media(value.image,false), audio, audioTranscript, samples, inclusions, priceMinor, startsAt, endsAt,
-    featured:value.featured === true, displayOrder};
+    featured:value.featured === true, displayOrder, ...(value.homepageBanner ? {homepageBanner:true} : {})};
 }
 
 function publicPromotion(promotion) {
