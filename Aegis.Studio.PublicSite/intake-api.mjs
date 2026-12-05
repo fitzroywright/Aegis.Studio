@@ -399,7 +399,8 @@ export function createIntakeApi(env,readBody,json) {
       json(res,200,bookingCatalogView(catalog,Date.parse(catalog.publishedAt)));return true;
     }
     if(route==='/api/v1/admin/booking/availability'&&method==='PUT'){
-      const owner=authenticate(req,'booking:availability:publish'),p=await input(req,3_000_000),key=String(req.headers['idempotency-key']||'');
+      // Allow a full 20,000-slot publication with Studio IDs and ISO timestamps.
+      const owner=authenticate(req,'booking:availability:publish'),p=await input(req,8_000_000),key=String(req.headers['idempotency-key']||'');
       if(!/^[A-Za-z0-9._-]{1,90}$/.test(key))fail(400,'idempotency_required','Provide an Idempotency-Key for the availability publication.');
       json(res,200,store.replay(owner,`availability-${key}`,p,()=>store.publishBookingAvailability(p,true)));return true;
     }

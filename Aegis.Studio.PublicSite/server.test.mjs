@@ -23,8 +23,35 @@ async function publishTestBooking(origin,provision='test-site-provisioning-token
  const published=await fetch(base+'/admin/booking/catalog',{method:'PUT',headers:{...headers,'Idempotency-Key':'test-catalog-1'},body:JSON.stringify({sessionTypes:[{id:'portrait',name:'Portrait',description:'Portrait photography',durationMinutes:60,setupBufferMinutes:15,cleanupBufferMinutes:15,priceMinor:12500,depositMinor:5000,currency:'JMD',locations:['BK','BE'],resourceRequirements:{Staff:1},active:true}]})});assert.equal(published.status,200);const catalog=await published.json();
  const slots=['bk-1','bk-2','be-1'].map((id,i)=>({id,locationCode:id.startsWith('be')?'BE':'BK',sessionTypeId:'portrait',startsAt:`2099-01-01T${String(15+i).padStart(2,'0')}:00:00Z`,endsAt:`2099-01-01T${String(16+i).padStart(2,'0')}:00:00Z`,catalogRevision:catalog.revision}));
  const available=await fetch(base+'/admin/booking/availability',{method:'PUT',headers:{...headers,'Idempotency-Key':'test-availability-1'},body:JSON.stringify({slots})});assert.equal(available.status,200);
- return {revision:catalog.revision,slots};
+ return {revision:catalog.revision,slots,headers};
 }
+
+test('booking availability accepts a full Studio publication above three megabytes', async t=>{
+  const origin=await fixture(t);
+  const {revision,headers}=await publishTestBooking(origin);
+  const start=Date.parse('2099-01-02T00:00:00Z');
+  const slots=Array.from({length:20_000},(_,index)=>{
+    const instant=start+index*60_000;
+    return {
+      id:createHash('sha256').update(String(index)).digest('hex'),
+      locationCode:'BK',
+      sessionTypeId:'portrait',
+      startsAt:new Date(instant).toISOString(),
+      endsAt:new Date(instant+3_600_000).toISOString(),
+      catalogRevision:revision
+    };
+  });
+  const body=JSON.stringify({slots});
+  assert.ok(Buffer.byteLength(body)>3_000_000);
+  const response=await fetch(origin+'/api/v1/admin/booking/availability',{
+    method:'PUT',headers:{...headers,'Idempotency-Key':'full-availability'},body
+  });
+  assert.equal(response.status,200);
+  const published=await response.json();
+  assert.equal(published.count,20_000);
+  assert.equal(published.catalogRevision,revision);
+});
+
 test('WorkDay mobile writes to the API exchange and Studio synchronizes outbound',async t=>{
  const origin=await fixture(t),base=origin+'/api/v1',provision='test-site-provisioning-token-at-least-32-chars';
  const createdKey=await fetch(base+'/admin/integration-keys',{method:'POST',headers:{'X-Site-Provisioning-Token':provision,'Content-Type':'application/json'},body:JSON.stringify({name:'Studio WorkDay Sync',clientApplication:'Studio',scopes:['workday:sync']})});
