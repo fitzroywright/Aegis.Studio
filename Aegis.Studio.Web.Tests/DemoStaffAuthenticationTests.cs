@@ -10,9 +10,13 @@ using Common.Security.Integration;
 using Common.Security.Models;
 using Common.Security.Options;
 using Common.Security.Services;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
@@ -186,6 +190,95 @@ public sealed class DemoStaffAuthenticationTests
             Assert.Equal(2, f.Accounts.List().Count);
             var jason = f.Accounts.List().Single(a => a.LoginName == request.UserName);
             Assert.Equal(SecurityAccountStatus.PendingAccess, jason.Status);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [StudioPostgresFact]
+    public async Task RetiredAdministratorGetsOnlyTheHoldingPageAndOfflineDemoAdministratorCanSignIn()
+    {
+        await using var f = await Fixture.Create();
+        string operatorSubject = Guid.NewGuid().ToString("D");
+        var options = Options(identities:
+            [new("private.test-operator", operatorSubject, "Aegis Administrator", []), new("studio.admin", "retired", "Retired Administrator", [])]);
+        var bootstrap = new OfflineAdministratorBootstrap(f.Database, options);
+        Assert.Throws<InvalidOperationException>(() => bootstrap.Plan(new("studio.admin", "retired", "retired-id", "fixture")));
+        var retired = f.Accounts.Create(new("retired-id", "studio.admin", "Retired Administrator", AuthenticationProviderKind.Mock,
+            AccountPopulation.Staff, SecurityAccountStatus.Active, new("mock", "Aegis.Studio", "retired")), "fixture");
+        Assert.False(DemoStaffAuthentication.Authenticate(options, f.Accounts, "studio.admin").IsAuthenticated);
+        Assert.False(DemoStaffAuthentication.Authenticate(Options(), f.Accounts, "private.test-operator", "private.test-operator").IsAuthenticated);
+        bootstrap.Apply(new("private.test-operator", operatorSubject, "approved-admin", "fixture"), true);
+        Assert.False(DemoStaffAuthentication.Authenticate(Options(), f.Accounts, "private.test-operator", "private.test-operator").IsAuthenticated);
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Demo" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Authentication:Provider"] = "Mock",
+            ["MockAuthentication:Enabled"] = "true",
+            ["MockAuthentication:PrivateAdministratorLogin"] = "private.test-operator",
+            ["MockAuthentication:IsolationConfirmed"] = "true",
+            ["MockAuthentication:Identities:0:LoginName"] = "private.test-operator",
+            ["MockAuthentication:Identities:0:SubjectId"] = operatorSubject,
+            ["MockAuthentication:Identities:1:LoginName"] = "studio.admin",
+            ["MockAuthentication:Identities:1:SubjectId"] = "retired"
+        });
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddSingleton(f.Database);
+        builder.Services.AddSingleton<Aegis.Studio.Web.Profiles.UserProfileStore>();
+        builder.Services.AddSingleton<ILocalCredentialStore>(f.Accounts);
+        builder.Services.AddSingleton<IAccountStore>(f.Accounts);
+        builder.Services.AddSingleton(new AccountProvisioningService(f.Accounts));
+        builder.Services.AddRateLimiter(options => options.AddPolicy(AccountSecurityHosting.LoginRateLimit,
+            _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("fixture")));
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
+        {
+            options.Events.OnValidatePrincipal = StudioSignIn.ValidateCookieAsync;
+            options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = 401; return Task.CompletedTask; };
+        });
+        builder.Services.AddAuthorization(options => options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseRateLimiter();
+        app.Use(StudioPreviewAccess.GuardAsync);
+        app.UseAuthorization();
+        app.MapStudioAuthentication();
+        app.MapGet("/api/protected", () => Results.Ok()).RequireAuthorization(policy => policy.RequireRole(StudioRoleNames.Administrator));
+        await app.StartAsync();
+        try
+        {
+            var jar = new CookieContainer();
+            var address = new Uri(app.Urls.Single());
+            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = jar }) { BaseAddress = address };
+            Assert.DoesNotContain("private.test-operator", await client.GetStringAsync("/api/auth/options"));
+            using var retiredLogin = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(@"FFTPJ\Studio.Admin"));
+            Assert.Equal(HttpStatusCode.OK, retiredLogin.StatusCode);
+            Assert.Contains("\"comingSoon\":true", await retiredLogin.Content.ReadAsStringAsync());
+            Assert.Empty(jar.GetCookies(address));
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/protected")).StatusCode);
+            string html = await client.GetStringAsync("/coming-soon");
+            Assert.Contains("slide-print",html);
+            Assert.DoesNotContain("href=",html);
+            Assert.DoesNotContain("/api/",html);
+            Assert.DoesNotContain("private.test-operator",html);
+
+            // Create a ticket equivalent to one issued before the cutover.
+            string legacyCookie = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<CookieAuthenticationOptions>>()
+                .Get(CookieAuthenticationDefaults.AuthenticationScheme).TicketDataFormat.Protect(new AuthenticationTicket(
+                    new ClaimsPrincipal(new ClaimsIdentity(new[] {
+                        new Claim("login_name", retired.LoginName),
+                        new Claim(AccountSecurityHosting.AccountIdClaim, retired.Id),
+                        new Claim(AccountSecurityHosting.SessionVersionClaim, retired.SessionVersion.ToString()),
+                        new Claim(ClaimTypes.Role, StudioRoleNames.Administrator)
+                    }, CookieAuthenticationDefaults.AuthenticationScheme)),
+                    CookieAuthenticationDefaults.AuthenticationScheme));
+            using var stale = new HttpRequestMessage(HttpMethod.Get, "/api/protected");
+            stale.Headers.Add("Cookie", ".AspNetCore.Cookies=" + legacyCookie);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(stale)).StatusCode);
+
+            using var approved = await client.PostAsJsonAsync("/api/auth/login",new LoginRequest("private.test-operator"));
+            Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+            Assert.Contains("\"isAdministrator\":true", await approved.Content.ReadAsStringAsync());
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/protected")).StatusCode);
         }
         finally { await app.StopAsync(); }
     }

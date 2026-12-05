@@ -21,14 +21,16 @@ public static class DemoStaffAuthentication
         identity.ProviderKind == AuthenticationProviderKind.Mock && identity.Key.ProviderId == "mock" &&
         identity.Key.ScopeId == options.ApplicationId;
 
-    public static AuthenticationResult Authenticate(MockAuthenticationOptions options, IAccountStore accounts, string loginName)
+    public static AuthenticationResult Authenticate(MockAuthenticationOptions options, IAccountStore accounts, string loginName,
+        string? privateAdministrator = null)
     {
         if (!MockEnvironmentPolicy.IsPermitted(options.Enabled, options.EnvironmentName, options.IsolationConfirmed))
             return AuthenticationResult.Failed(AuthenticationFailure.Prohibited);
+        if (StudioPreviewAccess.IsRetiredLogin(loginName)) return AuthenticationResult.Failed(AuthenticationFailure.Prohibited);
         // Existing operator-owned definitions retain their immutable subjects and behavior.
         if (options.Identities.Any(i => string.Equals(i.LoginName, loginName.Trim(), StringComparison.OrdinalIgnoreCase)))
             return new MockAuthenticator(options).Authenticate(loginName, string.Empty);
-        if (!CanManage(options, "Mock")) return AuthenticationResult.Failed();
+        if (StudioPreviewAccess.IsPrivateDemoAdministrator(loginName, privateAdministrator) || !CanManage(options, "Mock")) return AuthenticationResult.Failed();
         var account = accounts.List().SingleOrDefault(a => a.Population == AccountPopulation.Staff &&
             string.Equals(a.LoginName, loginName.Trim(), StringComparison.OrdinalIgnoreCase));
         if (account is null || account.Status is SecurityAccountStatus.Disabled or SecurityAccountStatus.Suspended)
@@ -76,13 +78,15 @@ public static class DemoStaffAuthentication
     }
 
     public static SecurityAccount Enroll(MockAuthenticationOptions options, string provider, IAccountStore accounts,
-        DemoStaffAccountRequest request, string actorId)
+        DemoStaffAccountRequest request, string actorId, string? privateAdministrator = null)
     {
         if (!CanManage(options, provider)) throw new InvalidOperationException("Demo enrollment requires isolated Demo sign-in.");
         ArgumentException.ThrowIfNullOrWhiteSpace(request.UserName);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.DisplayName);
         ArgumentException.ThrowIfNullOrWhiteSpace(actorId);
         string login = request.UserName.Trim(), display = request.DisplayName.Trim();
+        if (StudioPreviewAccess.IsRetiredLogin(login) || StudioPreviewAccess.IsPrivateDemoAdministrator(login, privateAdministrator))
+            throw new InvalidOperationException("This operator login is managed offline.");
         var configured = options.Identities.SingleOrDefault(i => string.Equals(i.LoginName, login, StringComparison.OrdinalIgnoreCase));
         if (request.AccountId is not null)
         {
@@ -110,7 +114,8 @@ public static class DemoStaffAuthentication
             AuthenticationProviderKind.Mock, AccountPopulation.Staff, status,
             new ExternalIdentityKey("mock", options.ApplicationId, subjectId ?? Guid.NewGuid().ToString("D"))), actorId);
 
-    public static void MapDemoStaffAccounts(this WebApplication app, MockAuthenticationOptions options, string provider)
+    public static void MapDemoStaffAccounts(this WebApplication app, MockAuthenticationOptions options, string provider,
+        string? privateAdministrator = null)
     {
         var group = app.MapGroup("/api/admin/security/demo-accounts").RequireAuthorization();
         group.AddEndpointFilter(async (context, next) =>
@@ -128,7 +133,7 @@ public static class DemoStaffAuthentication
             try
             {
                 return Results.Ok(Enroll(options, provider, accounts, request,
-                    actor.FindFirstValue(AccountSecurityHosting.AccountIdClaim)!));
+                    actor.FindFirstValue(AccountSecurityHosting.AccountIdClaim)!, privateAdministrator));
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException)
             {

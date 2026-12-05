@@ -55,6 +55,11 @@ loginForm.addEventListener('submit', async event => {
         const result = await response.json();
         if (!response.ok) throw Error(result.error || 'Sign-in could not be completed.');
         password.value = '';
+        if (result.comingSoon === true) {
+            sessionStorage.removeItem('studio-announcements-login');
+            location.replace('/coming-soon');
+            return;
+        }
         if (result.accountState === 'PendingAccess') {
             sessionStorage.removeItem('studio-announcements-login');
             location.replace('/#studio=access-pending');

@@ -1,12 +1,12 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{JSDOM}=require('jsdom');
 const root=path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-async function fixture(t,options){
+async function fixture(t,options,loginResponse={accountState:'PendingAccess'}){
  const dom=new JSDOM(fs.readFileSync(path.join(root,'login.html'),'utf8'),{url:'https://studio.test/login',runScripts:'outside-only'});t.after(()=>dom.window.close());
  const w=dom.window,requests=[],navigation=[];
  w.navigateForTest=url=>navigation.push(url);
- w.fetch=async(url,request)=>{requests.push({url,request});return {ok:true,status:200,json:async()=>url.endsWith('/options')?options:{accountState:'PendingAccess'}};};
- w.eval(fs.readFileSync(path.join(root,'login.js'),'utf8').replaceAll("location.replace('/#studio=access-pending')","window.navigateForTest('/#studio=access-pending')").replace("location.assign('/api/auth/entra')","window.navigateForTest('/api/auth/entra')"));await settle();
+ w.fetch=async(url,request)=>{requests.push({url,request});return {ok:true,status:200,json:async()=>url.endsWith('/options')?options:loginResponse};};
+ w.eval(fs.readFileSync(path.join(root,'login.js'),'utf8').replaceAll("location.replace('/#studio=access-pending')","window.navigateForTest('/#studio=access-pending')").replace("location.assign('/api/auth/entra')","window.navigateForTest('/api/auth/entra')").replace("location.replace('/coming-soon')","window.navigateForTest('/coming-soon')"));await settle();
  return {w,d:w.document,requests,navigation,submit:async()=>{w.document.getElementById('loginForm').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();}};
 }
 for(const provider of ['ActiveDirectory','LocalDatabase']) test(provider+' uses one credential form without a provider choice',async t=>{
@@ -36,3 +36,11 @@ test('an unknown configured provider leaves sign-in disabled',async t=>{
  assert.equal(d.getElementById('signInButton').disabled,true);assert.match(d.getElementById('error').textContent,/not configured/);await submit();assert.equal(requests.length,1);
 });
 
+
+test('retired demo login follows only the holding response',async t=>{
+ const {d,requests,submit,navigation}=await fixture(t,{defaultSource:'Mock',defaultUserName:'studio.admin'},{comingSoon:true});
+ assert.equal(d.getElementById('passwordLabel').hidden,true);
+ await submit();
+ assert.deepEqual(JSON.parse(requests.at(-1).request.body),{userName:'studio.admin',password:''});
+ assert.deepEqual(navigation,['/coming-soon']);
+});

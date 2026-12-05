@@ -23,9 +23,11 @@ public static class AuthenticationEndpoints
         if (mock.Enabled && !mockEnabled) throw new InvalidOperationException("Mock authentication requires an explicitly isolated Development or Demo environment.");
         bool entraEnabled = app.Configuration.GetValue("Authentication:Entra:Enabled", false);
         string provider = StudioAuthenticationProvider.Resolve(app.Configuration, mockEnabled, entraEnabled);
+        string? privateAdministrator = app.Configuration["MockAuthentication:PrivateAdministratorLogin"];
         app.MapGet("/api/auth/options", () => Results.Ok(new
         {
-            defaultUserName = provider == "Mock" ? mock.Identities.FirstOrDefault()?.LoginName ?? "" : "",
+            defaultUserName = provider == "Mock" ? mock.Identities.FirstOrDefault(identity =>
+                StudioPreviewAccess.IsRetiredLogin(identity.LoginName))?.LoginName ?? "" : "",
             defaultSource = provider,
             demoAccountsEnabled = DemoStaffAuthentication.CanManage(mock, provider)
         })).AllowAnonymous();
@@ -33,6 +35,11 @@ public static class AuthenticationEndpoints
         app.MapPost("/api/auth/login", async (LoginRequest request, IServiceProvider services, HttpContext context) =>
         {
             if (string.IsNullOrWhiteSpace(request.UserName)) return Results.BadRequest(new { error = "User name is required." });
+            if (StudioPreviewAccess.IsRetiredLogin(request.UserName))
+            {
+                await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                return Results.Ok(new { comingSoon = true });
+            }
             if (provider == "EntraId" || !StudioAuthenticationProvider.AcceptsSource(provider, request.Source))
                 return Results.BadRequest(new { error = "Use the configured sign-in service." });
             AuthenticationResult result = provider switch
@@ -40,7 +47,7 @@ public static class AuthenticationEndpoints
                 "ActiveDirectory" => services.GetService<IAuthenticator>()?.Authenticate(request.UserName, request.Password)
                     ?? AuthenticationResult.Failed(AuthenticationFailure.ProviderUnavailable),
                 "LocalDatabase" => new LocalDatabaseAuthenticator(services.GetRequiredService<ILocalCredentialStore>()).Authenticate(request.UserName, request.Password),
-                "Mock" => DemoStaffAuthentication.Authenticate(mock, services.GetRequiredService<IAccountStore>(), request.UserName),
+                "Mock" => DemoStaffAuthentication.Authenticate(mock, services.GetRequiredService<IAccountStore>(), request.UserName, privateAdministrator),
                 _ => AuthenticationResult.Failed(AuthenticationFailure.Prohibited)
             };
             if (!result.IsAuthenticated) return Results.Unauthorized();
@@ -73,7 +80,8 @@ public static class AuthenticationEndpoints
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.Ok(new { signedOut = true });
         }).RequireAuthorization();
-        app.MapDemoStaffAccounts(mock, provider);
+        app.MapGet(StudioPreviewAccess.ComingSoonPath, StudioPreviewAccess.Page).AllowAnonymous();
+        app.MapDemoStaffAccounts(mock, provider, privateAdministrator);
         app.MapCommonAccountAdministration("/api/admin/security/accounts", AccountPopulation.Staff,
             new Dictionary<AuthenticationProviderKind, string>
             {
@@ -106,10 +114,20 @@ public static class StudioSignIn
 
     public static async Task ValidateCookieAsync(CookieValidatePrincipalContext context)
     {
+        if (StudioPreviewAccess.IsRetiredLogin(context.Principal?.FindFirstValue("login_name")))
+        {
+            await StudioPreviewAccess.RejectRetiredCookie(context);
+            return;
+        }
         await AccountSecurityHosting.ValidateCookieAsync(context);
         if (context.Principal is null) return;
         var services = context.HttpContext.RequestServices;
         var account = services.GetRequiredService<IAccountStore>().Find(context.Principal.FindFirstValue(AccountSecurityHosting.AccountIdClaim)!);
+        if (StudioPreviewAccess.IsRetiredLogin(account?.LoginName))
+        {
+            await StudioPreviewAccess.RejectRetiredCookie(context);
+            return;
+        }
         if (account?.Status != SecurityAccountStatus.Active) return;
         var store = new GlobalOperationalRoleStore(services.GetRequiredService<StudioDatabase>());
         var decision = await new PermissionAuthorizer(store).AuthorizeAsync(AuthorizationSubject.Create(account.LoginName,
@@ -133,8 +151,10 @@ public static class StudioSignIn
     public static async Task<ClaimsPrincipal?> CreatePrincipalAsync(VerifiedIdentity identity, IServiceProvider services,
         CancellationToken cancellationToken, ApplicationUserInfo? profile = null)
     {
+        if (StudioPreviewAccess.IsRetiredLogin(identity.LoginName)) return null;
         var provisioning = services.GetRequiredService<Common.Security.Services.AccountProvisioningService>();
         var account = provisioning.Provision(identity, AccountPopulation.Staff).Account;
+        if (StudioPreviewAccess.IsRetiredLogin(account.LoginName)) return null;
         SyncDirectoryProfile(identity,profile,services);
         if (account.Status is SecurityAccountStatus.Disabled or SecurityAccountStatus.Suspended) return null;
         List<Claim> claims = [new(ClaimTypes.NameIdentifier, account.LoginName), new(ClaimTypes.Name, account.DisplayName), new("login_name", account.LoginName)];

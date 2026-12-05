@@ -164,6 +164,12 @@ if (builder.Configuration.GetValue("Authentication:Entra:Enabled", false))
         new Common.Security.Integration.ExternalIdentityRegistration("studio-entra", issuer, AuthenticationProviderKind.EntraId, [tenant])),
         async (context, identity) =>
         {
+            if (StudioPreviewAccess.IsRetiredLogin(identity.LoginName))
+            {
+                context.Response.Redirect(StudioPreviewAccess.ComingSoonPath);
+                context.HandleResponse();
+                return;
+            }
             try
             {
                 var principal = await StudioSignIn.CreatePrincipalAsync(identity, context.HttpContext.RequestServices, context.HttpContext.RequestAborted);
@@ -365,6 +371,7 @@ app.UseAuthentication();
 app.UseCommonAccountEnforcement("/login", StudioAccessPresentation.PendingPaths(app.Environment.WebRootPath));
 app.UseRateLimiter();
 app.UseMiddleware<WorkDayDeviceTokenMiddleware>();
+app.Use(StudioPreviewAccess.GuardAsync);
 app.Use(async (context, next) => { bool document = context.Request.Path == "/" || context.Request.Path.Equals("/index.html", StringComparison.OrdinalIgnoreCase); if (document && context.User.Identity?.IsAuthenticated != true) { context.Response.Redirect("/login"); return; } await next(); });
 app.UseAuthorization();
 app.UseStaticFiles(new StaticFileOptions

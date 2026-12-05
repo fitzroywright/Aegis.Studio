@@ -123,6 +123,8 @@ public sealed class OfflineAdministratorBootstrap(StudioDatabase database, MockA
     {
         if (!MockEnvironmentPolicy.IsPermitted(mock.Enabled, mock.EnvironmentName, mock.IsolationConfirmed) || mock.ApplicationId != Application)
             throw new InvalidOperationException("Bootstrap requires isolated Demo or Development configuration; Production is prohibited.");
+        if (Authentication.StudioPreviewAccess.IsRetiredLogin(request.LoginName))
+            throw new InvalidOperationException("The retired demo login cannot receive application access.");
         _ = new MockAuthenticator(mock); // Also reject duplicate server-owned subjects and aliases.
         var identity = mock.Identities.SingleOrDefault(x => x.LoginName == request.LoginName && x.SubjectId == request.SubjectId);
         if (identity is null) throw new InvalidOperationException("The exact selected login and subject must be in the server-owned mock allowlist.");
