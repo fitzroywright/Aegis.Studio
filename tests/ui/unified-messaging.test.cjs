@@ -143,6 +143,7 @@ test('System Message opens its complete original in the Unified Inbox reading pa
   assert.equal(pane.querySelector('.studio-chat-body').textContent,'  Verify 123456\n<original>  ');
   assert.match(pane.querySelector('details').textContent,/X-Provider: <header>/);
   assert.equal(pane.querySelector('a').getAttribute('href'),'/api/message-attachments/original');
+  assert.equal(pane.querySelector('a').dataset.studioAttachmentName,'original-message.eml');
   assert.equal(pane.querySelector('[data-email-classification]'),null);
  }finally{dom.window.close();}
 });

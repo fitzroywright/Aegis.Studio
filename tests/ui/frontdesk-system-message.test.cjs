@@ -35,6 +35,7 @@ test('Front Desk uses the current sidebar for a system message and opens its exa
  assert.deepEqual([...attachments.querySelectorAll('a')].map(link=>[link.textContent,link.getAttribute('href')]),[
   ['Original email.eml','/api/message-attachments/original-email'],['<img src=x onerror=alert(1)>','/api/attachments/safe-file']]);
  assert.equal(attachments.querySelectorAll('a svg[aria-hidden="true"]').length,2);
+ assert.equal(attachments.querySelector('a').dataset.studioAttachmentName,'Original email.eml');
  assert.equal(attachments.querySelector('img'),null);
  sidebar.querySelector('[data-fd-system-open]').click();
  sidebar.querySelector('[data-fd-system-manage]').click();
@@ -70,6 +71,7 @@ test('Front Desk shows enquiry attachments only when the conversation file endpo
  const attachment=w.document.querySelector('[data-fd-message-files] a');
  assert.equal(attachment.textContent,'Reference photo.jpg');
  assert.equal(attachment.getAttribute('href'),'/api/attachments/email-file');
+ assert.equal(attachment.dataset.studioAttachmentName,'Reference photo.jpg');
  assert.ok(attachment.querySelector('svg'));
  assert.match(w.document.querySelector('.fd-enquiry-message').textContent,/Please see the reference/);
  assert.equal(fixture.calls.filter(({url})=>url==='/api/conversations/inquiry/attachments').length,1);
