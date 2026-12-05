@@ -8720,6 +8720,7 @@ body .topbar {
   align-items: flex-start;
 }
 .studio-navigation-group { position: relative; }
+.studio-navigation-split > .studio-navigation-group { position: static; }
 .studio-navigation-group > summary {
   list-style: none;
   cursor: pointer;
@@ -8732,6 +8733,7 @@ body .topbar {
 .studio-navigation-group > .studio-admin-popover {
   inset-inline: 0 auto;
 }
+.studio-navigation-split .studio-admin-popover { width: max-content; }
 .studio-navigation-chevron { line-height: 1; }
 :is(.studio-navigation-tools > button,.studio-navigation-split > button,.studio-navigation-group > summary) {
   display: inline-flex;
@@ -8826,7 +8828,6 @@ body .topbar {
   .studio-navigation-split { flex-wrap: wrap; }
   .studio-navigation-split > button { flex: 0 0 calc(100% - 40px); }
   .studio-navigation-split > .studio-navigation-group {
-    position: static;
     flex: 0 0 100%;
   }
   .studio-navigation-split > .studio-navigation-group > summary {

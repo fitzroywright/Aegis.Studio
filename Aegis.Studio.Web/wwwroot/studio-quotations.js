@@ -1,6 +1,7 @@
 (() => {
     const route='/api/frontdesk/quotations';
     const ui=window.StudioCommercialUI;
+    const pageSize=50;
     const statusOptions=['Draft','Issued','AwaitingAcceptance','Accepted','Declined','Expired','Superseded','Cancelled','ConvertedToBooking'];
     const label=status=>status.replace(/([a-z])([A-Z])/g,'$1 $2');
     const date=value=>value?new Date(value).toLocaleDateString(undefined,{timeZone:'America/Jamaica'}):'—';
@@ -8,33 +9,43 @@
     const format=(amount,currency)=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format(amount);
     let screen, refreshTimer;
     async function render({clientId='',quoteId=''}={}){
-        const token=screen={clientId,selected:quoteId,filter:'',sort:'expires',direction:1};
+        clearInterval(refreshTimer);
+        const token=screen={selected:'',filter:'',sort:'expires',direction:1,page:1,outsidePage:false};
         const allowed=await ui.permissions();
         if(screen!==token)return;
-        const current=()=>screen===token&&document.body.dataset.studioView==='frontdesk'&&Boolean(document.querySelector('[data-quotation-grid]'));
         const workspaceNames=new Map(frontDeskWorkspaces.map(w=>[w.id,w.name]));
         genericView.innerHTML=`<section class="fd-reception fd-unified-work studio-quotation-screen" data-quotation-grid aria-label="Quotations">
             <div class="fd-service-desk">
                 <section class="fd-appointment-list">
                     <header class="fd-grid-toolbar"><div class="fd-new-actions">
                         ${ui.xButton('Back to Front Desk','quote-back')}${allowed.includes('studio.quotations.create')?ui.xButton('＋ New Quote','quote-create'):''}
-                    </div><label>Quotation status<select data-status aria-label="Quotation status"><option value="">All Quotations</option>
-                    ${statusOptions.filter(s=>s!=='Superseded').map(s=>`<option value="${s}">${label(s)}</option>`).join('')}<option value="ExpiringSoon">Expiring Soon</option></select></label></header>
-                    <div class="fd-appointment-scroll" data-list><p role="status">Loading quotations…</p></div>
-                    <div class="fd-pagination" data-count></div>
+                    </div></header>
+                    <div class="fd-appointment-scroll" data-list></div>
+                    <footer class="fd-pagination" aria-label="Quotation pages">
+                        <span data-count role="status">Loading quotations…</span>
+                        <button type="button" data-quote-prev disabled>Previous</button>
+                        <span data-page></span>
+                        <button type="button" data-quote-next disabled>Next</button>
+                    </footer>
                 </section>
-                <aside class="fd-detail" data-detail aria-label="Quotation details"></aside>
-            </div><p role="alert" data-error></p></section>`;
+                <aside class="fd-selected-request" data-detail aria-label="Quotation details"></aside>
+            </div><p class="fd-warning" role="alert" data-error hidden></p></section>`;
         const host=genericView.querySelector('[data-quotation-grid]');
+        const current=()=>screen===token&&host.isConnected&&document.body.dataset.studioView==='frontdesk';
         const detail=host.querySelector('[data-detail]');
         const list=host.querySelector('[data-list]');
         const error=host.querySelector('[data-error]');
         const back=()=>{clearInterval(refreshTimer);screen=null;return showFrontDesk();};
         host.querySelector('[data-quote-back]').onclick=()=>void back();
-        host.querySelector('[data-quote-create]')?.addEventListener('click',()=>editor({clientId,done:async saved=>{
-            token.selected=saved.id;await load();await showDetail();
-        }}).catch(e=>error.textContent=e.message));
-        host.querySelector('[data-status]').onchange=event=>{token.filter=event.target.value;paintRows();};
+        const count=host.querySelector('[data-count]');
+        const page=host.querySelector('[data-page]');
+        const previous=host.querySelector('[data-quote-prev]');
+        const next=host.querySelector('[data-quote-next]');
+        const reportError=e=>{error.textContent=e.message;error.hidden=false;};
+        host.querySelector('[data-quote-create]')?.addEventListener('click',()=>editor({
+            clientId,done:saved=>load(saved.id)
+        }).catch(reportError));
+
         const columns=[
             ['reference','Quotation','text',q=>q.reference],['customer','Customer','text',q=>q.customer.name],
             ['description','Description','text',q=>q.content.title],['location','Location','text',q=>q.content.location||workspaceNames.get(q.content.workspaceId)||''],
@@ -42,47 +53,148 @@
             ['total','Total','currency',q=>q.pricing.total],['status','Status','status',q=>q.status],
             ['employee','Employee','text',q=>q.content.assignedEmployee||q.createdBy]
         ];
-        let quotes=[];
+        let quotes=[], loadRevision=0, pendingLoads=0, detailRevision=0, detailId='', rowMarkup;
         const filters={};
-        list.innerHTML=`<table class="fd-next-table fd-compact-table"><thead><tr>${columns.map(([key,name,type])=>
-            `<th aria-sort="none"><button class="link-button" type="button" data-sort="${key}">${name}</button>
-            ${type==='text'?`<input type="search" data-filter="${key}" aria-label="Filter ${name}">`:''}</th>`).join('')}</tr></thead><tbody></tbody></table>`;
-        list.querySelectorAll('[data-filter]').forEach(input=>input.oninput=()=>{filters[input.dataset.filter]=input.value.toLowerCase().trim();paintRows();});
-        list.querySelectorAll('[data-sort]').forEach(button=>button.onclick=()=>{
+        const statusFilter=`<label class="sj-column-filter"><select data-status aria-label="Filter by quotation status">
+            <option value="">All statuses</option>
+            ${statusOptions.filter(s=>s!=='Superseded').map(s=>`<option value="${s}">${label(s)}</option>`).join('')}
+            <option value="ExpiringSoon">Expiring Soon</option></select></label>`;
+        list.innerHTML=`<table class="fd-next-table fd-compact-table" aria-label="Quotations">
+            <colgroup>${columns.map(([key])=>`<col data-column="${key}">`).join('')}</colgroup>
+            <thead><tr>${columns.map(([key,name,type])=>`<th scope="col">
+                <div class="sj-job-header">
+                    <button class="fd-sort-header" type="button" data-sort="${key}">${name} <span aria-hidden="true">↕</span></button>
+                    ${type==='text'?`<input type="search" data-sj-search data-filter="${key}" aria-label="Filter ${name}" placeholder="Search…" autocomplete="off">`:type==='status'?statusFilter:''}
+                </div>
+            </th>`).join('')}</tr></thead><tbody></tbody></table>`;
+        const body=list.querySelector('tbody');
+        const sortButtons=[...list.querySelectorAll('[data-sort]')];
+
+        function changePage(pageNumber){
+            token.page=pageNumber;
+            token.outsidePage=false;
+            list.scrollTop=0;
+            void paintRows();
+        }
+        previous.onclick=()=>changePage(token.page-1);
+        next.onclick=()=>changePage(token.page+1);
+        list.querySelector('[data-status]').onchange=event=>{token.filter=event.target.value;changePage(1);};
+        list.querySelectorAll('[data-filter]').forEach(input=>input.oninput=()=>{
+            filters[input.dataset.filter]=input.value.toLowerCase().trim();
+            changePage(1);
+        });
+        sortButtons.forEach(button=>button.onclick=()=>{
             const sort=button.dataset.sort;
             token.direction=sort===token.sort?-token.direction:1;
-            token.sort=sort;paintRows();
+            token.sort=sort;
+            changePage(1);
         });
-        function paintRows(){
-            const filtered=quotes.filter(q=>(!token.filter||(token.filter==='ExpiringSoon'?
-                ['Issued','AwaitingAcceptance'].includes(q.status)&&Date.parse(q.content.expiresAt)-Date.now()<=7*86400000:
-                token.filter===q.status))&&columns.every(([key,,,read])=>!filters[key]||String(read(q)).toLowerCase().includes(filters[key])));
-            const value=columns.find(([key])=>key===token.sort)[3];
-            filtered.sort((a,b)=>token.direction*(typeof value(a)==='number'?value(a)-value(b):String(value(a)).localeCompare(String(value(b)))));
-            list.querySelectorAll('[data-sort]').forEach(button=>button.closest('th').setAttribute('aria-sort',
-                button.dataset.sort===token.sort?(token.direction===1?'ascending':'descending'):'none'));
-            list.querySelector('tbody').innerHTML=filtered.length?filtered.map(q=>`<tr data-quote="${q.id}" tabindex="0" aria-selected="${token.selected===q.id}">${columns.map(([, ,kind,read])=>{
-                const cell=read(q);
-                return `<td>${kind==='status'?`<span class="studio-status-pill">${esc(label(cell))}</span>`:esc(kind==='date'?date(cell):kind==='currency'?format(cell,q.pricing.currency):cell)}</td>`;
-            }).join('')}</tr>`).join(''):'<tr><td colspan="9">No matching quotations.</td></tr>';
-            host.querySelector('[data-count]').textContent=filtered.length+' quotations';
-            list.querySelectorAll('[data-quote]').forEach(row=>{
-                row.onclick=()=>{token.selected=row.dataset.quote;paintRows();void showDetail();};
-                row.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();row.click();}};
-            });
+        function selectRow(id){
+            token.selected=id;
+            token.outsidePage=false;
+            markSelection();
+            void showDetail(id);
         }
-        async function load(){
+        body.onclick=event=>{
+            const row=event.target.closest('[data-quote]');
+            if(row)selectRow(row.dataset.quote);
+        };
+        body.onkeydown=event=>{
+            const row=event.target.closest('[data-quote]');
+            if(row&&(event.key==='Enter'||event.key===' ')){
+                event.preventDefault();
+                selectRow(row.dataset.quote);
+            }
+        };
+        function markSelection(){
+            for(const row of body.querySelectorAll('[data-quote]')){
+                row.setAttribute('aria-selected',String(row.dataset.quote===token.selected));
+            }
+        }
+        async function paintRows(revealId){
+            const now=Date.now();
+            const filtered=quotes.filter(q=>{
+                const expiresIn=Date.parse(q.content.expiresAt)-now;
+                const statusMatch=!token.filter||(token.filter==='ExpiringSoon'?
+                    ['Issued','AwaitingAcceptance'].includes(q.status)&&expiresIn>0&&expiresIn<=7*86400000:
+                    token.filter===q.status);
+                return statusMatch&&columns.every(([key,,,read])=>
+                    !filters[key]||String(read(q)??'').toLowerCase().includes(filters[key]));
+            });
+            const [, ,kind,value]=columns.find(([key])=>key===token.sort);
+            filtered.sort((a,b)=>{
+                const left=value(a), right=value(b);
+                const order=kind==='currency'?left-right:kind==='date'?
+                    (Date.parse(left)||0)-(Date.parse(right)||0):
+                    String(left??'').localeCompare(String(right??''),undefined,{sensitivity:'base',numeric:true});
+                return token.direction*order;
+            });
+            for(const button of sortButtons){
+                const active=button.dataset.sort===token.sort;
+                const direction=token.direction===1?'ascending':'descending';
+                button.closest('th').setAttribute('aria-sort',active?direction:'none');
+                button.querySelector('span').textContent=active?(token.direction===1?'↑':'↓'):'↕';
+            }
+
+            const pages=Math.max(1,Math.ceil(filtered.length/pageSize));
+            let selection=token.selected;
+            if(revealId){
+                const index=filtered.findIndex(q=>q.id===revealId);
+                token.outsidePage=index<0;
+                if(index>=0)token.page=Math.floor(index/pageSize)+1;
+                selection=revealId;
+            }
+            token.page=Math.min(Math.max(1,token.page),pages);
+            const start=(token.page-1)*pageSize, end=Math.min(start+pageSize,filtered.length);
+            const visible=filtered.slice(start,end);
+            if(!token.outsidePage&&!visible.some(q=>q.id===selection))selection=visible[0]?.id||'';
+            const selectionChanged=selection!==token.selected;
+            token.selected=selection;
+
+            const markup=visible.map(q=>`<tr class="fd-appointment-row" data-quote="${esc(q.id)}" tabindex="0">${columns.map(([, ,type,read])=>{
+                const cell=read(q);
+                const rendered=type==='status'?`<span class="studio-status-pill">${esc(label(cell))}</span>`:
+                    esc(type==='date'?date(cell):type==='currency'?format(cell,q.pricing.currency):cell);
+                return `<td>${rendered}</td>`;
+            }).join('')}</tr>`).join('')||`<tr><td colspan="${columns.length}">No matching quotations.</td></tr>`;
+            if(markup!==rowMarkup){
+                const focusedId=body.contains(document.activeElement)?document.activeElement.dataset.quote:'';
+                body.innerHTML=rowMarkup=markup;
+                if(focusedId)[...body.querySelectorAll('[data-quote]')].find(row=>row.dataset.quote===focusedId)?.focus({preventScroll:true});
+            }
+            markSelection();
+            const range=`${filtered.length?`${start+1}–${end}`:'0'} of ${filtered.length} quotations`;
+            if(count.textContent!==range)count.textContent=range;
+            page.textContent=`Page ${token.page} of ${pages}`;
+            previous.disabled=token.page<=1;
+            next.disabled=token.page>=pages;
+            if(selectionChanged||revealId||!selection)await showDetail(selection);
+        }
+        async function load(revealId){
+            const revision=++loadRevision;
+            pendingLoads++;
             try{
                 const rows=await json(route+(clientId?'?clientId='+encodeURIComponent(clientId):''));
-                if(!current())return;
+                if(!current()||revision!==loadRevision)return;
+                error.hidden=true;
+                const selection=token.selected;
+                const before=quotes.find(q=>q.id===selection);
                 quotes=rows;
-                paintRows();
-            }catch(e){if(current())error.textContent=e.message;}
+                const after=quotes.find(q=>q.id===selection);
+                const detailChanged=after&&(after.editVersion!==before?.editVersion||after.status!==before?.status);
+                await paintRows(revealId);
+                if(current()&&revision===loadRevision&&!revealId&&detailChanged&&token.selected===selection&&detailId===selection){
+                    await showDetail(selection);
+                }
+            }catch(e){
+                if(current()&&revision===loadRevision)reportError(e);
+            }finally{pendingLoads--;}
         }
-        let detailRevision=0;
-        async function showDetail(id=token.selected){
-            if(!id){detail.textContent='Select a quotation.';return;}
+        async function showDetail(id){
             const revision=++detailRevision;
+            detailId=id;
+            if(!id){detail.textContent='No matching quotations.';return;}
+            detail.innerHTML='<p role="status">Loading quotation…</p>';
             try{
                 const record=await json(`${route}/${id}`);
                 if(!current()||revision!==detailRevision)return;
@@ -126,27 +238,24 @@
                     button.disabled=true;
                     try{
                         const key=button.dataset.quoteAction;
-                        if(key==='edit'||key==='revise')await editor({quote:q,revise:key==='revise',done:async saved=>{
-                            token.selected=saved.id;await load();await showDetail();
-                        }});
+                        if(key==='edit'||key==='revise')await editor({
+                            quote:q,revise:key==='revise',done:saved=>load(saved.id)
+                        });
                         else{
                             const changed=await act(q,key);
-                            if(changed){token.selected=changed.id;await load();await showDetail();}
+                            if(changed)await load(changed.id);
                         }
-                    }catch(e){detail.querySelector('[role=alert]').textContent=e.message;}
-                    finally{button.disabled=false;}
+                    }catch(e){
+                        if(current()&&revision===detailRevision)detail.querySelector('[role=alert]').textContent=e.message;
+                    }finally{button.disabled=false;}
                 });
-            }catch(e){if(current())detail.textContent=e.message;}
+            }catch(e){if(current()&&revision===detailRevision)detail.textContent=e.message;}
         }
-        await load();await showDetail();
-        clearInterval(refreshTimer);
-        refreshTimer=setInterval(async()=>{
-            if(!current()){clearInterval(refreshTimer);return;}
-            const selected=quotes.find(q=>q.id===token.selected);
-            const before=selected?.editVersion+':'+selected?.status;
-            await load();
-            const next=quotes.find(q=>q.id===token.selected);
-            if(next&&next.editVersion+':'+next.status!==before)await showDetail();
+        await load(quoteId);
+        if(!current())return;
+        refreshTimer=setInterval(()=>{
+            if(!current())clearInterval(refreshTimer);
+            else if(!pendingLoads)void load();
         },15000);
     }
 
