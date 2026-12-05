@@ -13,7 +13,6 @@
         const token=screen={selected:'',filter:'',sort:'expires',direction:1,page:1,outsidePage:false};
         const allowed=await ui.permissions();
         if(screen!==token)return;
-        const workspaceNames=new Map(frontDeskWorkspaces.map(w=>[w.id,w.name]));
         genericView.innerHTML=`<section class="fd-reception fd-unified-work studio-quotation-screen" data-quotation-grid aria-label="Quotations">
             <div class="fd-service-desk">
                 <section class="fd-appointment-list">
@@ -48,10 +47,9 @@
 
         const columns=[
             ['reference','Quotation','text',q=>q.reference],['customer','Customer','text',q=>q.customer.name],
-            ['description','Description','text',q=>q.content.title],['location','Location','text',q=>q.content.location||workspaceNames.get(q.content.workspaceId)||''],
+            ['description','Description','text',q=>q.content.title],
             ['issued','Issued','date',q=>q.issuedAt||''],['expires','Expires','date',q=>q.content.expiresAt],
-            ['total','Total','currency',q=>q.pricing.total],['status','Status','status',q=>q.status],
-            ['employee','Employee','text',q=>q.content.assignedEmployee||q.createdBy]
+            ['total','Total','currency',q=>q.pricing.total],['status','Status','status',q=>q.status]
         ];
         let quotes=[], loadRevision=0, pendingLoads=0, detailRevision=0, detailId='', rowMarkup;
         const filters={};
@@ -62,9 +60,10 @@
         list.innerHTML=`<table class="fd-next-table fd-compact-table" aria-label="Quotations">
             <colgroup>${columns.map(([key])=>`<col data-column="${key}">`).join('')}</colgroup>
             <thead><tr>${columns.map(([key,name,type])=>`<th scope="col">
-                <div class="sj-job-header">
-                    <button class="fd-sort-header" type="button" data-sort="${key}">${name} <span aria-hidden="true">↕</span></button>
-                    ${type==='text'?`<input type="search" data-sj-search data-filter="${key}" aria-label="Filter ${name}" placeholder="Search…" autocomplete="off">`:type==='status'?statusFilter:''}
+                <div class="${type==='status'?'quotation-status-heading':'sj-job-header'}">
+                    ${type==='status'?statusFilter:''}
+                    <button class="fd-sort-header" type="button" data-sort="${key}" aria-label="Sort by ${name}">${type==='status'?'':name+' '}<span aria-hidden="true">↕</span></button>
+                    ${type==='text'?`<input type="search" data-sj-search data-filter="${key}" aria-label="Filter ${name}" placeholder="Search…" autocomplete="off">`:''}
                 </div>
             </th>`).join('')}</tr></thead><tbody></tbody></table>`;
         const body=list.querySelector('tbody');
