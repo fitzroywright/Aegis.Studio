@@ -24,11 +24,12 @@ internal sealed record GalleryHostedPayment(string TransactionReference, Uri Che
 internal sealed record GalleryPaymentObservation(string Reference, string TransactionReference, long AmountMinor,
     string Currency, GalleryPaymentState State);
 
-internal sealed record GalleryPaymentSignal(string EventId, string Reference, string TransactionReference);
+internal sealed record GalleryPaymentSignal(string EventId, string EventType, string Reference, string TransactionReference);
 
 internal interface IGalleryPaymentGateway
 {
     string Name { get; }
+    bool SupportsRefunds => false;
     Task<GalleryHostedPayment> Start(string mode, GalleryPaymentRequest payment, CancellationToken cancellationToken);
     Task<GalleryPaymentObservation?> Retrieve(string mode, string reference, CancellationToken cancellationToken);
     Task Refund(string mode, string reference, CancellationToken cancellationToken);
@@ -44,6 +45,7 @@ internal sealed class WiPayGalleryGateway(HttpClient http, ISecretProvider secre
     private const string SandboxHost = "jmsb.wipayfinancial.com";
     private const string SecretPrefix = "GalleryCommerce:WiPay:Sandbox:";
     public string Name => Provider;
+    public bool SupportsRefunds => true;
 
     public async Task<GalleryHostedPayment> Start(string mode, GalleryPaymentRequest payment, CancellationToken cancellationToken)
     {
@@ -133,12 +135,14 @@ internal sealed class WiPayGalleryGateway(HttpClient http, ISecretProvider secre
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
         var eventId = String(root, "id");
+        var eventType = String(root, "event");
         if (!Guid.TryParse(eventId, out _) || eventId != headers["X-WiPay-Webhook-Id"].ToString() ||
-            String(root, "api_family") != "payments_api" || String(root, "event") != headers["X-WiPay-Webhook-Event"].ToString() ||
+            String(root, "api_family") != "payments_api" || eventType is not { Length: > 8 and <= 64 } ||
+            !eventType.StartsWith("payment.", StringComparison.Ordinal) || eventType != headers["X-WiPay-Webhook-Event"].ToString() ||
             !root.TryGetProperty("data", out var data) || !ValidTransaction(String(data, "transaction_id")) ||
             String(data, "order_id") is not { Length: > 0 and <= 32 } reference)
             return null;
-        return new(eventId!, reference, String(data, "transaction_id")!);
+        return new(eventId!, eventType, reference, String(data, "transaction_id")!);
     }
 
     private static GalleryPaymentState State(string? status, string? description)

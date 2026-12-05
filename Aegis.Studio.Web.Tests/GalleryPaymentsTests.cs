@@ -83,13 +83,35 @@ public sealed class GalleryPaymentsTests
             ["X-WiPay-Webhook-Id"] = eventId, ["X-WiPay-Webhook-Event"] = "payment.success",
             ["X-WiPay-Webhook-Signature"] = "sha256=" + signature
         };
-        Assert.Equal(new GalleryPaymentSignal(eventId, "Order1", "SB-123"),
+        Assert.Equal(new GalleryPaymentSignal(eventId, "payment.success", "Order1", "SB-123"),
             await gateway.VerifyWebhook("sandbox", headers, bytes, default));
         bytes[^2] ^= 1;
         Assert.Null(await gateway.VerifyWebhook("sandbox", headers, bytes, default));
         headers["X-WiPay-Webhook-Timestamp"] = "1";
         Assert.Null(await gateway.VerifyWebhook("sandbox", headers, bytes, default));
     }
+
+    [Fact]
+    public async Task Refund_posts_only_to_the_saved_sandbox_transaction()
+    {
+        var gateway = Gateway(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://jmsb.wipayfinancial.com/wapi/transactions/SB-123/refund", request.RequestUri!.ToString());
+            Assert.Equal("wapi_test_fixture", request.Headers.GetValues("X-WAPI-Key").Single());
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created));
+        });
+        await gateway.Refund("sandbox", "SB-123", default);
+    }
+
+    [Theory]
+    [InlineData("payment.success", "Pending", false)]
+    [InlineData("payment.success", "Captured", true)]
+    [InlineData("payment.refunded", "Captured", false)]
+    [InlineData("payment.refunded", "Refunded", true)]
+    [InlineData("payment.failed", "Captured", true)]
+    public void Webhook_acknowledgment_depends_on_the_provider_snapshot(string type, string state, bool confirmed)
+        => Assert.Equal(confirmed, GalleryCommerceEndpoints.ConfirmsWebhook(type, Enum.Parse<GalleryPaymentState>(state)));
 
     private static WiPayGalleryGateway Gateway(Func<HttpRequestMessage, Task<HttpResponseMessage>> send, Secrets? secrets = null) =>
         new(new HttpClient(new Transport(send)), secrets ?? new Secrets(), TimeProvider.System);

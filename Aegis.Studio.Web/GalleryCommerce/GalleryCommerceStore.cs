@@ -65,6 +65,9 @@ internal sealed class GalleryCommerceStore(StudioDatabase database, TimeProvider
             alter table studio_gallery_payment_attempts add column if not exists verify_version bigint not null default 0;
             alter table studio_gallery_payment_attempts add column if not exists applied_version bigint not null default 0;
             create index if not exists studio_gallery_attempts_order on studio_gallery_payment_attempts(order_id,created_at desc);
+            create table if not exists studio_gallery_verified_webhooks(
+                attempt_id uuid not null references studio_gallery_payment_attempts(id), event_id uuid not null,
+                verified_at timestamptz not null default now(), primary key(attempt_id,event_id));
             create table if not exists studio_gallery_sales(
                 order_id uuid primary key references studio_gallery_orders(id),
                 attempt_id uuid not null unique references studio_gallery_payment_attempts(id),
@@ -220,7 +223,7 @@ internal sealed class GalleryCommerceStore(StudioDatabase database, TimeProvider
             throw new ArgumentException("Choose only one digital licence per photograph.");
         var delivery = Delivery(cart.Delivery, lines.Any(line => line.Fulfillment != Digital));
         var price = PricingEngine.Calculate(inputs, [], "JMD", 2, now);
-        if (price.Total <= 0 || price.Total > 1_000_000m)
+        if (price.Total <= 0 || price.Total > long.MaxValue / 100m)
             throw new ArgumentException("This order is outside the gallery payment limits.");
         var order = new GalleryFrozenOrder(cart.Id, publication, client, job, cart.Email, lines.ToArray(), delivery, price);
         Sql(connection, transaction, """
@@ -238,6 +241,13 @@ internal sealed class GalleryCommerceStore(StudioDatabase database, TimeProvider
         PublicV1Store.PublishedReferenceJob(connection, transaction, publication, client);
         var order = ReadOrder(connection, transaction, id, publication, client);
         return ViewOrder(connection, transaction, order);
+    }
+
+    internal GalleryOrderView StaffOrder(Guid id)
+    {
+        using var connection = database.OpenConnection();
+        using var transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
+        return ViewOrder(connection, transaction, ReadOrder(connection, transaction, id));
     }
 
     internal (GalleryAttempt Attempt, GalleryFrozenOrder Order, bool Created) ReserveAttempt(Guid publication, Guid client, Guid id)
@@ -312,6 +322,22 @@ internal sealed class GalleryCommerceStore(StudioDatabase database, TimeProvider
     {
         using var connection = database.OpenConnection();
         return ReadAttempt(connection, null, "provider=$1 and mode=$2 and reference=$3", provider, mode, reference);
+    }
+
+    internal bool WebhookVerified(Guid attempt, Guid eventId)
+    {
+        using var connection = database.OpenConnection();
+        return Exists(connection, null, """
+            select exists(select 1 from studio_gallery_verified_webhooks where attempt_id=$1 and event_id=$2)
+            """, attempt, eventId);
+    }
+
+    internal void MarkWebhookVerified(Guid attempt, Guid eventId)
+    {
+        using var connection = database.OpenConnection();
+        Sql(connection, null, """
+            insert into studio_gallery_verified_webhooks(attempt_id,event_id) values($1,$2) on conflict do nothing
+            """, attempt, eventId);
     }
 
     internal GalleryAttempt? PaidAttempt(Guid order)
@@ -423,6 +449,16 @@ internal sealed class GalleryCommerceStore(StudioDatabase database, TimeProvider
         var order = ReadOrder(connection, transaction, id, locked: true);
         if (order.Job != job)
             throw new PublicApiException(404, "order_unavailable", "This production order is unavailable.");
+        var current = Scalar(connection, transaction,
+            "select status from studio_gallery_print_work_orders where order_id=$1", id) as string ??
+            throw new PublicApiException(404, "order_unavailable", "This production order is unavailable.");
+        if (current == status)
+            return;
+        if (current is "Completed" or "Cancelled" || status == "Queued" ||
+            (current is "ReadyForPickup" or "Shipped" && status == "InProduction") ||
+            (status == "ReadyForPickup" && order.Delivery?.Method != "Pickup") ||
+            (status == "Shipped" && order.Delivery?.Method != "Delivery"))
+            throw Conflict("Choose a forward status that matches the order’s pickup or delivery method.");
         var updated = Scalar(connection, transaction, """
             update studio_gallery_print_work_orders w set status=$2,updated_by=$3,updated_at=now()
             from studio_gallery_orders o

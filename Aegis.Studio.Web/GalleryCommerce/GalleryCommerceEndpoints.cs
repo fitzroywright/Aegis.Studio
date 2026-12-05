@@ -54,23 +54,39 @@ internal static class GalleryCommerceEndpoints
                 .Select(entry => entry.Key).ToArray()))).RequireAuthorization();
 
         var administrator = app.MapGroup("/api/admin/gallery-commerce").RequireAuthorization(policy => policy.RequireRole("Administrator"));
-        administrator.MapGet("/gateway", () => Results.Ok(new { selection = store.Gateway(), providers = new[] { "disabled", WiPayGalleryGateway.Provider }, modes = new[] { WiPayGalleryGateway.Sandbox } }));
-        administrator.MapPut("/gateway", (GalleryGatewaySelection selection) => Staff(() =>
+        administrator.MapGet("/gateway", (IEnumerable<IGalleryPaymentGateway> gateways) => Results.Ok(new
         {
-            if (selection.Provider is not ("disabled" or WiPayGalleryGateway.Provider) || selection.Mode != WiPayGalleryGateway.Sandbox)
+            selection = store.Gateway(), providers = gateways.Select(x => x.Name).Prepend("disabled").ToArray(), modes = new[] { "sandbox" }
+        }));
+        administrator.MapPut("/gateway", (GalleryGatewaySelection selection, IEnumerable<IGalleryPaymentGateway> gateways) => Staff(() =>
+        {
+            if ((selection.Provider != "disabled" && !gateways.Any(gateway => gateway.Name == selection.Provider)) || selection.Mode != "sandbox")
                 throw new ArgumentException("Choose a supported sandbox gateway. Live gallery processing is disabled.");
             store.SaveGateway(selection);
             return Results.Ok(selection);
         }));
+        administrator.MapGet("/orders/{order:guid}", (Guid order, IEnumerable<IGalleryPaymentGateway> gateways) =>
+            Staff(() => Results.Ok(StaffPayment(store, order, gateways))));
+        administrator.MapPost("/orders/{order:guid}/reconcile", async (Guid order, IEnumerable<IGalleryPaymentGateway> gateways,
+            CancellationToken cancellationToken) => await Staff(async () =>
+            {
+                RequireExternal(app.Configuration);
+                if (store.PaidAttempt(order) is { } attempt)
+                    await Reconcile(store, attempt, gateways, cancellationToken);
+                return Results.Ok(StaffPayment(store, order, gateways));
+            }));
         administrator.MapPost("/orders/{order:guid}/refund", async (Guid order, IEnumerable<IGalleryPaymentGateway> gateways, CancellationToken cancellationToken) =>
             await Staff(async () =>
             {
                 RequireExternal(app.Configuration);
                 var attempt = store.PaidAttempt(order) ?? throw new PublicApiException(404, "payment_unavailable", "No captured gallery payment was found.");
-                await Reconcile(store, attempt, gateways, cancellationToken);
-                if (!store.ReserveRefund(attempt))
+                var provider = Gateway(gateways, attempt.Provider);
+                if (!provider.SupportsRefunds)
+                    throw new PublicApiException(409, "refund_unsupported", "The original gateway does not support automated refunds.");
+                if (await Reconcile(store, attempt, gateways, cancellationToken) != GalleryPaymentState.Captured ||
+                    !store.ReserveRefund(attempt))
                     throw new PublicApiException(409, "refund_unavailable", "This payment is already under review or refund is unavailable.");
-                await Gateway(gateways, attempt.Provider).Refund(attempt.Mode, attempt.TransactionReference!, cancellationToken);
+                await provider.Refund(attempt.Mode, attempt.TransactionReference!, cancellationToken);
                 return Results.Accepted();
             }));
 
@@ -198,21 +214,61 @@ internal static class GalleryCommerceEndpoints
                 return Failure(503, "checkout_initializing", "Retry after the checkout has initialized.");
             if (attempt.TransactionReference != signal.TransactionReference)
                 return Results.NoContent();
-            try { await Reconcile(store, attempt, gateways, context.RequestAborted); }
+            var eventId = Guid.Parse(signal.EventId);
+            if (store.WebhookVerified(attempt.Id, eventId))
+                return Results.NoContent();
+            try
+            {
+                var observation = await Reconcile(store, attempt, gateways, context.RequestAborted,
+                    state => ConfirmsWebhook(signal.EventType, state));
+                if (!ConfirmsWebhook(signal.EventType, observation))
+                    return Failure(503, "verification_pending", "The gateway has not confirmed this update yet.");
+                store.MarkWebhookVerified(attempt.Id, eventId);
+                return Results.NoContent();
+            }
             catch (GalleryPaymentUnavailableException error) { return Failure(503, "gateway_unavailable", error.Message); }
-            return Results.NoContent();
         });
     }
 
-    internal static async Task Reconcile(GalleryCommerceStore store, GalleryAttempt attempt,
-        IEnumerable<IGalleryPaymentGateway> gateways, CancellationToken cancellationToken)
+    internal static bool ConfirmsWebhook(string eventType, GalleryPaymentState? observation) =>
+        observation is not null && eventType switch
+        {
+            "payment.success" => observation is GalleryPaymentState.Captured or GalleryPaymentState.RefundPending
+                or GalleryPaymentState.Refunded or GalleryPaymentState.Restricted,
+            "payment.failed" => observation is not GalleryPaymentState.Pending,
+            "payment.refund_requested" => observation is GalleryPaymentState.RefundPending or GalleryPaymentState.Refunded,
+            "payment.refunded" => observation == GalleryPaymentState.Refunded,
+            "payment.chargeback_pending" or "payment.chargeback_processed" or "payment.fraud_confirmed" =>
+                observation is GalleryPaymentState.Restricted or GalleryPaymentState.Refunded,
+            "payment.chargeback_released" or "payment.refund_rejected" =>
+                observation is GalleryPaymentState.Captured or GalleryPaymentState.Refunded,
+            _ => true
+        };
+
+    internal static async Task<GalleryPaymentState?> Reconcile(GalleryCommerceStore store, GalleryAttempt attempt,
+        IEnumerable<IGalleryPaymentGateway> gateways, CancellationToken cancellationToken,
+        Func<GalleryPaymentState, bool>? accepts = null)
     {
         if (attempt.TransactionReference is not { } reference)
-            return;
+            return null;
         var verification = store.BeginVerification(attempt.Id);
         var observation = await Gateway(gateways, attempt.Provider).Retrieve(attempt.Mode, reference, cancellationToken);
-        if (observation is not null)
+        if (observation is not null && (accepts is null || accepts(observation.State)))
             store.Reconcile(attempt, observation, verification);
+        return observation?.State;
+    }
+
+    private static object StaffPayment(GalleryCommerceStore store, Guid order, IEnumerable<IGalleryPaymentGateway> gateways)
+    {
+        var view = store.StaffOrder(order);
+        var attempt = store.PaidAttempt(order);
+        bool supportsRefund = attempt is not null && gateways.Any(gateway => gateway.Name == attempt.Provider && gateway.SupportsRefunds);
+        return new
+        {
+            view.Id, view.Status, view.Receipt, view.Price,
+            provider = attempt?.Provider, mode = attempt?.Mode, refundRequested = attempt?.RefundRequested ?? false,
+            canRefund = view.Status == "Paid" && supportsRefund && attempt?.RefundRequested == false
+        };
     }
 
     private static bool Manage(ClaimsPrincipal user, JobAccessService access, Guid job) =>
