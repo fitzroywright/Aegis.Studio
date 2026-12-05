@@ -324,9 +324,9 @@ function renderFrontDesk(selectionOnly=false){
  const commands=()=>Array.from(createMenu.querySelectorAll('button:not([hidden])'));
  function openCreateMenu(last=false){
   const rect=createArrow.closest('.fd-create-split').getBoundingClientRect();
-  createMenu.style.left=Math.min(rect.left,window.innerWidth-196)+'px';
   createMenu.style.top=rect.bottom+4+'px';
   createMenu.showPopover();
+  createMenu.style.left=Math.max(8,Math.min(rect.left,document.documentElement.clientWidth-createMenu.offsetWidth-8))+'px';
   (last?commands().at(-1):commands()[0])?.focus();
  }
  createArrow.onclick=()=>createMenu.matches(':popover-open')?createMenu.hidePopover():openCreateMenu();

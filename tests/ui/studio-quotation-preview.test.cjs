@@ -13,7 +13,7 @@ const quote = {
 };
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-async function openQuotation(t, fetchPdf) {
+function quotationWindow(t, listed, records = listed) {
     const { window } = new JSDOM('<body data-studio-view="frontdesk"><main></main></body>', { runScripts: 'outside-only' });
     t.after(() => window.close());
     window.genericView = window.document.querySelector('main');
@@ -21,11 +21,11 @@ async function openQuotation(t, fetchPdf) {
     window.esc = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
     window.StudioCommercialUI = { permissions: async () => [], xButton: () => '<button data-quote-back></button>', table: () => '', priceSummary: () => '' };
     window.json = async url => {
-        if (url === route) return [quote];
-        assert.equal(url, route + '/' + quote.id);
-        return { quote, revisions: [], communications: [] };
+        if (url === route) return listed;
+        const record = records.find(item => url === route + '/' + item.id);
+        assert.ok(record, url);
+        return { quote: record, revisions: [], communications: [] };
     };
-    window.fetch = fetchPdf;
     window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
     window.HTMLDialogElement.prototype.close = function () {
         this.open = false;
@@ -34,6 +34,12 @@ async function openQuotation(t, fetchPdf) {
     for (const file of ['studio-dialog.js', 'studio-quotations.js'])
         window.eval(fs.readFileSync(path.join(webRoot, file), 'utf8'));
 
+    return window;
+}
+
+async function openQuotation(t, fetchPdf) {
+    const window = quotationWindow(t, [], [quote]);
+    window.fetch = fetchPdf;
     await window.StudioQuotations.render({ quoteId: quote.id });
     window.document.querySelector('[data-quote-preview]').click();
     return window;
@@ -80,4 +86,80 @@ test('non-PDF responses show an error instead of a blank preview', async t => {
     assert.equal(dialog.querySelector('iframe').hidden, true);
     assert.equal(dialog.querySelector('[role=alert]').hidden, false);
     assert.match(dialog.querySelector('[role=alert]').textContent, /unreadable quotation PDF/);
+});
+
+test('quotation filters and sort update the paged grid and its selected detail', async t => {
+    const expiresAt = new Date(Date.now() + 2 * 86400000).toISOString();
+    const records = Array.from({ length: 52 }, (_, index) => ({
+        ...quote,
+        id: 'quote-' + (index + 1),
+        reference: 'Q-' + (index + 1),
+        status: index < 50 ? 'Draft' : 'Issued',
+        current: true,
+        content: { ...quote.content, expiresAt, title: index === 51 ? 'School portraits' : quote.content.title }
+    }));
+    const window = quotationWindow(t, records);
+    const { document } = window;
+    const find = selector => document.querySelector(selector);
+    const selected = () => find('[data-quote][aria-selected=true]')?.dataset.quote;
+    const sidebar = () => find('[data-detail]').textContent;
+    await window.StudioQuotations.render();
+
+    assert.equal(selected(), 'quote-1');
+    assert.match(sidebar(), /Q-1 · Family portraits/);
+    assert.equal(find('[data-count]').textContent, '1–50 of 52 quotations');
+    assert.equal(find('[data-quote-prev]').disabled, true);
+    find('[data-quote-next]').click();
+    await flush();
+    assert.equal(find('[data-page]').textContent, 'Page 2 of 2');
+    assert.equal(find('[data-quote-next]').disabled, true);
+    assert.equal(selected(), 'quote-51');
+
+    const school = find('[data-quote="quote-52"]');
+    school.focus();
+    school.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+    assert.equal(document.activeElement, school);
+    assert.equal(selected(), 'quote-52');
+    assert.match(sidebar(), /Q-52 · School portraits/);
+
+    const status = find('thead [data-status]');
+    status.value = 'ExpiringSoon';
+    status.dispatchEvent(new window.Event('change'));
+    assert.equal(find('[data-page]').textContent, 'Page 1 of 1');
+    assert.equal(find('[data-count]').textContent, '1–2 of 2 quotations');
+    const description = find('[data-filter=description]');
+    description.focus();
+    description.value = 'school';
+    description.dispatchEvent(new window.Event('input'));
+    assert.equal(document.activeElement, description);
+    assert.equal(find('[data-count]').textContent, '1–1 of 1 quotations');
+    description.value = 'mismatch';
+    description.dispatchEvent(new window.Event('input'));
+    assert.equal(selected(), undefined);
+    assert.equal(sidebar(), 'No matching quotations.');
+
+    description.value = '';
+    description.dispatchEvent(new window.Event('input'));
+    status.value = '';
+    status.dispatchEvent(new window.Event('change'));
+    const sort = find('[data-sort=reference]');
+    sort.click();
+    assert.equal(sort.closest('th').getAttribute('aria-sort'), 'ascending');
+    assert.equal(find('[data-quote]').dataset.quote, 'quote-1');
+    sort.click();
+    await flush();
+    assert.equal(sort.closest('th').getAttribute('aria-sort'), 'descending');
+    assert.equal(sort.querySelector('span').textContent, '↓');
+    assert.equal(find('[data-quote]').dataset.quote, 'quote-52');
+    assert.equal(selected(), 'quote-52');
+    assert.match(sidebar(), /Q-52 · School portraits/);
+});
+
+test('a direct link selects the page that contains its quotation', async t => {
+    const records = Array.from({ length: 51 }, (_, index) => ({ ...quote, id: 'quote-' + index }));
+    const window = quotationWindow(t, records);
+    await window.StudioQuotations.render({ quoteId: 'quote-50' });
+    assert.equal(window.document.querySelector('[data-page]').textContent, 'Page 2 of 2');
+    assert.equal(window.document.querySelector('[aria-selected=true]').dataset.quote, 'quote-50');
 });
