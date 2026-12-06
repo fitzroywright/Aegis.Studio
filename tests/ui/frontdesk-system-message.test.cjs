@@ -171,7 +171,7 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.doesNotMatch(message.textContent,/Jane Smith/);
  assert.deepEqual([...note.querySelectorAll('p')].map(item=>item.textContent),[latest,previous]);
  assert.deepEqual([...note.querySelectorAll('.fd-enquiry-note-author')].map(tag=>tag.textContent),['Tamara & Co.','studio.agent']);
- assert.equal(note.tabIndex,0);
+ assert.equal(note.querySelector('[data-fd-enquiry-notes]').tabIndex,0);
  const [messageGroup,noteGroup]=sidebar.querySelectorAll('.fd-enquiry-reading-group');
  assert.ok(messageGroup.contains(message)&&noteGroup.contains(note));
  w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
@@ -214,7 +214,10 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
  reply.click();
  assert.deepEqual(opened,[['inquiry',true]]);
  assert.equal(sidebar.querySelector('[data-fd-add-note]'),null);
- const input=sidebar.querySelector('[data-fd-inline-note] textarea');
+ const savedNotes=sidebar.querySelector('[data-fd-enquiry-notes]');
+ const form=sidebar.querySelector('[data-fd-inline-note]');
+ assert.equal(savedNotes.nextElementSibling,form);
+ const input=form.elements.body;
  const pressEnter=()=>input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',cancelable:true}));
  input.focus();
  input.value='First note';
@@ -230,8 +233,10 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
  assert.equal(sidebar.querySelector('[data-fd-view-notes]').hidden,false);
  assert.equal(sidebar.querySelector('.fd-enquiry-note-author').textContent,'Lisa Brown');
  input.value='Second note';
+ savedNotes.scrollTop=42;
  pressEnter();
  await settle();
- assert.deepEqual([...sidebar.querySelectorAll('[data-fd-enquiry-notes] p')].map(note=>note.textContent),['Second note','First note']);
+ assert.deepEqual([...savedNotes.querySelectorAll('p')].map(note=>note.textContent),['Second note','First note']);
+ assert.equal(savedNotes.scrollTop,0);
  assert.equal(w.document.activeElement,input);
 });

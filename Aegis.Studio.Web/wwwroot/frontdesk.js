@@ -444,13 +444,13 @@ function frontDeskSelectedMarkup(entry){
      <div class="fd-context-title"><h3>Notes</h3><div class="fd-enquiry-note-actions">
       <button type="button" class="fd-text-action" data-fd-view-notes ${notes.length?'':'hidden'}>View notes</button>
      </div></div>
-     <div class="fd-enquiry-note fd-enquiry-scroll" role="region" aria-label="Notes text" tabindex="0">
+     <div class="fd-enquiry-note fd-enquiry-scroll">
+      <div data-fd-enquiry-notes role="region" aria-label="Saved notes" tabindex="0">${notes.length?frontDeskEnquiryNotesMarkup(notes):'<p>'+(enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.')+'</p>'}</div>
       ${next?.canManage&&conversation?`<form class="fd-enquiry-note-form" data-fd-inline-note>
        <textarea name="body" rows="2" maxlength="10000" aria-label="New internal note" aria-describedby="fd-note-instructions" enterkeyhint="done" placeholder="Type an internal note…"></textarea>
        <small id="fd-note-instructions">Enter to save · Shift+Enter for a new line</small>
        <div role="status" data-fd-note-status></div>
       </form>`:''}
-      <div data-fd-enquiry-notes>${notes.length?frontDeskEnquiryNotesMarkup(notes):'<p>'+(enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.')+'</p>'}</div>
      </div>
     </div>
    </section>
@@ -712,6 +712,7 @@ function bindFrontDeskInlineNote(form,entry){
     const notes=genericView.querySelector('[data-fd-enquiry-notes]');
     if(notes){
      notes.innerHTML=frontDeskEnquiryNotesMarkup(frontDeskEnquiryNotes(entry.id));
+     notes.scrollTop=0;
      genericView.querySelector('[data-fd-view-notes]').hidden=false;
     }
    }
