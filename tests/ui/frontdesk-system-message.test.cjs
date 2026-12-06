@@ -109,7 +109,7 @@ test('one click dismisses system mail and eligible enquiries from the Front Desk
  filter.dispatchEvent(new w.Event('change'));
  w.document.querySelector('[data-fd-row-open="notice"]').click();
  const dismiss=w.document.querySelector('[data-fd-dismiss-message]');
- assert.equal(dismiss.textContent,'Dismiss Message');
+ assert.equal(dismiss.textContent,'Dismiss');
  dismiss.click();
  dismiss.click();
  await settle();

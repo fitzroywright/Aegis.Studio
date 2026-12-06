@@ -375,7 +375,7 @@ function renderFrontDesk(selectionOnly=false){
 function frontDeskPanelFact(label,value){return '<div><dt>'+esc(label)+'</dt><dd>'+value+'</dd></div>';}
 function frontDeskPanelDate(value){if(!value)return 'Not assigned';const date=new Date(String(value).length===10?value+'T12:00:00-05:00':value);return Number.isFinite(+date)?esc(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Jamaica',day:'numeric',month:'short',year:'numeric'}).format(date)):'Not assigned';}
 const frontDeskSavingNotes=new Set();
-const frontDeskDismissButton='<button type="button" class="action" data-fd-dismiss-message>Dismiss Message</button>';
+const frontDeskDismissButton='<button type="button" class="action" data-fd-dismiss-message>Dismiss</button>';
 function frontDeskEnquiryNotes(id){
  const messages=frontDeskDetails.get('enquiry:'+id)?.conversation?.messages||[];
  return messages.filter(message=>message.visibility==='Internal'&&message.body).reverse();
