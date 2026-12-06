@@ -42,7 +42,7 @@ test('bookings and jobs share inline notes and keep the existing note permission
  const tab=key=>sidebar().querySelector('[data-fd-appointment-tab="'+key+'"]');
  const visiblePanel=()=>sidebar().querySelector('[role="tabpanel"]:not([hidden])');
  assert.deepEqual([...sidebar().querySelectorAll('[role="tab"]')].map(item=>item.textContent),[
-  'Payment Summary','Booking and session details','Client Galleries','Notes'
+  'Payment Summary','Client Galleries','Notes'
  ]);
  assert.equal(visiblePanel().id,'fd-panel-payment');
  assert.ok(sidebar().querySelector('.fd-arrival-progress').closest('[role="tabpanel"]')===null);
@@ -51,7 +51,8 @@ test('bookings and jobs share inline notes and keep the existing note permission
  assert.equal(details.hidden,true);
  title.click();
  assert.equal(details.hidden,false);
- assert.equal(details.querySelector('dl').textContent,sidebar().querySelector('#fd-panel-booking dl').textContent);
+ assert.equal(sidebar().querySelector('#fd-panel-booking'),null);
+ assert.deepEqual([...details.querySelectorAll('dt')].map(term=>term.textContent),['Photographer','Job owner','Subjects','Session plan']);
  assert.equal(visiblePanel().id,'fd-panel-payment');
  details.querySelector('[data-fd-session-plan]').focus();
  details.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
@@ -59,12 +60,15 @@ test('bookings and jobs share inline notes and keep the existing note permission
  assert.equal(w.document.activeElement,title);
  const overview=sidebar().querySelector('.fd-appointment-columns');
  assert.equal(overview.children.length,3);
- assert.ok(overview.querySelector('[aria-label="Dates and time"]'));
+ const dates=overview.querySelector('[aria-label="Dates and time"]');
+ assert.deepEqual([...dates.querySelectorAll('dt')].map(term=>term.textContent),['Appointment date','Date received','Date due']);
+ const appointment=dates.querySelector('.fd-appointment-datetime');
+ assert.equal(appointment.dateTime,'2026-10-29T14:00:00.000Z');
+ assert.deepEqual([...appointment.querySelectorAll('span')].map(part=>part.textContent),['29 Oct 2026','9:00 AM']);
  tab('payment').dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',cancelable:true}));
- assert.equal(visiblePanel().id,'fd-panel-booking');
- assert.equal(w.document.activeElement,tab('booking'));
- assert.ok(visiblePanel().querySelector('[data-fd-session-plan]'));
- tab('booking').dispatchEvent(new w.KeyboardEvent('keydown',{key:'End',cancelable:true}));
+ assert.equal(visiblePanel().id,'fd-panel-galleries');
+ assert.equal(w.document.activeElement,tab('galleries'));
+ tab('galleries').dispatchEvent(new w.KeyboardEvent('keydown',{key:'End',cancelable:true}));
  assert.equal(visiblePanel().id,'fd-panel-notes');
  w.fdTest.render();
  assert.equal(visiblePanel().id,'fd-panel-notes');
@@ -103,6 +107,10 @@ test('bookings and jobs share inline notes and keep the existing note permission
  w.document.querySelector('[data-fd-row-open="job:expected"]').click();
  await settle();
  assert.equal(visiblePanel().id,'fd-panel-payment');
+ const jobDates=sidebar().querySelector('[aria-label="Dates and time"]');
+ assert.equal(jobDates.querySelector('time.fd-appointment-datetime'),null);
+ assert.equal(jobDates.querySelector('dd').textContent,'29 Oct 2026 (Time Not Set)');
+ assert.equal(jobDates.querySelector('.fd-time-unavailable').textContent,'(Time Not Set)');
  sidebar().querySelector('[data-fd-booking-details-toggle]').click();
  assert.equal(sidebar().querySelector('#fd-booking-details').hidden,false);
  tab('notes').click();
