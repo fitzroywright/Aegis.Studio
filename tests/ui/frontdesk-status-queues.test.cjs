@@ -62,9 +62,9 @@ test('the appointment grid keeps its existing columns and the enquiry sidebar om
     const link = w.document.querySelector('.fd-enquiry-message a');
     assert.equal(link.textContent, 'Venue');
     assert.equal(link.getAttribute('href'), 'https://example.test/wedding?ref=studio');
-    const actions = w.document.querySelector('.fd-enquiry-actions');
-    assert.equal(actions.previousElementSibling.hasAttribute('data-fd-selected-next'), true);
-    for (const selector of ['[data-fd-prepare]', '[data-fd-conversation]', '[data-fd-dismiss-message]']) {
-        assert.ok(actions.querySelector(selector), selector);
-    }
+    const next = w.document.querySelector('[data-fd-selected-next]');
+    assert.ok(next.nextElementSibling.querySelector('[data-fd-prepare]'));
+    const messageActions = w.document.querySelector('.fd-enquiry-message').nextElementSibling;
+    assert.ok(messageActions.querySelector('[data-fd-conversation]'));
+    assert.ok(messageActions.querySelector('[data-fd-dismiss-message]'));
 });

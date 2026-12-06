@@ -147,7 +147,7 @@ test('an enquiry with a newer message stays in the queue when dismissal is rejec
  assert.equal(w.document.querySelector('[data-fd-dismiss-message]').disabled,false);
 });
 
-test('Front Desk keeps message and note previews short with access to the full conversation and notes',async t=>{
+test('Front Desk shows the full message and notes in separate, keyboard-scrollable regions',async t=>{
  const {w,fixture,render,settle}=setup(t),opened=[];
  const previous='Earlier internal note.';
  const latest='Latest internal note: '+('bring the large backdrop '.repeat(35));
@@ -165,10 +165,13 @@ test('Front Desk keeps message and note previews short with access to the full c
  const sidebar=w.document.querySelector('.fd-selected-request');
  const message=sidebar.querySelector('.fd-enquiry-message'),note=sidebar.querySelector('.fd-enquiry-note');
  assert.equal(message.querySelector('a').getAttribute('href'),'https://example.test/event');
- assert.ok(message.textContent.length<=161);
+ assert.ok(message.textContent.includes('Client request '.repeat(50).trim()));
+ assert.equal(message.tabIndex,0);
  assert.doesNotMatch(message.textContent,/Jane Smith/);
- assert.match(note.textContent,/^Latest internal note/);
- assert.ok(note.textContent.length<=241);
+ assert.deepEqual([...note.querySelectorAll('p')].map(item=>item.textContent),[latest,previous]);
+ assert.equal(note.tabIndex,0);
+ const [messageGroup,noteGroup]=sidebar.querySelectorAll('.fd-enquiry-reading-group');
+ assert.ok(messageGroup.contains(message)&&noteGroup.contains(note));
  w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
  sidebar.querySelector('[data-fd-read-message]').click();
  assert.deepEqual(opened,['inquiry']);
