@@ -1,6 +1,6 @@
 /* Front Desk reception content has one stylesheet owner. The shared shell owns navigation. */
 .fd-reception{--fd-ink:var(--theme-text,#17344f);--fd-muted:var(--theme-muted,#637892);--fd-border:color-mix(in srgb,var(--studio-grid-border,#dce3eb) 65%,#ab9270);--fd-surface:var(--studio-card-surface,#fff);--fd-gold:var(--theme-warning,#b98225);display:flex;flex-direction:column;height:100%;min-width:0;min-height:0;overflow:hidden;background:color-mix(in srgb,var(--fd-surface) 96%,#cbaa76);color:var(--fd-ink);font-family:Inter,Arial,sans-serif}
-.fd-reception button:not(.studio-next-link):not(.studio-next-edit):not(.fd-next-action),.fd-reception select,.fd-reception input{font:inherit;color:inherit}
+.fd-reception button:not(.studio-next-link):not(.studio-next-edit):not(.fd-next-action),.fd-reception select,.fd-reception input{font:inherit;color:var(--fd-control-text,inherit)}
 .fd-filter-disclosure{flex:none;border-bottom:1px solid var(--fd-border)}
 .fd-filter-disclosure>summary{padding:8px 24px;font-size:12px;cursor:pointer;color:var(--fd-muted)}
 .fd-production-context>summary{font-size:12px;cursor:pointer;padding:8px 0}
@@ -273,10 +273,7 @@
 .fd-enquiry-panel > .fd-client-galleries{max-height:min(24%,160px);overflow:auto;overscroll-behavior:contain}
 .fd-enquiry-panel .fd-enquiry-reading{flex:1 1 0;min-height:0;display:grid;grid-template-rows:minmax(0,2.4fr) minmax(0,1fr);gap:10px}
 .fd-enquiry-reading-group{display:grid;grid-template-rows:auto minmax(0,1fr);gap:4px;min-width:0;min-height:0}
-.fd-enquiry-reading-group:has(>.fd-enquiry-message-row){grid-template-rows:auto minmax(0,1fr) auto}
-.fd-enquiry-message-row{display:flex;align-items:flex-start;gap:8px;min-height:0}
-.fd-enquiry-message-row>.fd-enquiry-message{align-self:stretch;flex:1 1 0}
-.fd-enquiry-message-row>[data-fd-dismiss-message]{flex:0 0 auto}
+.fd-enquiry-reading-group:has(>.fd-enquiry-message){grid-template-rows:auto minmax(0,1fr) auto}
 .fd-enquiry-note-actions{display:flex;flex-wrap:wrap;gap:3px 8px}
 .fd-enquiry-reading-group .fd-text-action{font-size:11px}
 .fd-enquiry-scroll{overflow:auto;overscroll-behavior:contain;padding:7px 9px;min-width:0;min-height:0;border:1px solid var(--fd-border);border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 95%,#dbe3ef);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
@@ -331,7 +328,7 @@
 .fd-enquiry-panel .fd-context-title h3{flex:1;min-width:0;overflow-wrap:anywhere}
 .fd-enquiry-panel .fd-context-title>.fd-status-pill{flex:0 1 auto;max-width:48%}
 .fd-enquiry-panel .fd-enquiry-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
-.fd-unified-work .fd-enquiry-panel :is(.fd-enquiry-actions,.fd-enquiry-message-row)>button:is(.primary,.action){
+.fd-unified-work .fd-enquiry-panel .fd-enquiry-actions>button:is(.primary,.action){
   min-height:var(--studio-compact-button-height);
   max-width:100%;
   padding:2px 7px;
@@ -339,15 +336,13 @@
   line-height:var(--studio-compact-button-line-height);
   overflow-wrap:anywhere;
 }
-.fd-unified-work .fd-enquiry-panel button[data-fd-conversation]{background:#245e91;border-color:#245e91;color:#fff}
+.fd-unified-work .fd-enquiry-panel button[data-fd-conversation]{background:#245e91;border-color:#245e91;--fd-control-text:#fff}
 .fd-unified-work .fd-enquiry-panel button[data-fd-conversation]:hover{background:#19466e}
-.fd-unified-work .fd-enquiry-panel button[data-fd-dismiss-message]{background:#a02f38;border-color:#a02f38;color:#fff}
-.fd-unified-work .fd-enquiry-panel button[data-fd-dismiss-message]:hover:enabled{background:#80232b}
+.fd-unified-work .fd-context-panel button[data-fd-dismiss-message]{background:#a02f38;border-color:#a02f38;--fd-control-text:#fff}
+.fd-unified-work .fd-context-panel button[data-fd-dismiss-message]:hover:enabled{background:#80232b}
 @container(max-width:260px){
   .fd-enquiry-panel .fd-context-title{flex-wrap:wrap}
   .fd-enquiry-panel .fd-context-title>.fd-status-pill{max-width:100%}
-  .fd-enquiry-message-row{flex-direction:column;gap:4px}
-  .fd-enquiry-message-row>[data-fd-dismiss-message]{align-self:flex-end}
 }
 
 /* Studio accent titles and deposit actions aligned with the payment button column. */

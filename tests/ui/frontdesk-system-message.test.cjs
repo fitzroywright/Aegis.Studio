@@ -176,7 +176,7 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.ok(messageGroup.contains(message)&&noteGroup.contains(note));
  w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
  assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
- assert.ok(message.nextElementSibling.matches('[data-fd-dismiss-message]'));
+ assert.ok(message.nextElementSibling.querySelector('[data-fd-dismiss-message]'));
  const subject=sidebar.querySelector('.fd-enquiry-subject [data-fd-open-enquiry]');
  assert.equal(subject.title,'Open Full Conversation');
  subject.click();

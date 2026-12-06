@@ -431,15 +431,13 @@ function frontDeskSelectedMarkup(entry){
    <section class="fd-context-section fd-enquiry-reading">
     <div class="fd-enquiry-reading-group">
      <div class="fd-context-title"><h3>Message</h3></div>
-     <div class="fd-enquiry-message-row">
-      <div class="fd-enquiry-message fd-enquiry-scroll" role="region" aria-label="Message text" tabindex="0">
-       <p>${message.body?StudioEmailBody.renderLinks(message.body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
-       <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>
-      </div>
-      ${entry.enquiry?.canDismiss?frontDeskDismissButton:''}
+     <div class="fd-enquiry-message fd-enquiry-scroll" role="region" aria-label="Message text" tabindex="0">
+      <p>${message.body?StudioEmailBody.renderLinks(message.body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
+      <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>
      </div>
      <div class="fd-enquiry-actions">
       <button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply':'Open conversation'}</button>
+      ${entry.enquiry?.canDismiss?frontDeskDismissButton:''}
      </div>
     </div>
     <div class="fd-enquiry-reading-group">
