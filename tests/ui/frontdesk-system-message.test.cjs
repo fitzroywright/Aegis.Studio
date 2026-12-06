@@ -155,15 +155,19 @@ test('an enquiry with a newer message stays in the queue when dismissal is rejec
 });
 
 test('Front Desk shows the full message and notes in separate, keyboard-scrollable regions',async t=>{
- const {w,fixture,render,settle}=setup(t),opened=[];
+ const {w,fixture,render,settle}=setup(t),opened=[],sessions=[];
+ w.openIntakeRoster=async id=>sessions.push(id);
  fixture.enquiries[0].canDismiss=true;
  const previous='Earlier internal note.';
  const latest='Latest internal note: '+('bring the large backdrop '.repeat(35));
  const body='See [Event details](https://example.test/event). '+('Client request '.repeat(50))+'\nThanks,\nJane Smith\nPhone: 876-555-0100';
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
- fixture.custom=url=>url==='/api/conversations/inquiry'?{channel:'Email',messages:[
-  {visibility:'External',body},{visibility:'Internal',body:previous,authorUserName:'studio.agent'},{visibility:'Internal',body:latest,author:'Tamara & Co.'}
- ]}:undefined;
+ fixture.custom=url=>{
+  if(url==='/api/intake/inquiry/roster')return {rows:[{name:'First subject'},{name:'Second subject'}]};
+  if(url==='/api/conversations/inquiry')return {channel:'Email',messages:[
+   {visibility:'External',body},{visibility:'Internal',body:previous,authorUserName:'studio.agent'},{visibility:'Internal',body:latest,author:'Tamara & Co.'}
+  ]};
+ };
  await render();
  const filter=w.document.querySelector('[data-fd-type]');
  filter.value='enquiries';
@@ -185,6 +189,26 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
  assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
  const subject=sidebar.querySelector('.fd-context-subject [data-fd-open-enquiry]');
+ const detailsToggle=sidebar.querySelector('.fd-context-subject [data-fd-enquiry-details-toggle]');
+ const details=w.document.getElementById(detailsToggle.getAttribute('aria-controls'));
+ assert.equal(detailsToggle.getAttribute('aria-expanded'),'false');
+ assert.equal(details.hasAttribute('inert'),true);
+ assert.match(details.textContent,/Reference.*Location.*Date received.*Date due/s);
+ assert.equal(details.contains(sidebar.querySelector('[data-fd-prepare]')),false);
+ assert.equal(fixture.calls.some(call=>call.url==='/api/intake/inquiry/roster'),false);
+ detailsToggle.click();
+ assert.equal(detailsToggle.getAttribute('aria-expanded'),'true');
+ assert.equal(details.hasAttribute('inert'),false);
+ await settle();
+ assert.equal(details.querySelector('[data-fd-enquiry-subject-count]').textContent,'2');
+ const sessionLink=details.querySelector('[data-fd-enquiry-session-details]');
+ assert.equal(sessionLink.hidden,false);
+ sessionLink.click();
+ await settle();
+ assert.deepEqual(sessions,['inquiry']);
+ detailsToggle.click();
+ assert.equal(detailsToggle.getAttribute('aria-expanded'),'false');
+ assert.equal(details.hasAttribute('inert'),true);
  assert.equal(subject.title,'Open Full Conversation');
  subject.click();
  assert.deepEqual(opened,['inquiry']);

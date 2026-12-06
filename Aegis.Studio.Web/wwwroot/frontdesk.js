@@ -59,6 +59,7 @@ let frontDeskRole = null;
 let frontDeskMetricView = '';
 let frontDeskColumnFilters = {type:'',status:'',source:''};
 let frontDeskSelectedEntry='';
+let frontDeskExpandedEnquiryDetails='';
 let frontDeskAppointmentTab=null;
 let frontDeskSort = {column:'',direction:1};
 
@@ -423,11 +424,11 @@ function frontDeskNotesSection(entry,canWrite,empty){
   </div>
  </section>`;
 }
-function frontDeskSubjectMarkup(entry,title,status){
+function frontDeskSubjectMarkup(entry,title,status,action=''){
  const type=frontDeskEntryTypeLabel(entry);
  const typeTag=frontDeskStatusPill(type,frontDeskStatusTone(frontDeskEntryType(entry)));
  return `<div class="fd-context-title fd-context-subject"><h3>${title}</h3>
-  <div class="fd-context-tags">${typeTag}${status&&status!==frontDeskEntryType(entry)?frontDeskStatusPill(status):''}</div>
+  <div class="fd-context-tags">${typeTag}${status&&status!==frontDeskEntryType(entry)?frontDeskStatusPill(status):''}${action}</div>
  </div>`;
 }
 function frontDeskMessageSection(content,actions,dismissible,label){
@@ -508,16 +509,29 @@ function frontDeskSelectedMarkup(entry){
    ||{body:entry.enquiry?.body||entry.enquiry?.message||entry.enquiry?.preview};
   const message=StudioEmailBody.parts({...original,channel:conversation?.channel||entry.source});
   const client=frontDeskClients.find(c=>String(c.id)===String(next?.clientId||conversation?.clientId||''));
+  const detailsOpen=frontDeskExpandedEnquiryDetails===entry.id;
+  const detailsToggle=`<button type="button" class="fd-enquiry-details-toggle" data-fd-enquiry-details-toggle aria-controls="fd-enquiry-booking-details" aria-expanded="${detailsOpen}">Booking details</button>`;
   return `<section class="fd-selected-request fd-context-panel fd-enquiry-panel" aria-label="Selected enquiry">
    <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(entry.name)}</h2><p>${esc(entry.contact||'Contact not supplied')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-enquiry-client>✎ Edit customer</button>':''}</header>
-   <section class="fd-context-section">${frontDeskSubjectMarkup(entry,`<button type="button" class="fd-job-title-link" data-fd-open-enquiry title="Open Full Conversation">${esc(entry.title)}</button>`)}
-   <div class="fd-appointment-columns fd-enquiry-columns">
-    <section class="fd-appointment-column" aria-label="Enquiry information"><dl class="fd-context-facts">${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
-    <section class="fd-appointment-column" aria-label="Received and follow-up dates"><dl class="fd-context-facts">${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
-    <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${nextMarkup}
+   <section class="fd-context-section">
+    ${frontDeskSubjectMarkup(entry,`<button type="button" class="fd-job-title-link" data-fd-open-enquiry title="Open Full Conversation">${esc(entry.title)}</button>`,null,detailsToggle)}
+    <div id="fd-enquiry-booking-details" class="fd-enquiry-details-slide" ${detailsOpen?'':'inert'}>
+     <div class="fd-enquiry-details-clip">
+      <dl class="fd-context-facts fd-enquiry-booking-facts">
+       ${fact('Reference',esc(entry.reference||'Not supplied'))}
+       ${fact('Location',esc(entry.location||'Not assigned'))}
+       ${fact('Responsible person',responsible)}
+       ${fact('Date received',received)}
+       ${fact('Date due',dueMarkup+'<span class="fd-enquiry-due-edit" data-fd-due-edit></span>')}
+       ${fact('Subjects','<span data-fd-enquiry-subject-count role="status">Loading…</span>')}
+       ${typeof window.openIntakeRoster==='function'?'<div><button type="button" class="fd-text-action" data-fd-enquiry-session-details hidden>Session details →</button></div>':''}
+      </dl>
+     </div>
+    </div>
+    <section class="fd-appointment-action" aria-label="Next required action">${nextMarkup}
      <div class="fd-context-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button></div>
     </section>
-   </div></section>
+   </section>
    ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
    <div role="alert" data-fd-selection-error></div>
    <section class="fd-context-section fd-enquiry-reading">
@@ -660,6 +674,39 @@ function bindFrontDeskDismissal(button, entry) {
   }
  };
 }
+function bindFrontDeskEnquiryDetails(host,entry,fail){
+ const toggle=host.querySelector('[data-fd-enquiry-details-toggle]');
+ if(!toggle)return;
+ const details=host.querySelector('#fd-enquiry-booking-details');
+ const count=details.querySelector('[data-fd-enquiry-subject-count]');
+ const sessionDetails=details.querySelector('[data-fd-enquiry-session-details]');
+ let loading=false;
+ const loadCount=async()=>{
+  if(loading)return;
+  loading=true;
+  count.textContent='Loading…';
+  if(sessionDetails)sessionDetails.hidden=true;
+  try{
+   const roster=await json('/api/intake/'+encodeURIComponent(entry.id)+'/roster');
+   if(!Array.isArray(roster?.rows))throw Error('Session details unavailable.');
+   count.textContent=String(roster.rows.length);
+   if(sessionDetails)sessionDetails.hidden=false;
+  }catch{
+   count.textContent='Unavailable';
+  }finally{
+   loading=false;
+  }
+ };
+ sessionDetails?.addEventListener('click',()=>openIntakeRoster(entry.id).catch(fail));
+ toggle.addEventListener('click',()=>{
+  const open=toggle.getAttribute('aria-expanded')!=='true';
+  frontDeskExpandedEnquiryDetails=open?entry.id:'';
+  toggle.setAttribute('aria-expanded',String(open));
+  details.toggleAttribute('inert',!open);
+  if(open)void loadCount();
+ });
+ if(toggle.getAttribute('aria-expanded')==='true')void loadCount();
+}
 function bindFrontDeskSelection(entry){
  if(!entry)return;const host=genericView.querySelector('.fd-selected-request');if(!host)return;
  const nextHost=host.querySelector('[data-fd-selected-next]');
@@ -690,6 +737,7 @@ function bindFrontDeskSelection(entry){
   return;
  }
  host.querySelector('[data-fd-open-selected]')?.addEventListener('click',()=>openFrontDeskJob(entry.jobId).catch(fail));
+ bindFrontDeskEnquiryDetails(host,entry,fail);
  host.querySelector('[data-fd-open-enquiry]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
  host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:Boolean(frontDeskNextRow(entry)?.canManage)}).catch(fail));
  host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openPendingBookingForm(frontDeskEnquiries.find(e=>e.id===entry.id)).catch(fail));
