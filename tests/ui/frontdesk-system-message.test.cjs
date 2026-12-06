@@ -29,6 +29,7 @@ test('Front Desk uses the current sidebar for a system message and opens its exa
  for(const value of ['System Message','Delivery failure','Microsoft Exchange','Date received','Your proofs','550 5.7.520','client@example.test','Forwarding policy','Check the forwarding rule','Open','Paul'])
   assert.ok(sidebar.textContent.includes(value),value);
  assert.equal(sidebar.querySelector('[data-fd-prepare]'),null);
+ assert.equal(sidebar.querySelector('[data-fd-booking-details-toggle], #fd-booking-details'),null);
  assert.equal(sidebar.querySelector('.fd-context-subject h3').textContent,'Undeliverable: proofs');
  assert.equal(sidebar.textContent.match(/System Message/g).length,1);
  assert.deepEqual([...sidebar.querySelectorAll('.fd-context-tags .fd-status-pill')].map(tag=>tag.textContent),['Email System Message','Open']);
@@ -155,15 +156,13 @@ test('an enquiry with a newer message stays in the queue when dismissal is rejec
 });
 
 test('Front Desk shows the full message and notes in separate, keyboard-scrollable regions',async t=>{
- const {w,fixture,render,settle}=setup(t),opened=[],sessions=[];
- w.openIntakeRoster=async id=>sessions.push(id);
+ const {w,fixture,render,settle}=setup(t),opened=[];
  fixture.enquiries[0].canDismiss=true;
  const previous='Earlier internal note.';
  const latest='Latest internal note: '+('bring the large backdrop '.repeat(35));
  const body='See [Event details](https://example.test/event). '+('Client request '.repeat(50))+'\nThanks,\nJane Smith\nPhone: 876-555-0100';
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
  fixture.custom=url=>{
-  if(url==='/api/intake/inquiry/roster')return {rows:[{name:'First subject'},{name:'Second subject'}]};
   if(url==='/api/conversations/inquiry')return {channel:'Email',messages:[
    {visibility:'External',body},{visibility:'Internal',body:previous,authorUserName:'studio.agent'},{visibility:'Internal',body:latest,author:'Tamara & Co.'}
   ]};
@@ -188,38 +187,17 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
  assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
  assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
- const detailsToggle=sidebar.querySelector('.fd-context-subject [data-fd-booking-details-toggle]');
- const details=w.document.getElementById(detailsToggle.getAttribute('aria-controls'));
- assert.equal(detailsToggle.getAttribute('aria-expanded'),'false');
- assert.equal(details.hidden,true);
+ assert.equal(sidebar.querySelector('[data-fd-booking-details-toggle], #fd-booking-details'),null);
  const columns=sidebar.querySelector('.fd-enquiry-columns');
  assert.equal(columns.children.length,3);
  assert.deepEqual([...columns.querySelectorAll('dt')].map(term=>term.textContent),[
   'Reference','Location','Responsible person','Date received','Date due'
  ]);
- assert.equal(columns.closest('[inert]'),null);
  assert.ok(columns.querySelector('[data-fd-prepare]'));
- assert.doesNotMatch(details.textContent,/Reference|Location|Date received|Date due/);
- assert.equal(fixture.calls.some(call=>call.url==='/api/intake/inquiry/roster'),false);
- assert.equal(detailsToggle.querySelector('.jd-job-name-text').textContent,'Wedding quote');
- detailsToggle.dispatchEvent(new w.Event('pointerenter'));
- assert.equal(details.hidden,true);
- assert.equal(fixture.calls.some(call=>call.url==='/api/intake/inquiry/roster'),false);
- detailsToggle.click();
- assert.equal(detailsToggle.getAttribute('aria-expanded'),'true');
- assert.equal(details.hidden,false);
- await settle();
- assert.equal(details.querySelector('[data-fd-enquiry-subject-count]').textContent,'2');
- const sessionLink=details.querySelector('[data-fd-enquiry-session-details]');
- assert.equal(sessionLink.closest('[data-fd-enquiry-session-details-row]').hidden,false);
- sessionLink.click();
- await settle();
- assert.deepEqual(sessions,['inquiry']);
- details.querySelector('[data-fd-open-enquiry]').click();
+ const title=sidebar.querySelector('.fd-context-subject [data-fd-open-enquiry]');
+ assert.equal(title.textContent,'Wedding quote');
+ title.click();
  assert.deepEqual(opened,['inquiry']);
- detailsToggle.click();
- assert.equal(detailsToggle.getAttribute('aria-expanded'),'false');
- assert.equal(details.hidden,true);
  assert.equal(sidebar.querySelector('[data-fd-view-notes]'),null);
 });
 
