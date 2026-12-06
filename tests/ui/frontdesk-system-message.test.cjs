@@ -199,7 +199,12 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.equal(title.querySelector('button, a'),null);
  title.click();
  assert.deepEqual(opened,[]);
- sidebar.querySelector('[data-fd-conversation]').click();
+ const openConversation=sidebar.querySelector('.fd-context-subject [data-fd-open-conversation]');
+ const enquiryStatus=sidebar.querySelector('.fd-context-subject .fd-status-pill');
+ assert.equal(openConversation.textContent,'Open Conversation');
+ assert.equal(openConversation.parentElement.nextElementSibling,enquiryStatus.parentElement);
+ assert.equal(sidebar.querySelector('[data-fd-conversation]'),null);
+ openConversation.click();
  assert.deepEqual(opened,['inquiry']);
  assert.equal(sidebar.querySelector('[data-fd-view-notes]'),null);
 });
@@ -207,7 +212,7 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
 test('Front Desk saves consecutive internal notes inline and retains a rejected draft',async t=>{
  const {w,fixture,render,settle}=setup(t),messages=[],opened=[];
  w.StudioNextActions={mount:()=>{},load:async()=>{},peek:()=>({canManage:true}),due:()=>null,
-  openEnquiry:async(id,options)=>opened.push([id,options.focusReply])};
+  openEnquiry:async(id,{focusReply=false}={})=>opened.push([id,focusReply])};
  fixture.custom=(url,options)=>{
   if(url==='/api/conversations/inquiry')return {channel:'Email',messages:[...messages]};
   if(url==='/api/conversations/inquiry/messages'){
@@ -228,8 +233,9 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
  const sidebar=w.document.querySelector('.fd-enquiry-panel');
  const reply=sidebar.querySelector('[data-fd-conversation]');
  assert.equal(reply.textContent,'Reply');
+ sidebar.querySelector('[data-fd-open-conversation]').click();
  reply.click();
- assert.deepEqual(opened,[['inquiry',true]]);
+ assert.deepEqual(opened,[['inquiry',false],['inquiry',true]]);
  assert.equal(sidebar.querySelector('[data-fd-add-note]'),null);
  const savedNotes=sidebar.querySelector('[data-fd-saved-notes]');
  const form=sidebar.querySelector('[data-fd-inline-note]');

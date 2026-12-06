@@ -279,7 +279,7 @@
 .fd-enquiry-panel > .fd-client-galleries{max-height:min(24%,160px);overflow:auto;overscroll-behavior:contain}
 .fd-enquiry-panel .fd-enquiry-reading{flex:1 1 0;min-height:0;display:grid;grid-template-rows:minmax(0,1.2fr) minmax(0,1.3fr);gap:10px}
 .fd-reading-group{display:grid;grid-template-rows:auto minmax(0,1fr);gap:4px;min-width:0;min-height:0}
-.fd-message-section{grid-template-rows:auto minmax(0,1fr) auto}
+.fd-message-section:has(>.fd-message-actions){grid-template-rows:auto minmax(0,1fr) auto}
 .fd-context-scroll{overflow:auto;overscroll-behavior:contain;padding:7px 9px;min-width:0;min-height:0;border:1px solid var(--fd-border);border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 95%,#dbe3ef);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 :is(.fd-context-scroll,[data-fd-saved-notes]):focus-visible{outline:2px solid var(--fd-gold);outline-offset:-2px}
 .fd-context-scroll p{margin:0;white-space:pre-wrap}
@@ -329,10 +329,11 @@
 .fd-context-panel .fd-context-subject .fd-job-title-link{appearance:none;border:0;padding:0;min-height:0;background:transparent;color:#245e91;font-size:16px;font-weight:700;text-align:start;white-space:normal;overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:#a9c3dd;text-underline-offset:3px}
 .fd-context-panel .fd-context-subject .fd-job-title-link:hover{color:#93530b;text-decoration-color:currentColor}
 .fd-context-tags{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%;margin-inline-start:auto}
+.fd-enquiry-subject-status{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:0;margin-inline-start:auto}
 .fd-enquiry-due-edit{display:inline-flex;margin-inline-start:5px;vertical-align:middle}
 .fd-message-section>.fd-context-title>[data-fd-dismiss-message]{margin-inline-start:auto}
-.fd-unified-work .fd-context-panel button:is([data-fd-conversation],[data-fd-system-open]){background:#245e91;border-color:#245e91;--fd-control-text:#fff}
-.fd-unified-work .fd-context-panel button:is([data-fd-conversation],[data-fd-system-open]):hover{background:#19466e}
+.fd-unified-work .fd-context-panel button:is([data-fd-conversation],[data-fd-open-conversation],[data-fd-system-open]){background:#245e91;border-color:#245e91;--fd-control-text:#fff}
+.fd-unified-work .fd-context-panel button:is([data-fd-conversation],[data-fd-open-conversation],[data-fd-system-open]):hover{background:#19466e}
 .fd-unified-work .fd-context-panel button[data-fd-dismiss-message]{background:#a02f38;border-color:#a02f38;--fd-control-text:#fff}
 .fd-unified-work .fd-context-panel button[data-fd-dismiss-message]:hover:enabled{background:#80232b}
 
