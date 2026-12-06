@@ -472,6 +472,9 @@ function bindFrontDeskAppointmentTabs(host,entry){
   });
  });
 }
+function frontDeskRepeatsDepositBlocker(next,blocker){
+ return next?.action?.key==='collect-deposit'&&/^The required deposit\b/i.test(blocker||'');
+}
 function frontDeskSelectedMarkup(entry){
  if(entry.systemMessage){
   const message=entry.systemMessage,c=message.classification;
@@ -487,7 +490,6 @@ function frontDeskSelectedMarkup(entry){
   const actions=`${message.canManage?'<button type="button" class="action" data-fd-system-manage>Manage message</button>':''}
    <button type="button" class="action" data-fd-system-open>View in Unified Inbox</button>`;
   return `<section class="fd-selected-request fd-context-panel fd-system-panel" aria-label="Selected system message">
-   <header class="fd-customer-heading"><div><h2>System Message</h2></div></header>
    ${frontDeskSubjectMarkup(entry,esc(message.subject),frontDeskGridStatusOf(entry))}
    <div role="alert" data-fd-selection-error></div>
    ${frontDeskMessageSection(details,actions,true,'System message details')}
@@ -552,9 +554,10 @@ function frontDeskSelectedMarkup(entry){
     !['Cancelled','Archived'].includes(job.status)&&entry.request?.status!=='Cancelled';
  const depositRequired=financial?.requiredDeposit;
  const depositOutstanding=financial?.depositOutstanding;
- const confirmation=detail?.view?.data?.stage==='Pending'&&detail.view.canFrontDesk===true&&detail.view.bookingConfirmationBlocker==null
+ const blocker=detail?.view?.bookingConfirmationBlocker;
+ const confirmation=detail?.view?.data?.stage==='Pending'&&detail.view.canFrontDesk===true&&blocker==null
     ?'<button type="button" class="primary" data-fd-confirm>Confirm booking</button>'
-    :detail?.view?.bookingConfirmationBlocker?'<p>'+esc(detail.view.bookingConfirmationBlocker)+'</p>':'';
+    :blocker&&!frontDeskRepeatsDepositBlocker(next,blocker)?'<p>'+esc(blocker)+'</p>':'';
  const payment=`${financial?`
  ${StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid to Date'})}
  <div class="fd-context-actions">
@@ -659,7 +662,18 @@ function bindFrontDeskDismissal(button, entry) {
 }
 function bindFrontDeskSelection(entry){
  if(!entry)return;const host=genericView.querySelector('.fd-selected-request');if(!host)return;
- if(window.StudioNextActions&&host.querySelector('[data-fd-selected-next]'))StudioNextActions.mount(host.querySelector('[data-fd-selected-next]'),frontDeskNextRow(entry),{compact:true,showResponsibility:false,showDue:false,editHost:host.querySelector('[data-fd-due-edit]')});
+ const nextHost=host.querySelector('[data-fd-selected-next]');
+ if(window.StudioNextActions&&nextHost){
+  const next=frontDeskNextRow(entry);
+  const blocker=frontDeskDetails.get(String(entry.jobId))?.view?.bookingConfirmationBlocker;
+  const displayedNext=frontDeskRepeatsDepositBlocker(next,blocker)?{...next,action:{...next.action,reason:blocker}}:next;
+  const actionKey=next?.action?.key;
+  const hasDirectAction=(actionKey==='confirm-booking'&&host.querySelector('[data-fd-confirm]'))
+   ||(entry.kind==='enquiry'&&actionKey==='reply'&&next.canManage);
+  StudioNextActions.mount(nextHost,displayedNext,{
+   compact:true,showAction:!hasDirectAction,showResponsibility:false,showDue:false,editHost:host.querySelector('[data-fd-due-edit]')
+  });
+ }
  const galleries=host.querySelector('[data-fd-client-galleries]');
  if(galleries)bindFrontDeskClientGalleries(galleries,galleries.dataset.fdClientGalleries);
  bindFrontDeskAppointmentTabs(host,entry);

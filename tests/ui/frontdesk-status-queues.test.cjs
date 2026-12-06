@@ -1,5 +1,7 @@
 ﻿const {test} = require('node:test');
 const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {resolve} = require('node:path');
 const setup = require('./frontdesk-reception-fixture.cjs');
 
 function selectEnquiries(w) {
@@ -67,4 +69,47 @@ test('the appointment grid keeps type and source separate and the enquiry sideba
     const message = w.document.querySelector('.fd-message-box');
     assert.ok(message.nextElementSibling.querySelector('[data-fd-conversation]'));
     assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
+});
+
+test('the appointment sidebar shows one deposit explanation and keeps distinct confirmation blockers',async t=>{
+    const {w,fixture,render,settle}=setup(t);
+    const depositBlocker='The required deposit is not satisfied. Record the deposit or obtain an Operations Manager override before confirming.';
+    const routingBlocker='Route the booking to a business workspace before confirmation.';
+    let blocker=depositBlocker;
+    const action={key:'collect-deposit',title:'Collect deposit',reason:'The required deposit has not been fully recorded.'};
+    fixture.requests[0].status='AwaitingDeposit';
+    fixture.custom=url=>{
+        if(url==='/api/jobs/expected/connected-workflow')return {data:{stage:'Pending'},canFrontDesk:true,bookingConfirmationBlocker:blocker};
+        if(url==='/api/work/next-actions')return [
+            {kind:'job',entityId:'expected',action,canManage:true},
+            {kind:'enquiry',entityId:'inquiry',action:{key:'reply',title:'Reply to enquiry',reason:'The customer is waiting for a reply.'},canManage:true}
+        ];
+    };
+    w.eval(readFileSync(resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-next-actions.js'),'utf8'));
+    const openBooking=async()=>{
+        await render();
+        w.document.querySelector('[data-fd-row-open="booking-expected"]').click();
+        await settle();
+        return w.document.querySelector('.fd-appointment-action');
+    };
+    let sidebar=await openBooking();
+    assert.equal(sidebar.querySelector('.studio-next-reason').textContent,depositBlocker);
+    assert.equal(sidebar.textContent.split(depositBlocker).length-1,1);
+    assert.doesNotMatch(sidebar.textContent,/not been fully recorded/);
+    assert.equal(sidebar.querySelector('[data-fd-confirm]'),null);
+    blocker=routingBlocker;
+    sidebar=await openBooking();
+    assert.equal(sidebar.querySelector('.studio-next-reason').textContent,action.reason);
+    assert.ok(sidebar.textContent.includes(routingBlocker));
+    blocker=null;
+    action.key='confirm-booking';
+    sidebar=await openBooking();
+    assert.ok(sidebar.querySelector('[data-fd-confirm]'));
+    assert.equal(sidebar.querySelector('[data-next-activate]'),null);
+    selectEnquiries(w);
+    await settle();
+    const enquiry=w.document.querySelector('.fd-enquiry-panel');
+    assert.equal(enquiry.querySelector('[data-next-activate]'),null);
+    assert.equal(enquiry.querySelector('[data-fd-conversation]').textContent,'Reply');
+    assert.match(enquiry.querySelector('.studio-next-reason').textContent,/waiting for a reply/);
 });

@@ -30,6 +30,7 @@ test('Front Desk uses the current sidebar for a system message and opens its exa
   assert.ok(sidebar.textContent.includes(value),value);
  assert.equal(sidebar.querySelector('[data-fd-prepare]'),null);
  assert.equal(sidebar.querySelector('.fd-context-subject h3').textContent,'Undeliverable: proofs');
+ assert.equal(sidebar.textContent.match(/System Message/g).length,1);
  assert.deepEqual([...sidebar.querySelectorAll('.fd-context-tags .fd-status-pill')].map(tag=>tag.textContent),['Email System Message','Open']);
  const messageBox=sidebar.querySelector('.fd-message-box');
  assert.ok(messageBox.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
