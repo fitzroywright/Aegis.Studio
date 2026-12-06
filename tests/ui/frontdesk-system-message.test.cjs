@@ -189,12 +189,26 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
  assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
  const subject=sidebar.querySelector('.fd-context-subject [data-fd-open-enquiry]');
- const detailsToggle=sidebar.querySelector('.fd-context-subject [data-fd-enquiry-details-toggle]');
+ const detailsToggle=sidebar.querySelector('.fd-context-subject [data-fd-booking-details-toggle]');
  const details=w.document.getElementById(detailsToggle.getAttribute('aria-controls'));
  assert.equal(detailsToggle.getAttribute('aria-expanded'),'false');
  assert.equal(details.hasAttribute('inert'),true);
- assert.match(details.textContent,/Reference.*Location.*Date received.*Date due/s);
- assert.equal(details.contains(sidebar.querySelector('[data-fd-prepare]')),false);
+ const columns=sidebar.querySelector('.fd-enquiry-columns');
+ assert.equal(columns.children.length,3);
+ assert.deepEqual([...columns.querySelectorAll('dt')].map(term=>term.textContent),[
+  'Reference','Location','Responsible person','Date received','Date due'
+ ]);
+ assert.equal(columns.closest('[inert]'),null);
+ assert.ok(columns.querySelector('[data-fd-prepare]'));
+ assert.doesNotMatch(details.textContent,/Reference|Location|Date received|Date due/);
+ assert.equal(fixture.calls.some(call=>call.url==='/api/intake/inquiry/roster'),false);
+ const mouseEvent=(target,type,pointerType='mouse')=>{
+  const event=new w.Event(type);
+  Object.defineProperty(event,'pointerType',{value:pointerType});
+  target.dispatchEvent(event);
+ };
+ mouseEvent(subject.closest('h3'),'pointerenter');
+ assert.equal(details.hasAttribute('inert'),true);
  assert.equal(fixture.calls.some(call=>call.url==='/api/intake/inquiry/roster'),false);
  detailsToggle.click();
  assert.equal(detailsToggle.getAttribute('aria-expanded'),'true');
@@ -202,10 +216,12 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  await settle();
  assert.equal(details.querySelector('[data-fd-enquiry-subject-count]').textContent,'2');
  const sessionLink=details.querySelector('[data-fd-enquiry-session-details]');
- assert.equal(sessionLink.hidden,false);
+ assert.equal(sessionLink.closest('[data-fd-enquiry-session-details-row]').hidden,false);
  sessionLink.click();
  await settle();
  assert.deepEqual(sessions,['inquiry']);
+ mouseEvent(details.closest('[data-fd-booking-disclosure]'),'pointerleave');
+ assert.equal(details.hasAttribute('inert'),false);
  detailsToggle.click();
  assert.equal(detailsToggle.getAttribute('aria-expanded'),'false');
  assert.equal(details.hasAttribute('inert'),true);

@@ -333,15 +333,17 @@
 .fd-context-subject{padding:6px 8px;border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 78%,var(--fd-gold))}
 .fd-context-subject h3{flex:1 1 130px;min-width:0;overflow-wrap:anywhere}
 .fd-context-tags{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%;margin-inline-start:auto}
-.fd-enquiry-panel .fd-context-subject .fd-enquiry-details-toggle{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border:1px solid var(--fd-border);border-radius:4px;background:var(--fd-surface);font-size:11px}
-.fd-enquiry-details-toggle::after{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)}
-.fd-enquiry-details-toggle[aria-expanded="true"]::after{transform:rotate(225deg)}
-.fd-enquiry-details-slide{display:grid;grid-template-rows:1fr;transition:grid-template-rows .2s ease}
-.fd-enquiry-details-slide[inert]{grid-template-rows:0fr;margin-bottom:-8px}
-.fd-enquiry-details-clip{min-height:0;overflow:hidden}
-.fd-enquiry-booking-facts{padding:4px 0 6px}
+.fd-context-panel .fd-context-subject .fd-booking-details-toggle{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border:1px solid var(--fd-border);border-radius:4px;background:var(--fd-surface);font-size:11px}
+.fd-booking-details-toggle::after{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)}
+.fd-booking-details-toggle[aria-expanded="true"]::after{transform:rotate(225deg)}
+.fd-booking-details-slide{display:grid;grid-template-rows:1fr;transition:grid-template-rows .2s ease}
+.fd-booking-details-slide[inert]{grid-template-rows:0fr}
+.fd-booking-details-clip{min-height:0;overflow:hidden}
+.fd-booking-details-clip>.fd-context-facts{padding:6px 8px}
+.fd-enquiry-panel .fd-booking-details-clip>.fd-context-facts{padding:12px 0 6px}
+.fd-booking-details-clip>p{margin:6px 8px;font-size:12px;color:var(--fd-muted)}
 .fd-enquiry-due-edit{display:inline-flex;margin-inline-start:5px;vertical-align:middle}
-@media(prefers-reduced-motion:reduce){.fd-enquiry-details-slide{transition:none}}
+@media(prefers-reduced-motion:reduce){.fd-booking-details-slide{transition:none}}
 .fd-message-section>.fd-context-title>[data-fd-dismiss-message]{margin-inline-start:auto}
 .fd-unified-work .fd-context-panel button:is([data-fd-conversation],[data-fd-system-open]){background:#245e91;border-color:#245e91;--fd-control-text:#fff}
 .fd-unified-work .fd-context-panel button:is([data-fd-conversation],[data-fd-system-open]):hover{background:#19466e}
