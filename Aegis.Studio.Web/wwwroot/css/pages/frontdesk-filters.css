@@ -265,8 +265,8 @@
 .fd-context-panel .fd-context-quick{display:flex;gap:8px;flex-wrap:wrap}
 .fd-context-panel .fd-context-quick:empty{display:none}
 .fd-context-panel .fd-context-quick>button{min-height:32px}
-.fd-context-panel .fd-context-quick>[data-fd-reminders]{--fd-control-text:var(--theme-info,#245e91);min-height:var(--studio-compact-button-height);padding:4px 8px;border:1px solid var(--fd-control-text);border-radius:4px;background:var(--theme-info-surface,#edf5fc)}
-.fd-context-panel .fd-context-quick>[data-fd-reminders]:hover:enabled{background:color-mix(in srgb,var(--theme-info-surface,#edf5fc) 85%,var(--fd-control-text))}
+.fd-context-panel button:is([data-fd-reminders],[data-fd-edit-client],[data-fd-edit-enquiry-client]){--fd-control-text:var(--theme-info,#245e91);min-height:var(--studio-compact-button-height);padding:4px 8px;border:1px solid var(--fd-control-text);border-radius:4px;background:var(--theme-info-surface,#edf5fc)}
+.fd-context-panel button:is([data-fd-reminders],[data-fd-edit-client],[data-fd-edit-enquiry-client]):enabled:is(:hover,:focus-visible){background:color-mix(in srgb,var(--theme-info-surface,#edf5fc) 85%,var(--fd-control-text))}
 .fd-context-panel .fd-context-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .fd-context-panel .fd-context-actions:not(:has(>button)){display:none}
 .fd-context-panel .fd-message-actions{justify-content:flex-end}
