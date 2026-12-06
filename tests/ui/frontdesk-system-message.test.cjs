@@ -188,11 +188,10 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
  assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
  assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
- const subject=sidebar.querySelector('.fd-context-subject [data-fd-open-enquiry]');
  const detailsToggle=sidebar.querySelector('.fd-context-subject [data-fd-booking-details-toggle]');
  const details=w.document.getElementById(detailsToggle.getAttribute('aria-controls'));
  assert.equal(detailsToggle.getAttribute('aria-expanded'),'false');
- assert.equal(details.hasAttribute('inert'),true);
+ assert.equal(details.hidden,true);
  const columns=sidebar.querySelector('.fd-enquiry-columns');
  assert.equal(columns.children.length,3);
  assert.deepEqual([...columns.querySelectorAll('dt')].map(term=>term.textContent),[
@@ -202,17 +201,13 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.ok(columns.querySelector('[data-fd-prepare]'));
  assert.doesNotMatch(details.textContent,/Reference|Location|Date received|Date due/);
  assert.equal(fixture.calls.some(call=>call.url==='/api/intake/inquiry/roster'),false);
- const mouseEvent=(target,type,pointerType='mouse')=>{
-  const event=new w.Event(type);
-  Object.defineProperty(event,'pointerType',{value:pointerType});
-  target.dispatchEvent(event);
- };
- mouseEvent(subject.closest('h3'),'pointerenter');
- assert.equal(details.hasAttribute('inert'),true);
+ assert.equal(detailsToggle.querySelector('.jd-job-name-text').textContent,'Wedding quote');
+ detailsToggle.dispatchEvent(new w.Event('pointerenter'));
+ assert.equal(details.hidden,true);
  assert.equal(fixture.calls.some(call=>call.url==='/api/intake/inquiry/roster'),false);
  detailsToggle.click();
  assert.equal(detailsToggle.getAttribute('aria-expanded'),'true');
- assert.equal(details.hasAttribute('inert'),false);
+ assert.equal(details.hidden,false);
  await settle();
  assert.equal(details.querySelector('[data-fd-enquiry-subject-count]').textContent,'2');
  const sessionLink=details.querySelector('[data-fd-enquiry-session-details]');
@@ -220,14 +215,11 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  sessionLink.click();
  await settle();
  assert.deepEqual(sessions,['inquiry']);
- mouseEvent(details.closest('[data-fd-booking-disclosure]'),'pointerleave');
- assert.equal(details.hasAttribute('inert'),false);
+ details.querySelector('[data-fd-open-enquiry]').click();
+ assert.deepEqual(opened,['inquiry']);
  detailsToggle.click();
  assert.equal(detailsToggle.getAttribute('aria-expanded'),'false');
- assert.equal(details.hasAttribute('inert'),true);
- assert.equal(subject.title,'Open Full Conversation');
- subject.click();
- assert.deepEqual(opened,['inquiry']);
+ assert.equal(details.hidden,true);
  assert.equal(sidebar.querySelector('[data-fd-view-notes]'),null);
 });
 

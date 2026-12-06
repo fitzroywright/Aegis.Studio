@@ -309,12 +309,6 @@
 @media(min-width:901px) and (max-height:560px){.fd-unified-work .fd-service-desk:has(.fd-enquiry-panel){overflow-y:auto;grid-auto-rows:minmax(680px,1fr)}}
 @container(max-width:320px){.fd-context-facts{grid-template-columns:1fr}.fd-context-panel .fd-customer-actions>button{flex:1 1 100%}}
 
-/* Payment summary reads top-to-bottom like a compact account statement. */
-
-.fd-context-panel .fd-job-title-link{appearance:none;background:none;border:0;border-radius:0;padding:0;margin:0;min-height:0;font:inherit;font-weight:inherit;color:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-.fd-context-panel .fd-job-title-link:hover{color:var(--fd-gold,#b98528)}
-.fd-context-panel .fd-job-title-link:focus-visible{outline:2px solid var(--fd-gold,#b98528);outline-offset:3px}
-
 /* Compact three-column appointment overview below the job title and status. */
 .fd-appointment-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr);gap:12px;align-items:start;margin-top:4px}
 .fd-appointment-column{min-width:0;display:flex;flex-direction:column;gap:8px}
@@ -333,26 +327,17 @@
 .fd-context-subject{padding:6px 8px;border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 78%,var(--fd-gold))}
 .fd-context-subject h3{flex:1 1 130px;min-width:0;overflow-wrap:anywhere}
 .fd-context-tags{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%;margin-inline-start:auto}
-.fd-context-panel .fd-context-subject .fd-booking-details-toggle{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border:1px solid var(--fd-border);border-radius:4px;background:var(--fd-surface);font-size:11px}
-.fd-booking-details-toggle::after{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)}
-.fd-booking-details-toggle[aria-expanded="true"]::after{transform:rotate(225deg)}
-.fd-booking-details-slide{display:grid;grid-template-rows:1fr;transition:grid-template-rows .2s ease}
-.fd-booking-details-slide[inert]{grid-template-rows:0fr}
-.fd-booking-details-clip{min-height:0;overflow:hidden}
-.fd-booking-details-clip>.fd-context-facts{padding:6px 8px}
-.fd-enquiry-panel .fd-booking-details-clip>.fd-context-facts{padding:12px 0 6px}
-.fd-booking-details-clip>p{margin:6px 8px;font-size:12px;color:var(--fd-muted)}
+.fd-booking-disclosure{position:relative;min-width:0}
+.fd-booking-disclosure .jd-job-identity-menu{top:100%;width:min(410px,100%);box-sizing:border-box}
+.fd-booking-details-menu>.fd-context-actions{border-top:1px solid var(--fd-border);padding-top:6px}
 .fd-enquiry-due-edit{display:inline-flex;margin-inline-start:5px;vertical-align:middle}
-@media(prefers-reduced-motion:reduce){.fd-booking-details-slide{transition:none}}
 .fd-message-section>.fd-context-title>[data-fd-dismiss-message]{margin-inline-start:auto}
 .fd-unified-work .fd-context-panel button:is([data-fd-conversation],[data-fd-system-open]){background:#245e91;border-color:#245e91;--fd-control-text:#fff}
 .fd-unified-work .fd-context-panel button:is([data-fd-conversation],[data-fd-system-open]):hover{background:#19466e}
 .fd-unified-work .fd-context-panel button[data-fd-dismiss-message]{background:#a02f38;border-color:#a02f38;--fd-control-text:#fff}
 .fd-unified-work .fd-context-panel button[data-fd-dismiss-message]:hover:enabled{background:#80232b}
 
-/* Studio accent titles and deposit actions aligned with the payment button column. */
-.fd-context-panel .fd-context-title .fd-job-title-link{color:#245e91;font-size:16px;font-weight:700;text-decoration-color:#a9c3dd}
-.fd-context-panel .fd-context-title .fd-job-title-link:hover{color:#93530b;text-decoration-color:currentColor}
+/* Deposit actions aligned with the payment button column. */
 .fd-context-panel .fd-payment-deposit-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center}
 .fd-context-panel .fd-deposit-links{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
 .fd-context-panel .fd-deposit-links>.fd-text-action{color:#245e91;text-decoration:underline;text-underline-offset:2px;text-align:left;white-space:normal;font-size:11px}
