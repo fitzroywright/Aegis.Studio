@@ -124,3 +124,25 @@ test('the appointment sidebar shows one deposit explanation and keeps distinct c
     assert.equal(enquiry.querySelector('[data-fd-conversation]').textContent,'Reply');
     assert.match(enquiry.querySelector('.studio-next-reason').textContent,/waiting for a reply/);
 });
+
+test('View Arrival Status opens the selected appointment day’s reception view', async t => {
+    const {w, fixture, render, settle} = setup(t);
+    fixture.requests[0].request.eventDate = '2026-10-30';
+    fixture.requests[0].request.startsAtUtc = '2026-10-30T14:00:00Z';
+    fixture.reception[0].businessDate = '2026-10-30';
+    await render();
+    const type = w.document.querySelector('[data-fd-type]');
+    type.value = 'all';
+    type.dispatchEvent(new w.Event('change'));
+    w.document.querySelector('[data-fd-row-open="booking-expected"]').click();
+    await settle();
+    const button = w.document.querySelector('[data-fd-reception-date]');
+    assert.equal(button.textContent, 'View Arrival Status');
+    button.click();
+    await settle();
+    assert.equal(w.document.querySelector('[data-fd-type]').value, 'today');
+    assert.equal(w.document.querySelector('[data-fd-date]').value, '2026-10-30');
+    assert.equal(w.document.querySelector('[data-fd-row-open][aria-selected="true"]').dataset.fdRowOpen, 'booking-expected');
+    assert.ok(fixture.calls.some(({url})=>url.startsWith('/api/frontdesk/reception?from=2026-10-30T05%3A00%3A00.000Z')));
+    assert.ok(w.document.querySelector('.fd-arrival-progress'));
+});

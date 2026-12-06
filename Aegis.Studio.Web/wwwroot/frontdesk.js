@@ -575,6 +575,7 @@ function frontDeskSelectedMarkup(entry){
  const detail=frontDeskDetails.get(String(entry.jobId)),job=detail?.job||entry.job||{},request=entry.request?.request||{};
  const client=frontDeskClients.find(c=>String(c.id)===String(job.clientId||request.clientId));
  const arrival=frontDeskArrival(entry),stageIndex=frontDeskArrivalStages.findIndex(([key])=>key===arrival.key);
+ const visitDate=frontDeskVisitDate(entry);
  const financial=detail?.financial||null;
  const total=financial?.totalCharges,paid=financial?.paid,balance=financial?.balance;
  const snapshot=detail?.view?.data||{},sessions=snapshot.sessions||[],crew=[...new Set(sessions.flatMap(s=>(s.crew||[]).map(c=>c.display_name||c.user_name)).filter(Boolean))];
@@ -630,7 +631,7 @@ function frontDeskSelectedMarkup(entry){
   <section class="fd-appointment-column" aria-label="Dates and time"><dl class="fd-context-facts">${fact('Appointment date',frontDeskAppointmentDateMarkup(entry.date,entry.startsAtUtc))}${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
   <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${receptionNext}<div class="fd-context-quick">${pending?confirmation:''}${entry.request&&entry.jobId&&access.viewConversation?'<button type="button" class="fd-text-action" data-fd-reminders>Client reminders</button>':''}</div></section>
  </div></section>
- ${showArrival?`<section class="fd-context-section"><h3>Customer arrival</h3>${arrival.key==='unknown'?(frontDeskVisitDate(entry)!==frontDeskDate?'<button type="button" class="action" data-fd-reception-date>Open appointment date</button>':'<p class="muted">Arrival status unavailable for this date.</p>'):`<ol class="fd-arrival-progress" aria-label="Customer arrival progress">${frontDeskArrivalStages.map(([key,label,field],i)=>{
+ ${showArrival?`<section class="fd-context-section"><h3>Customer arrival</h3>${arrival.key==='unknown'?(visitDate!==frontDeskDate?'<button type="button" class="action" data-fd-reception-date>View Arrival Status</button>':'<p class="muted">Arrival status unavailable for this date.</p>'):`<ol class="fd-arrival-progress" aria-label="Customer arrival progress">${frontDeskArrivalStages.map(([key,label,field],i)=>{
      const value=field&&receptionState?.[field];
      const complete=i<stageIndex&&(!field||!!value);
      return `<li class="fd-tone-${key}" ${i===stageIndex?'aria-current="step"':''} data-complete="${complete}"><span>${complete?'✓':'●'}</span>${label}${value?`<small><time datetime="${esc(value)}">${esc(new Date(value).toLocaleTimeString([],{timeZone:'America/Jamaica',hour:'2-digit',minute:'2-digit'}))}</time></small>`:''}${i===stageIndex&&arrival.key==='arrived'?'<small>'+esc(frontDeskWaiting(entry))+'</small>':''}</li>`;
