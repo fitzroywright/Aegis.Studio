@@ -17,10 +17,10 @@ window.StudioClientGalleries = (() => {
     });
     const date=value=>value&&Number.isFinite(Date.parse(value))?dates.format(new Date(value.length===10?value+'T12:00:00-05:00':value)):'—';
 
-    function markup(client,{compact=false,heading=false}={}) {
+    function markup(client,{compact=false,heading=false,showTitle=true}={}) {
         if(!client)return '';
         return `<section class="client-gallery-list ${compact?'fd-context-section fd-client-galleries':''}" ${compact?'data-fd-client-galleries="'+esc(client)+'"':''}>
-            ${heading?'<div class="fd-context-title"><h3>Client Galleries</h3><a href="#client-galleries" data-fd-view-galleries hidden>View All Client Galleries</a></div>':''}
+            ${heading?`<div class="fd-context-title">${showTitle?'<h3>Client Galleries</h3>':''}<a href="#client-galleries" data-fd-view-galleries hidden>View All Client Galleries</a></div>`:''}
             <div data-gallery-items data-fd-gallery-list>Loading galleries…</div>
             <div data-gallery-feed-status role="status" hidden></div>
             <button class="action" type="button" data-retry hidden>Refresh Galleries</button>

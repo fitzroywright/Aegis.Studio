@@ -59,6 +59,7 @@ let frontDeskRole = null;
 let frontDeskMetricView = '';
 let frontDeskColumnFilters = {type:'',status:'',source:''};
 let frontDeskSelectedEntry='';
+let frontDeskAppointmentTab=null;
 let frontDeskSort = {column:'',direction:1};
 
 
@@ -408,7 +409,7 @@ function frontDeskNotesMarkup(notes,empty='No notes recorded.'){
 }
 function frontDeskNotesSection(entry,canWrite,empty){
  return `<section class="fd-reading-group fd-context-notes">
-  <h3>Notes</h3>
+  ${entry.kind==='enquiry'?'<h3>Notes</h3>':''}
   <div class="fd-note-box fd-context-scroll">
    <div data-fd-saved-notes role="region" aria-label="Saved notes" tabindex="0">${frontDeskNotesMarkup(frontDeskSavedNotes(entry),empty)}</div>
    ${canWrite?`<form class="fd-note-form" data-fd-inline-note>
@@ -435,6 +436,41 @@ function frontDeskMessageSection(content,actions,dismissible,label){
   <div class="fd-context-scroll fd-message-box" role="region" aria-label="${esc(label)}" tabindex="0">${content}</div>
   <div class="fd-context-actions fd-message-actions">${actions}</div>
  </section>`;
+}
+function frontDeskAppointmentTabs(entry,panels){
+ const active=frontDeskAppointmentTab?.entryId===entry.id?frontDeskAppointmentTab.key:'payment';
+ return `<section class="fd-appointment-tabs">
+  <div class="fd-appointment-tablist" role="tablist" aria-label="Appointment details">
+   ${panels.map(([key,label])=>`<button type="button" id="fd-tab-${key}" role="tab" aria-controls="fd-panel-${key}" aria-selected="${key===active}" tabindex="${key===active?0:-1}" data-fd-appointment-tab="${key}">${esc(label)}</button>`).join('')}
+  </div>
+  ${panels.map(([key,,content])=>`<section class="fd-appointment-tabpanel" id="fd-panel-${key}" role="tabpanel" aria-labelledby="fd-tab-${key}" tabindex="0" ${key===active?'':'hidden'}>${content}</section>`).join('')}
+ </section>`;
+}
+function bindFrontDeskAppointmentTabs(host,entry){
+ const tabs=[...host.querySelectorAll('[data-fd-appointment-tab]')];
+ const activate=tab=>{
+  frontDeskAppointmentTab={entryId:entry.id,key:tab.dataset.fdAppointmentTab};
+  for(const candidate of tabs){
+   const selected=candidate===tab;
+   candidate.setAttribute('aria-selected',String(selected));
+   candidate.tabIndex=selected?0:-1;
+   host.querySelector('#'+candidate.getAttribute('aria-controls')).hidden=!selected;
+  }
+ };
+ tabs.forEach((tab,index)=>{
+  tab.addEventListener('click',()=>activate(tab));
+  tab.addEventListener('keydown',event=>{
+   let next;
+   if(event.key==='ArrowLeft')next=(index+tabs.length-1)%tabs.length;
+   if(event.key==='ArrowRight')next=(index+1)%tabs.length;
+   if(event.key==='Home')next=0;
+   if(event.key==='End')next=tabs.length-1;
+   if(next===undefined)return;
+   event.preventDefault();
+   activate(tabs[next]);
+   tabs[next].focus();
+  });
+ });
 }
 function frontDeskSelectedMarkup(entry){
  if(entry.systemMessage){
@@ -519,6 +555,22 @@ function frontDeskSelectedMarkup(entry){
  const confirmation=detail?.view?.data?.stage==='Pending'&&detail.view.canFrontDesk===true&&detail.view.bookingConfirmationBlocker==null
     ?'<button type="button" class="primary" data-fd-confirm>Confirm booking</button>'
     :detail?.view?.bookingConfirmationBlocker?'<p>'+esc(detail.view.bookingConfirmationBlocker)+'</p>':'';
+ const payment=`${financial?`
+ ${StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid to Date'})}
+ <div class="fd-context-actions">
+ ${canPay?`<button type="button" class="action" data-fd-payment>Receive Payment</button>`:''}
+ ${entry.jobId&&(access.usePos||access.viewFinancials)?'<button type="button" class="action" data-fd-payment-history>View receipts and payments</button>':''}
+ ${entry.jobId&&access.refundVoidPos&&paid>0?'<button type="button" class="action" data-fd-issue-refund>Request refund</button>':''}
+ </div>
+ ${total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}
+ `:`<p>${detail?.loading?'Loading payment summary…':'Payment summary unavailable.'}</p>`}
+ ${pending&&depositRequired>0?`<section class="fd-context-section" aria-label="Deposit"><h3>Deposit</h3>
+ ${StudioCommercialUI.moneyRows([['Required deposit',depositRequired],['Deposit paid',financial.depositPaid],
+    ['Deposit outstanding',depositOutstanding,true]],financial.currency)}
+ ${access.usePos?`<div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Request Deposit</button>':'<span>Deposit requirement met</span>'}</div>`:''}
+ </section>`:''}`;
+ const bookingDetails=entry.jobId?`<dl class="fd-context-facts">${fact('Photographer',esc(crew.join(', ')||'Not assigned'))}${fact('Job owner',esc(snapshot.owner||job.jobOwner||job.jobLead||'Not assigned'))}${fact('Subjects',subjects?esc(subjects.length):'Unavailable')}${fact('Session plan','<button type="button" class="fd-text-action" data-fd-session-plan>View session plan →</button>')}</dl>`:'<p>Session details are available once the booking has a linked job.</p>';
+ const galleries=frontDeskClientGallerySection(client?.id||job.clientId||request.clientId,false,false)||'<p>No client is linked to this record.</p>';
  return `<section class="fd-selected-request fd-context-panel fd-appointment-panel" aria-label="Selected customer">
  <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(client?.displayName||entry.name)} ${jobCount>1?'<small class="fd-returning">Returning client</small>':''}</h2><p>${esc(client?.phone||request.clientPhone||'')}${(client?.phone||request.clientPhone)&&(client?.email||request.clientEmail)?' · ':''}${esc(client?.email||request.clientEmail||entry.contact||'')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-client>✎ Edit customer</button>':''}</header>
  <section class="fd-context-section">${frontDeskSubjectMarkup(entry,entry.jobId?`<button type="button" class="fd-job-title-link" data-fd-open-selected title="Open job">${esc(entry.title)}</button>`:esc(entry.title),frontDeskGridStatusOf({...entry,job}))}
@@ -532,25 +584,14 @@ function frontDeskSelectedMarkup(entry){
      const complete=i<stageIndex&&(!field||!!value);
      return `<li class="fd-tone-${key}" ${i===stageIndex?'aria-current="step"':''} data-complete="${complete}"><span>${complete?'✓':'●'}</span>${label}${value?`<small><time datetime="${esc(value)}">${esc(new Date(value).toLocaleTimeString([],{timeZone:'America/Jamaica',hour:'2-digit',minute:'2-digit'}))}</time></small>`:''}${i===stageIndex&&arrival.key==='arrived'?'<small>'+esc(frontDeskWaiting(entry))+'</small>':''}</li>`;
  }).join('')}</ol>${receptionState?.handoverTo?.length?`<p class="muted">Handover to ${esc(receptionState.handoverTo.join(', '))}</p>`:''}`}</section>`:''}
- ${financial?`<section class="fd-context-section"><h3>Payment summary</h3>
- ${StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid to Date'})}
- <div class="fd-context-actions">
- ${canPay?`<button type="button" class="action" data-fd-payment>Receive Payment</button>`:''}
- ${entry.jobId&&(access.usePos||access.viewFinancials)?'<button type="button" class="action" data-fd-payment-history>View receipts and payments</button>':''}
- ${entry.jobId&&access.refundVoidPos&&paid>0?'<button type="button" class="action" data-fd-issue-refund>Request refund</button>':''}
- </div>
- ${total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}
- </section>`:''}
- ${pending&&depositRequired>0?`<section class="fd-context-section" aria-label="Deposit"><h3>Deposit</h3>
- ${StudioCommercialUI.moneyRows([['Required deposit',depositRequired],['Deposit paid',financial.depositPaid],
-    ['Deposit outstanding',depositOutstanding,true]],financial.currency)}
- ${access.usePos?`<div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Request Deposit</button>':'<span>Deposit requirement met</span>'}</div>`:''}
- </section>`:''}
- ${entry.jobId?`<details class="fd-production-context fd-context-section"><summary>Booking and session details</summary><dl class="fd-context-facts">${fact('Photographer',esc(crew.join(', ')||'Not assigned'))}${fact('Job owner',esc(snapshot.owner||job.jobOwner||job.jobLead||'Not assigned'))}${fact('Subjects',subjects?esc(subjects.length):'Unavailable')}${fact('Session plan','<button type="button" class="fd-text-action" data-fd-session-plan>View session plan →</button>')}</dl></details>`:''}
- ${frontDeskClientGallerySection(client?.id||job.clientId||request.clientId)}
  ${detail?.error?'<p role="alert">'+esc(detail.error)+'</p><button type="button" class="fd-text-action" data-fd-detail-retry>Retry details</button>':''}
  <div role="alert" data-fd-selection-error></div>
- ${frontDeskNotesSection(entry,entry.jobId&&(access.editJob||access.manageProduction),detail?.loading?'Loading notes…':undefined)}
+ ${frontDeskAppointmentTabs(entry,[
+  ['payment','Payment Summary',payment],
+  ['booking','Booking and session details',bookingDetails],
+  ['galleries','Client Galleries',galleries],
+  ['notes','Notes',frontDeskNotesSection(entry,entry.jobId&&(access.editJob||access.manageProduction),detail?.loading?'Loading notes…':undefined)]
+ ])}
  </section>`;
 
 }
@@ -621,6 +662,7 @@ function bindFrontDeskSelection(entry){
  if(window.StudioNextActions&&host.querySelector('[data-fd-selected-next]'))StudioNextActions.mount(host.querySelector('[data-fd-selected-next]'),frontDeskNextRow(entry),{compact:true,showResponsibility:false,showDue:false,editHost:host.querySelector('[data-fd-due-edit]')});
  const galleries=host.querySelector('[data-fd-client-galleries]');
  if(galleries)bindFrontDeskClientGalleries(galleries,galleries.dataset.fdClientGalleries);
+ bindFrontDeskAppointmentTabs(host,entry);
  const files=host.querySelector('[data-fd-message-files]');
  if(files)void bindFrontDeskMessageFiles(files,entry);
  const fail=error=>{if(host.isConnected)host.querySelector('[data-fd-selection-error]').textContent=error.message||String(error);};
@@ -769,7 +811,13 @@ async function loadFrontDeskSelectedDetails(entry){
  if(frontDeskDetails.get(key)!==state)return;
  state.loading=false;const names=['job','view','subjects','notes','access','financial'];results.forEach((result,i)=>{if(result.status==='fulfilled')state[names[i]]=result.value;else state.error='Some job details could not be loaded.';});
 
- if(document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)&&genericView.querySelector('.fd-selected-request')){genericView.querySelector('.fd-selected-request').outerHTML=frontDeskSelectedMarkup(entry);bindFrontDeskSelection(entry);}
+ const panel=genericView.querySelector('.fd-selected-request');
+ if(document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)&&panel){
+  const focusedTab=panel.contains(document.activeElement)&&document.activeElement.matches('[data-fd-appointment-tab]');
+  panel.outerHTML=frontDeskSelectedMarkup(entry);
+  bindFrontDeskSelection(entry);
+  if(focusedTab)genericView.querySelector('[data-fd-appointment-tab][aria-selected="true"]')?.focus({preventScroll:true});
+ }
 }
 
 async function openFrontDeskInquiry(){
@@ -821,9 +869,9 @@ async function takeFrontDeskClientPayment(clientId){
     if(!jobs.length)return alert('This client has no active job to receive a payment.');
     return jobs.length===1?openPosBalancePayment(jobs[0].id):openPosBalancePayment(null,null,jobs);
 }
-function frontDeskClientGallerySection(clientId,all=false){
+function frontDeskClientGallerySection(clientId,all=false,showTitle=true){
     return clientId && window.StudioClientGalleries
-        ? StudioClientGalleries.markup(clientId,{compact:true,heading:!all}) : '';
+        ? StudioClientGalleries.markup(clientId,{compact:true,heading:!all,showTitle}) : '';
 }
 function frontDeskGalleryAction(clientId,galleryId,action,requestId){
     return StudioClientGalleries.act(clientId,galleryId,action,requestId);
