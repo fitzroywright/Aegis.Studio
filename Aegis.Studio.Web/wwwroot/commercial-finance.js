@@ -23,11 +23,14 @@
         const category=tax.categoryName&&tax.categoryName!==rate?` · ${tax.categoryName}`:'';
         return `${rate}${category} (${tax.rate??0}%, ${mode.toLowerCase()})`;
     }
-    function moneyRows(rows,currency='JMD'){
-        return `<dl class="studio-payment-summary">${rows.map(([label,amount,strong])=>
-            `<div${strong?' class="studio-payment-emphasis"':''}><dt>${esc(label)}</dt><dd>${amount==null?'Unavailable':StudioPayment.format(amount,currency)}</dd></div>`).join('')}</dl>`;
+    function moneyRows(rows,currency='JMD',{asTable=false,label='Payment summary'}={}){
+        const [rowTag,labelTag,valueTag]=asTable?['tr','th','td']:['div','dt','dd'];
+        const content=rows.map(([name,amount,strong])=>
+            `<${rowTag}${strong?' class="studio-payment-emphasis"':''}><${labelTag}${asTable?' scope="row"':''}>${esc(name)}</${labelTag}><${valueTag}>${amount==null?'Unavailable':StudioPayment.format(amount,currency)}</${valueTag}></${rowTag}>`).join('');
+        return asTable?`<table class="studio-payment-summary" aria-label="${esc(label)}"><tbody>${content}</tbody></table>`:
+            `<dl class="studio-payment-summary">${content}</dl>`;
     }
-    function priceSummary(snapshot,payment=null,{hideTotal=false}={}){
+    function priceSummary(snapshot,payment=null,{hideTotal=false,asTable=false}={}){
         const currency=snapshot?.currency||payment?.currency||'JMD';
         const booking=payment?.bookingTax;
         const total=payment?.totalCharges??snapshot?.total??null;
@@ -53,7 +56,7 @@
         const rates=(snapshot?.taxBreakdown??booking?.breakdown??[]).map(({tax,net,taxAmount})=>
             [taxLabel(tax),taxTreatment(tax)?net:taxAmount]);
         const tax=snapshot?.tax??(booking?.taxMinor!=null?booking.taxMinor/100:null);
-        const taxDetails=rates.length>2?`<details class="studio-payment-tax-details"><summary>Tax breakdown</summary>${moneyRows(rates,currency)}</details>`:'';
+        const taxDetails=rates.length>2?`<details class="studio-payment-tax-details"><summary>Tax breakdown</summary>${moneyRows(rates,currency,{asTable,label:'Tax breakdown'})}</details>`:'';
         const soleTax=rates.length===1&&rates[0][1]===tax&&tax>0;
         const totals=soleTax?[[`Total tax · ${rates[0][0]}`,tax]]:
             [...(rates.length<=2?rates:[]),['Total tax',tax]];
@@ -71,8 +74,9 @@
         const known=rows.filter(([,amount])=>amount!=null);
         const history=incomplete||booking?.recorded&&!rates.length
             ?'<small class="muted">This transaction has incomplete historical tax or discount records. The amount due uses the recorded charges and payments.</small>':'';
-        return (known.length?moneyRows(known,currency):'')+taxDetails+
-            moneyRows(totals.filter(([label,amount])=>label!=='Total tax'||amount!=null),currency)+history;
+        const totalRows=totals.filter(([label,amount])=>label!=='Total tax'||amount!=null);
+        if(asTable)return moneyRows([...known,...totalRows],currency,{asTable:true})+taxDetails+history;
+        return (known.length?moneyRows(known,currency):'')+taxDetails+moneyRows(totalRows,currency)+history;
     }
     async function edit(title,fields,save){
         const dialog=studioDialog(title,`<form class="commercial-form">${fields}<p role="alert"></p><footer><button type="submit" class="primary">Save</button></footer></form>`);

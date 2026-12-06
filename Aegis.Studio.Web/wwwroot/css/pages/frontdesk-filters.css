@@ -291,10 +291,10 @@
 .fd-context-scroll p{margin:0;white-space:pre-wrap}
 .fd-system-panel .fd-message-section{flex:1 0 210px}
 .fd-appointment-tabs{display:grid;gap:8px;min-width:0}
-.fd-appointment-tablist{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;border-bottom:1px solid var(--fd-border);font-size:12px;line-height:1.25}
-.fd-appointment-tablist>button{min-height:var(--studio-compact-button-height);padding:4px 7px;border:1px solid transparent;border-bottom:2px solid transparent;border-radius:5px 5px 0 0;background:transparent;overflow-wrap:anywhere}
-.fd-appointment-tablist>button:hover{background:var(--theme-surface-2,var(--fd-surface))}
-.fd-reception .fd-appointment-tabs .fd-appointment-tablist>button[aria-selected="true"]{border-color:var(--fd-border);border-bottom-color:var(--fd-gold);background:color-mix(in srgb,var(--fd-surface) 83%,var(--fd-gold));font-weight:600}
+.fd-appointment-tablist{display:flex;flex-wrap:wrap;gap:4px;align-items:stretch;border-bottom:1px solid var(--fd-border);font-size:12px;line-height:1.25}
+.fd-appointment-tablist>button{min-height:var(--studio-compact-button-height);margin-bottom:-1px;padding:5px 10px;border:1px solid var(--fd-border);border-radius:4px 4px 0 0;background:var(--theme-surface-2,var(--fd-surface));overflow-wrap:anywhere}
+.fd-appointment-tablist>button:hover{background:color-mix(in srgb,var(--fd-surface) 90%,#7fb2e5)}
+.fd-reception .fd-appointment-tabs .fd-appointment-tablist>button[aria-selected="true"]{background:color-mix(in srgb,var(--fd-surface) 86%,#7fb2e5);border-color:var(--theme-info,#2f6497);--fd-control-text:var(--theme-info,#245e91);font-weight:600}
 .fd-appointment-tabpanel:not([hidden]){display:grid;gap:8px;min-width:0}
 .fd-appointment-tabpanel>.fd-context-section:last-child{padding-bottom:0;border-bottom:0}
 .fd-appointment-tabpanel>p{margin:0;font-size:12px;color:var(--fd-muted)}
@@ -342,7 +342,24 @@
 .fd-unified-work .fd-context-panel button[data-fd-dismiss-message]{background:#a02f38;border-color:#a02f38;--fd-control-text:#fff}
 .fd-unified-work .fd-context-panel button[data-fd-dismiss-message]:hover:enabled{background:#80232b}
 
-/* Deposit actions aligned with the payment button column. */
-.fd-context-panel .fd-payment-deposit-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center}
-.fd-context-panel .fd-deposit-links{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
-.fd-context-panel .fd-deposit-links>.fd-text-action{color:#245e91;text-decoration:underline;text-underline-offset:2px;text-align:left;white-space:normal;font-size:11px}
+/* Front Desk payment statement and its actions. */
+.fd-payment-card{--fd-payment-blue:var(--theme-info,#2f6497);--fd-payment-rule:color-mix(in srgb,var(--fd-payment-blue) 25%,var(--fd-surface));display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px;padding:10px 12px;border:1px solid var(--fd-payment-blue);border-radius:6px;background:color-mix(in srgb,var(--fd-surface) 91%,#7fb2e5);font-size:12px}
+.fd-payment-card:has(>.fd-payment-card-actions){grid-template-columns:minmax(0,1fr) minmax(120px,max-content)}
+.fd-payment-card-body,.fd-payment-card-actions{display:grid;gap:6px;min-width:0}
+.fd-payment-card-body>p{margin:0}
+.fd-payment-card-body>small,.fd-payment-card-actions>small{color:var(--fd-muted);font-size:11px}
+.fd-payment-card table.studio-payment-summary{width:100%;border-collapse:collapse;margin:0}
+.fd-payment-card table.studio-payment-summary :is(th,td){border-bottom:1px solid var(--fd-payment-rule);padding:4px 0;text-align:start}
+.fd-payment-card table.studio-payment-summary th{font-weight:inherit}
+.fd-payment-card table.studio-payment-summary td{padding-inline-start:12px;text-align:end;white-space:nowrap}
+.fd-payment-card table.studio-payment-summary tr:last-child>*{border-bottom:0}
+.fd-payment-card-actions{padding-inline-start:12px;border-inline-start:1px solid var(--fd-payment-rule)}
+.fd-payment-card-actions>.fd-context-actions{flex-direction:column;align-items:stretch}
+.fd-payment-card-actions button{text-align:start}
+.fd-payment-deposit{display:grid;gap:3px;padding-top:6px;border-top:1px solid var(--fd-payment-rule)}
+.fd-payment-deposit h3{font-size:12px}
+@container(max-width:420px){
+  .fd-payment-card:has(>.fd-payment-card-actions){grid-template-columns:minmax(0,1fr)}
+  .fd-payment-card-actions{padding:7px 0 0;border-inline-start:0;border-top:1px solid var(--fd-payment-rule)}
+  .fd-payment-card-actions>.fd-context-actions{flex-direction:row}
+}

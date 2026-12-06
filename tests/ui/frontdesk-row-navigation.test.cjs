@@ -10,7 +10,7 @@ test('unknown charges and published zero-price sessions are distinct',async t=>{
  await render();
  w.document.querySelector('[data-fd-row-open="booking-expected"]').click();
  await settle();
- const charge=()=>[...w.document.querySelectorAll('.fd-selected-request dt')].find(term=>term.textContent==='Total Amount').nextElementSibling.textContent;
+ const charge=()=>[...w.document.querySelectorAll('.fd-payment-card th[scope=row]')].find(term=>term.textContent==='Total Amount').nextElementSibling.textContent;
  assert.equal(charge(),'Unavailable');
  fixture.requests[0].recordedDeposit=0;
  fixture.requests[0].request.priceSnapshot={priceMinor:0};

@@ -19,6 +19,16 @@ test('pending deposit leaves arrival Expected and disables reception actions', a
     await settle();
     assert.match(w.genericView.querySelector('[aria-current=step]').textContent, /Expected/);
     assert.equal(w.genericView.querySelector('[data-fd-reception-action]'), null);
+    const payment=w.document.querySelector('.fd-payment-card');
+    const summary=payment.querySelector('table[aria-label="Payment summary"]');
+    const deposit=payment.querySelector('table[aria-label="Deposit"]');
+    const actions=payment.querySelector('[aria-label="Payment actions"]');
+    assert.ok(summary.querySelector('th[scope="row"]'));
+    assert.deepEqual([...deposit.querySelectorAll('th')].map(heading=>heading.textContent),['Required deposit','Deposit paid','Deposit outstanding']);
+    assert.ok(actions.querySelector('[data-fd-payment]'));
+    assert.ok(actions.querySelector('[data-fd-payment-history]'));
+    assert.ok(actions.querySelector('[data-fd-issue-refund]'));
+    assert.ok(actions.querySelector('[data-fd-deposit-request]'));
 });
 
 test('a failed reception read explicitly shows unavailable arrivals instead of inventing expected states', async t => {

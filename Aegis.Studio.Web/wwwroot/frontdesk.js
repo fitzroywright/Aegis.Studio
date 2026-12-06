@@ -599,20 +599,27 @@ function frontDeskSelectedMarkup(entry){
  const confirmation=detail?.view?.data?.stage==='Pending'&&detail.view.canFrontDesk===true&&blocker==null
     ?'<button type="button" class="primary" data-fd-confirm>Confirm booking</button>'
     :blocker&&!frontDeskRepeatsDepositBlocker(next,blocker)?'<p>'+esc(blocker)+'</p>':'';
- const payment=`${financial?`
- ${StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid to Date'})}
- <div class="fd-context-actions">
- ${canPay?`<button type="button" class="action" data-fd-payment>Receive Payment</button>`:''}
- ${entry.jobId&&(access.usePos||access.viewFinancials)?'<button type="button" class="action" data-fd-payment-history>View receipts and payments</button>':''}
- ${entry.jobId&&access.refundVoidPos&&paid>0?'<button type="button" class="action" data-fd-issue-refund>Request refund</button>':''}
- </div>
- ${total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}
- `:`<p>${detail?.loading?'Loading payment summary…':'Payment summary unavailable.'}</p>`}
- ${pending&&depositRequired>0?`<section class="fd-context-section" aria-label="Deposit"><h3>Deposit</h3>
- ${StudioCommercialUI.moneyRows([['Required deposit',depositRequired],['Deposit paid',financial.depositPaid],
-    ['Deposit outstanding',depositOutstanding,true]],financial.currency)}
- ${access.usePos?`<div class="fd-payment-deposit-row"><div class="fd-deposit-links"><small data-fd-deposit-status role="status">Loading request status…</small></div>${depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Request Deposit</button>':'<span>Deposit requirement met</span>'}</div>`:''}
- </section>`:''}`;
+ const showDeposit=pending&&depositRequired>0;
+ const paymentActions=[
+  canPay?'<button type="button" class="primary" data-fd-payment>Receive Payment</button>':'',
+  financial&&entry.jobId&&(access.usePos||access.viewFinancials)?'<button type="button" class="action" data-fd-payment-history>View receipts and payments</button>':'',
+  financial&&entry.jobId&&access.refundVoidPos&&paid>0?'<button type="button" class="action" data-fd-issue-refund>Request refund</button>':'',
+  showDeposit&&access.usePos&&depositOutstanding>0?'<button type="button" class="action" data-fd-deposit-request disabled>Request Deposit</button>':''
+ ].join('');
+ const depositStatus=showDeposit&&access.usePos?`<small data-fd-deposit-status role="status">Loading request status…</small>${depositOutstanding>0?'':'<small>Deposit requirement met</small>'}`:'';
+ const payment=`<section class="fd-payment-card" aria-label="Payment information">
+  <div class="fd-payment-card-body">
+   ${financial?StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid to Date'},{asTable:true}):`<p>${detail?.loading?'Loading payment summary…':'Payment summary unavailable.'}</p>`}
+   ${total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}
+   ${showDeposit?`<section class="fd-payment-deposit" aria-label="Deposit"><h3>Deposit</h3>
+    ${StudioCommercialUI.moneyRows([['Required deposit',depositRequired],['Deposit paid',financial.depositPaid],
+       ['Deposit outstanding',depositOutstanding,true]],financial.currency,{asTable:true,label:'Deposit'})}
+   </section>`:''}
+  </div>
+  ${paymentActions||depositStatus?`<div class="fd-payment-card-actions" role="group" aria-label="Payment actions">
+   <div class="fd-context-actions">${paymentActions}</div>${depositStatus}
+  </div>`:''}
+ </section>`;
  const bookingDetails=entry.jobId?`<dl class="fd-context-facts">${fact('Photographer',esc(crew.join(', ')||'Not assigned'))}${fact('Job owner',esc(snapshot.owner||job.jobOwner||job.jobLead||'Not assigned'))}${fact('Subjects',subjects?esc(subjects.length):'Unavailable')}${fact('Session plan','<button type="button" class="fd-text-action" data-fd-session-plan>View session plan →</button>')}</dl>`:'<p>Session details are available once the booking has a linked job.</p>';
  const galleries=frontDeskClientGallerySection(client?.id||job.clientId||request.clientId,false,false)||'<p>No client is linked to this record.</p>';
  return `<section class="fd-selected-request fd-context-panel fd-appointment-panel" aria-label="Selected customer">
