@@ -45,18 +45,18 @@ test('an unauthorized account cannot request reception or job data', async t => 
     assert.equal(fixture.calls.some(call => call.url === '/api/jobs' || call.url.startsWith('/api/frontdesk/reception?')), false);
 });
 
-test('the appointment grid keeps its existing columns and the enquiry sidebar omits arrival and finance', async t => {
+test('the appointment grid combines type and source and the enquiry sidebar omits arrival and finance', async t => {
     const {w, fixture, render} = setup(t);
     fixture.enquiries[0].body = 'Please quote for our wedding. [Venue](https://example.test/wedding?ref=studio)';
     fixture.enquiries[0].canDismiss = true;
     await render();
     const headers = () => [...w.document.querySelectorAll('thead th')];
-    assert.equal(headers().length, 6);
+    assert.equal(headers().length, 5);
     assert.match(headers()[0].textContent, /Client \/ enquiry/);
-    assert.match(headers()[5].textContent, /Date Due/);
+    assert.match(headers()[4].textContent, /Date Due/);
     assert.ok(w.document.querySelector('.fd-selected-request .fd-arrival-progress'));
     selectEnquiries(w);
-    assert.equal(headers().length, 6);
+    assert.equal(headers().length, 5);
     assert.equal(w.document.querySelector('.fd-selected-request .fd-arrival-progress'), null);
     assert.equal(w.document.querySelector('.fd-selected-request [data-fd-payment]'), null);
     const link = w.document.querySelector('.fd-enquiry-message a');

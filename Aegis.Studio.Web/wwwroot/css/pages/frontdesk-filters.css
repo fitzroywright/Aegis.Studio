@@ -103,13 +103,13 @@
 .fd-next-table td{padding:9px 12px;vertical-align:middle;border-bottom:1px solid var(--fd-border)}
 .fd-next-table:not(.fd-compact-table) td:first-child{white-space:nowrap;font-size:11px}
 .fd-all-work .fd-next-table{min-width:800px;table-layout:auto}
-.fd-all-work .fd-next-table td:nth-child(6){min-width:220px}
+.fd-all-work .fd-next-table td:last-child{min-width:220px}
 .fd-compact-table td,.fd-compact-table th{overflow-wrap:anywhere;white-space:normal}
 .fd-compact-table th{letter-spacing:0}
 .fd-compact-table td:first-child{white-space:normal}
 .fd-compact-table td:nth-last-child(-n+2){white-space:normal}
 .fd-compact-table .fd-arrival-pill{white-space:normal;font-size:11px}
-.fd-next-table .fd-received,.fd-next-table .fd-source{white-space:nowrap}
+.fd-next-table .fd-received{white-space:nowrap}
 .fd-next-table .fd-received-time{margin-inline-start:4px;color:var(--fd-muted);font-size:10px}
 .fd-context-panel .fd-received-time{white-space:nowrap}
 .fd-next-table th button{border:0;background:transparent;padding:0;font:inherit;color:inherit}
@@ -193,13 +193,13 @@
 .fd-next-table th .fd-sort-header span{font-size:12px;opacity:.85}
 
 /* Keep categorical columns narrow; client details take remaining space. */
-.fd-unified-work .fd-col-type{width:88px}
-.fd-unified-work .fd-col-source{width:97.75px}
+.fd-unified-work .fd-col-type{width:186px}
+.fd-type-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:5px}
 .fd-unified-work .fd-col-status{width:220px}
 .fd-unified-work .fd-col-received{width:168px}
 .fd-unified-work .fd-col-client{width:auto}
-.fd-unified-work .fd-next-table :is(th,td):is(:nth-child(2),:nth-child(3),:nth-child(4)){padding-inline:5px}
-.fd-unified-work .fd-next-table :is(td):is(:nth-child(2),:nth-child(3),:nth-child(4)){white-space:normal;overflow-wrap:anywhere;font-size:11px}
+.fd-unified-work .fd-next-table :is(th,td):is(:nth-child(2),:nth-child(3)){padding-inline:5px}
+.fd-unified-work .fd-next-table td:is(:nth-child(2),:nth-child(3)){white-space:normal;overflow-wrap:anywhere;font-size:11px}
 .fd-unified-work .fd-next-table th :is(.sj-column-filter,.sj-column-filter select){width:100%;min-width:0;max-width:100%}
 .fd-unified-work .fd-status-pill{max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:10px;padding:3px 6px;box-sizing:border-box}
 

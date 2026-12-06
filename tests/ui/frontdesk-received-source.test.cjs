@@ -3,20 +3,27 @@ function intake(fixture){fixture.intake=fixture.jobs.map((job,i)=>({jobId:job.id
 function change(w,selector,value){const input=w.document.querySelector(selector);input.value=value;input.dispatchEvent(new w.Event('change'));}
 test('The unified grid retains intake metadata and the Enquiries filter selects only enquiries',async t=>{
  const {w,fixture,render}=setup(t);intake(fixture);fixture.intake[0].receivedAtUtc='2026-11-03T03:20:30Z';await render();change(w,'[data-fd-type]','all');
- assert.equal(w.document.querySelectorAll('thead th').length,6);
- assert.ok(w.document.querySelector('thead [data-fd-type]'));
+ assert.equal(w.document.querySelectorAll('thead th').length,5);
+ assert.equal(w.document.querySelector('thead [data-fd-type]').closest('th'),w.document.querySelector('thead [data-fd-source]').closest('th'));
  assert.ok(w.document.querySelector('thead [data-fd-status]'));
  assert.ok(w.document.querySelector('thead [data-fd-sort=received]'));
- const row=w.document.querySelector('[data-fd-row-open="booking-expected"]');assert.equal(row.querySelector('time').textContent,'02 Nov 2026 10:20 PM');assert.match(row.querySelector('time').title,/22:20:30/);assert.equal(row.querySelector('.fd-source').textContent,'Website');
+ const row=w.document.querySelector('[data-fd-row-open="booking-expected"]');assert.equal(row.querySelector('time').textContent,'02 Nov 2026 10:20 PM');assert.match(row.querySelector('time').title,/22:20:30/);assert.equal(row.querySelector('.fd-type').textContent,'Web Site Appointment');
  row.click();
  const received=[...w.document.querySelectorAll('.fd-selected-request dt')].find(term=>term.textContent==='Date received');
  assert.equal(received.nextElementSibling.querySelector('time').textContent,'02 Nov 2026 10:20 PM');
  assert.equal(received.nextElementSibling.querySelector('time').dateTime,'2026-11-03T03:20:30.000Z');
  const choices=[...w.document.querySelector('[data-fd-source]').options].map(x=>x.textContent);assert.deepEqual(choices,['All Sources','Website','Walk-In','Phone','Email','Staff Entry']);
- change(w,'[data-fd-type]','enquiries');assert.deepEqual([...w.document.querySelectorAll('[data-fd-row-open]')].map(x=>x.dataset.fdRowOpen),['inquiry']);assert.ok(w.document.querySelector('time'));change(w,'[data-fd-type]','all');assert.equal(w.document.querySelectorAll('tbody tr').length,5);
+ change(w,'[data-fd-type]','enquiries');assert.deepEqual([...w.document.querySelectorAll('[data-fd-row-open]')].map(x=>x.dataset.fdRowOpen),['inquiry']);assert.ok(w.document.querySelector('time'));
+ assert.equal(w.document.querySelector('tbody .fd-type').textContent,'Email Enquiry');
+ assert.equal(w.document.querySelector('.fd-enquiry-subject .fd-status-pill').textContent,'Email Enquiry');
+ fixture.intake.find(entry=>entry.conversationId==='inquiry').source='Website';
+ w.fdTest.render();
+ assert.equal(w.document.querySelector('tbody .fd-type').textContent,'Web Site Enquiry');
+ assert.equal(w.document.querySelector('.fd-enquiry-subject .fd-status-pill').textContent,'Web Site Enquiry');
+ change(w,'[data-fd-type]','all');assert.equal(w.document.querySelectorAll('tbody tr').length,5);
 });
 test('unknown metadata displays dashes without inventing a received or appointment date',async t=>{
- const {w,fixture,render}=setup(t);intake(fixture);fixture.intake[0].source='Unknown';fixture.intake[0].receivedAtUtc=null;await render();change(w,'[data-fd-type]','all');const row=w.document.querySelector('[data-fd-row-open="booking-expected"]');assert.equal(row.querySelector('.fd-received').textContent,'—');assert.equal(row.querySelector('.fd-source').textContent,'—');assert.equal(w.document.querySelector('select option[value="Unknown"]'),null);
+ const {w,fixture,render}=setup(t);intake(fixture);fixture.intake[0].source='Unknown';fixture.intake[0].receivedAtUtc=null;await render();change(w,'[data-fd-type]','all');const row=w.document.querySelector('[data-fd-row-open="booking-expected"]');assert.equal(row.querySelector('.fd-received').textContent,'—');assert.equal(row.querySelector('.fd-type').textContent,'Appointment');assert.equal(w.document.querySelector('select option[value="Unknown"]'),null);
 });
 test('received date sorts globally in both directions and preserves explicit name order',async t=>{
  const {w,fixture,render,settle}=setup(t);intake(fixture);await render();change(w,'[data-fd-type]','all');assert.equal(w.document.querySelector('tbody tr').dataset.fdRowOpen,'booking-ready');
