@@ -271,7 +271,7 @@
 .fd-enquiry-panel > :not(.fd-enquiry-reading){flex:none}
 .fd-enquiry-panel > [data-fd-selection-error]:empty{display:none}
 .fd-enquiry-panel > .fd-client-galleries{max-height:min(24%,160px);overflow:auto;overscroll-behavior:contain}
-.fd-enquiry-panel .fd-enquiry-reading{flex:1 1 0;min-height:0;display:grid;grid-template-rows:minmax(0,2.4fr) minmax(0,1fr);gap:10px}
+.fd-enquiry-panel .fd-enquiry-reading{flex:1 1 0;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1.5fr);gap:10px}
 .fd-enquiry-reading-group{display:grid;grid-template-rows:auto minmax(0,1fr);gap:4px;min-width:0;min-height:0}
 .fd-enquiry-reading-group:has(>.fd-enquiry-message){grid-template-rows:auto minmax(0,1fr) auto}
 .fd-enquiry-note-actions{display:flex;flex-wrap:wrap;gap:3px 8px}
@@ -328,6 +328,7 @@
 .fd-enquiry-panel .fd-context-title h3{flex:1;min-width:0;overflow-wrap:anywhere}
 .fd-enquiry-panel .fd-context-title>.fd-status-pill{flex:0 1 auto;max-width:48%}
 .fd-enquiry-panel .fd-enquiry-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.fd-enquiry-actions>[data-fd-dismiss-message]{margin-inline-start:auto}
 .fd-unified-work .fd-enquiry-panel .fd-enquiry-actions>button:is(.primary,.action){
   min-height:var(--studio-compact-button-height);
   max-width:100%;
