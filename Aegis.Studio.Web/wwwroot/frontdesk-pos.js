@@ -20,27 +20,28 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
     const selected=bookings.find(booking=>booking.id===bookingId);
     const picker=selected?'':`<label>Booking<select name="bookingId" required autofocus><option value="">Choose a booking…</option>
         ${bookings.map(booking=>`<option value="${esc(booking.id)}">${esc(booking.request.clientName)} · ${esc(booking.request.title)}</option>`).join('')}</select></label>`;
-    const refresh=async id=>{
-        const booking=bookings.find(candidate=>candidate.id===id);
-        if(!booking?.jobId)throw Error('Choose a booking with a linked job.');
-        const summary=await json(`/api/jobs/${booking.jobId}/payment-summary`);
+    return openPaymentCollection({
+        title:'Receive Payment',action:'Complete Payment',selection:selected?.id,picker,
+        load:id=>{
+            const booking=bookings.find(candidate=>candidate.id===id);
+            if(!booking?.jobId)throw Error('Choose a booking with a linked job.');
+            return loadFrontDeskDepositPayment(id,booking.jobId);
+        }
+    });
+}
+async function loadFrontDeskDepositPayment(bookingId,jobId,initial){
+    const details=summary=>{
         const suggested=summary.depositOutstanding>0?Math.min(summary.depositOutstanding,summary.balance??summary.depositOutstanding):summary.balance;
         return {summary,suggested,rejection:!summary.pendingBooking||['Cancelled','Archived'].includes(summary.status)
             ?'This booking is no longer eligible for deposits.':summary.balance===0?'This booking has no outstanding balance.':''};
     };
-    return openPaymentCollection({
-        title:'Receive Payment',action:'Complete Payment',selection:selected?.id,picker,showDeposit:true,refresh,
-        extra:`<details class="studio-payment-tax-details"><summary>Deposit date and notes</summary>
-            <label>Deposit date<input name="depositDate" type="date" value="${frontDeskDateKey(new Date())}" required></label>
-            <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label></details>`,
-        load:async id=>{
-            const [details,context]=await Promise.all([refresh(id),json(`/api/pos/payment-context?bookingId=${encodeURIComponent(id)}`)]);
-            return {...details,context};
-        },
-        submit:async ({selection:id,context,payments,attempt,summary,details})=>{
-            const booking=bookings.find(candidate=>candidate.id===id);
-            attempt.launch??=await authorizeFrontDeskPos('RecordDeposit',{bookingId:id,jobId:booking.jobId});
-            const updated=await paymentWrite(`/api/frontdesk/booking-requests/${id}/deposits/batch`,{
+    const refresh=async()=>details(await json(`/api/jobs/${jobId}/payment-summary`));
+    const [payment,context]=await Promise.all([initial?details(initial):refresh(),json(`/api/pos/payment-context?bookingId=${encodeURIComponent(bookingId)}`)]);
+    return {
+        ...payment,context,refresh,showDeposit:true,
+        submit:async ({context,payments,attempt,summary,details})=>{
+            attempt.launch??=await authorizeFrontDeskPos('RecordDeposit',{bookingId,jobId});
+            const updated=await paymentWrite(`/api/frontdesk/booking-requests/${bookingId}/deposits/batch`,{
                 operationId:attempt.id,terminalId:context.session?.terminalId,sessionId:context.session?.id,
                 payments:payments.map(payment=>({amount:payment.amount,currency:summary.currency,provider:payment.kind,
                     reference:payment.reference||payment.operationId,cashReceived:payment.cashReceived,purpose:'receive',depositDate:details.depositDate,notes:details.notes?.trim()||null}))
@@ -51,7 +52,7 @@ function openFrontDeskDeposit(bookingId,requests=frontDeskRequests){
             offerPaymentReceipt(dialog,current=>showBookingReceipt(updated.id,receiptId,current),'Payment completed.');
             void refreshFrontDeskDeposit(updated);
         }
-    });
+    };
 }
 async function refreshFrontDeskDeposit(booking){
     frontDeskRequests=frontDeskRequests.map(b=>b.id===booking.id?booking:b);
@@ -443,15 +444,19 @@ async function takeFrontDeskPayment(entry){
     if(!entry.jobId)throw Error('This payment requires a linked job.');
     return launchFrontDeskPos('TakePayment',{jobId:entry.jobId});
 }
-async function pickFrontDeskFinancialAction(action,bookingId){
+async function pickFrontDeskFinancialAction(action,bookingId,entry){
     if(document.body.dataset.studioView!=='frontdesk')return alert('Use Front Desk for financial actions.');
     if(action==='CloseRegister')return launchFrontDeskPos(action);
     if(action==='RecordDeposit')return openFrontDeskDeposit(bookingId);
     if(action==='NewSale')return openFrontDeskNewSale();
     if(action==='WalkInSales')return openFrontDeskWalkInSales();
     const jobs=frontDeskJobs.filter(j=>!frontDeskSelectedClientId||j.clientId===frontDeskSelectedClientId);
-    const d=studioDialog(action==='TakePayment'?'Receive Payment':action==='IssueRefund'?'Request refund':'Payment history',`<form class="subject-form"><p>Choose the client Job for this ${action==='TakePayment'?'payment':'transaction'}.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><div role="alert"></div></form>`);
-    const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(action==='IssueRefund'){await pickFrontDeskSale(action,id);}else if(action==='PaymentHistory'){await window.StudioRegister.paymentHistory(id);}else{const request=frontDeskRequests.find(b=>String(b.jobId)===String(id)&&!['Confirmed','Cancelled'].includes(b.status));await takeFrontDeskPayment({jobId:id,request});}d.close();}catch(error){studioReportError(form.querySelector('[role=alert]'),error);button.disabled=false;}};
+    if(action==='TakePayment'){
+        const selected=jobs.find(job=>job.id===entry?.jobId);
+        return openPosBalancePayment(selected?.id,null,jobs);
+    }
+    const d=studioDialog(action==='IssueRefund'?'Request refund':'Payment history',`<form class="subject-form"><p>Choose the client job for this transaction.</p><label>Job / Client<select data-job-picker name="jobId" required><option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs)}</select></label><button class="primary">Continue</button><div role="alert"></div></form>`);
+    const form=d.querySelector('form');form.onsubmit=async e=>{e.preventDefault();const id=form.elements.jobId.value;if(!id)return;const button=form.querySelector('.primary');button.disabled=true;try{if(action==='IssueRefund')await pickFrontDeskSale(action,id);else if(action==='PaymentHistory')await window.StudioRegister.paymentHistory(id);d.close();}catch(error){studioReportError(form.querySelector('[role=alert]'),error);button.disabled=false;}};
 }
 async function pickFrontDeskSale(action,jobId){
     const sales=await json(`/api/jobs/${jobId}/pos/sales`);const d=studioDialog('Request refund',sales.filter(s=>s.status==='Completed').map(s=>`<button class="action" data-sale="${s.id}">${esc(new Date(s.createdAtUtc).toLocaleString())} · ${money(s.total)} · ${esc(s.id.slice(0,8))}</button>`).join('')||'<p>No completed sales.</p>');

@@ -93,13 +93,43 @@
   return dialog;
  }
  async function openEnquiry(id,{focusReply=false}={}){
-  const dialog=studioDialog('Enquiry','<section class="studio-enquiry"><p role="status">Loading enquiry…</p></section>');dialog.classList.add('studio-enquiry-dialog');
+  const dialog=studioDialog(focusReply?'Reply to client':'Enquiry','<section class="studio-enquiry"><p role="status">Loading enquiry…</p></section>',{size:'form'});dialog.classList.add('studio-enquiry-dialog');
   const host=dialog.querySelector('.studio-enquiry');
   try{
    const [conversation,row,identities]=await Promise.all([json('/api/conversations/'+id),get('enquiry',id),json('/api/conversations/'+id+'/sending-identities')]);
    if(!dialog.isConnected)return dialog;
    if(conversation.jobId){host.innerHTML='<p>This enquiry is now linked to a job.</p><button type="button" data-linked-job>Open job →</button>';host.querySelector('button').onclick=()=>{dialog.close();root.studioNavigate('workspaces',{jobId:conversation.jobId});};return dialog;}
-   host.innerHTML=`<h3>${esc(conversation.subject)}</h3><div data-enquiry-next></div><div class="studio-enquiry-columns"><section><h3>Conversation</h3><div class="studio-enquiry-history">${(conversation.messages||[]).map(m=>`<article><header><strong>${esc(m.author)}</strong><time>${esc(new Date(m.createdAt||m.createdAtUtc).toLocaleString('en-JM',{timeZone:'America/Jamaica'}))}</time><small>${esc(m.visibility==='Internal'?'Internal note':'Customer conversation')}</small></header><p>${StudioEmailBody.renderLinks(m.body)}</p></article>`).join('')||'<p>No messages recorded.</p>'}</div>${row?.canManage?`<form class="studio-enquiry-reply"><h3>Reply</h3><p>To: ${esc(conversation.contactName)} · ${esc(conversation.contactAddress)}</p><label>Send as<select name="identity">${(identities.identities||[]).map(identity=>`<option value="${esc(identity.type)}">${esc(identity.label)}</option>`).join('')||'<option value="Workspace">Workspace</option>'}</select></label><label><span class="sr-only">Reply message</span><textarea name="body" required maxlength="10000" placeholder="Write your reply…"></textarea></label>${row.canAttach?'<label>Add attachments<input name="files" type="file" multiple></label>':''}<p role="alert"></p><button type="submit" class="primary">Send reply</button></form>`:'<p>You do not have permission to reply to this enquiry.</p>'}</section><aside><h3>Enquiry details</h3><dl><dt>Contact</dt><dd>${esc(conversation.contactName)}</dd><dt>Address</dt><dd>${esc(conversation.contactAddress)}</dd><dt>Channel</dt><dd>${esc(conversation.channel)}</dd><dt>Responsible</dt><dd>${esc(row?.assignedTo||'Unassigned')}</dd></dl><div data-enquiry-association></div><h3>What follows</h3><p>${esc(row?.action.after||'Review requirements')}</p><ol class="studio-enquiry-follows"><li>Confirm requirements</li><li>Prepare and send quotation</li><li>Record acceptance</li><li>Collect deposit or approve override</li><li>Confirm booking</li></ol><p class="studio-next-after">Later actions become available as requirements are met.</p><button type="button" class="studio-next-link" data-enquiry-prepare>Prepare booking →</button></aside></div>`;
+   const messages=conversation.messages||[],canReply=Boolean(row?.canManage);
+   host.innerHTML=`
+    <div class="studio-dialog-context studio-enquiry-recipient">
+     <strong>${esc(conversation.subject)}</strong>
+     <small>To ${esc([conversation.contactName,conversation.contactAddress].filter(Boolean).join(' · ')||'Contact not supplied')}</small>
+    </div>
+    <details class="studio-enquiry-disclosure" ${focusReply&&canReply?'':'open'}>
+     <summary>Conversation <small>${messages.length}</small></summary>
+     <div class="studio-enquiry-history">${messages.map(message=>`<article>
+      <header><strong>${esc(message.author)}</strong><time>${esc(new Date(message.createdAt||message.createdAtUtc).toLocaleString('en-JM',{timeZone:'America/Jamaica'}))}</time>${message.visibility==='Internal'?'<small>Internal note</small>':''}</header>
+      ${StudioEmailBody.render({...message,channel:conversation.channel})}
+     </article>`).join('')||'<p>No messages recorded.</p>'}</div>
+    </details>
+    ${canReply?`<form class="studio-compact-form studio-enquiry-reply">
+     <label class="studio-enquiry-sender">Send as<select name="identity">${(identities.identities||[]).map(identity=>`<option value="${esc(identity.type)}">${esc(identity.label)}</option>`).join('')||'<option value="Workspace">Workspace</option>'}</select></label>
+     <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="10000" placeholder="Write your reply…"></textarea></label>
+     <p role="alert"></p>
+     <div class="studio-enquiry-reply-actions">
+      ${row.canAttach?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
+      <button type="submit" class="primary">Send reply</button>
+     </div>
+    </form>`:'<p>You do not have permission to reply to this enquiry.</p>'}
+    <details class="studio-enquiry-disclosure" ${focusReply?'':'open'}>
+     <summary>Enquiry details</summary>
+     <div class="studio-enquiry-details">
+      <div data-enquiry-next></div>
+      <dl><dt>Channel</dt><dd>${esc(conversation.channel||'Not recorded')}</dd></dl>
+      <div data-enquiry-association></div>
+      <button type="button" class="studio-next-link" data-enquiry-prepare>Prepare booking →</button>
+     </div>
+    </details>`;
    mount(host.querySelector('[data-enquiry-next]'),row);
    // Focusing the composer here prevents opening a second enquiry popup from its own action.
    host.querySelector('[data-next-activate]')?.addEventListener('click',event=>{if(row?.action.route==='reply'){event.stopImmediatePropagation();host.querySelector('textarea[name=body]')?.focus();}},true);
@@ -112,7 +142,11 @@
    if(root.StudioInquiryAssociation)await StudioInquiryAssociation.mount(host.querySelector('[data-enquiry-association]'),id,conversation,async()=>{dialog.close();changed();await openEnquiry(id);});
    const form=host.querySelector('form.studio-enquiry-reply');
    const uploaded=new Set();
-   if(form)form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;try{
+   form?.elements.files?.addEventListener('change',()=>{
+    const count=form.elements.files.files.length;
+    form.querySelector('[data-reply-files]').textContent=count?`${count} file${count===1?'':'s'} selected`:'';
+   });
+   if(form)form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;studioReportError(form.querySelector('[role=alert]'),null);try{
     for(const file of form.elements.files?.files||[]){if(uploaded.has(file))continue;const data=new FormData();data.append('file',file);await json('/api/conversations/'+id+'/attachments?visibility=External',{method:'POST',body:data});uploaded.add(file);}
     await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body:form.elements.body.value,isInternal:false,sendingIdentity:form.elements.identity.value})});
     form.elements.body.value='';if(form.elements.files)form.elements.files.value='';changed();dialog.close();await openEnquiry(id);

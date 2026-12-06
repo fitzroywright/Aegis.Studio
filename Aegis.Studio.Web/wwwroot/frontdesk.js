@@ -44,7 +44,8 @@ function frontDeskReceivedMarkup(value){
  const date=value?new Date(value):null;if(!date||Number.isNaN(+date))return '—';
  const label=new Intl.DateTimeFormat('en-GB',{timeZone:frontDeskTimeZone,day:'2-digit',month:'short',year:'numeric'}).format(date);
  const full=new Intl.DateTimeFormat('en-GB',{timeZone:frontDeskTimeZone,day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'long'}).format(date);
- return `<time datetime="${esc(date.toISOString())}" title="${esc(full)}">${esc(label)}</time>`;
+ const time=new Intl.DateTimeFormat('en-US',{timeZone:frontDeskTimeZone,hour:'2-digit',minute:'2-digit',hour12:true}).format(date).replace(/\s+/g,' ');
+ return `<time datetime="${esc(date.toISOString())}" title="${esc(full)}">${esc(label)} <span class="fd-received-time">${esc(time)}</span></time>`;
 }
 function frontDeskCompareReceived(a,b,direction){
  const at=Date.parse(a.receivedAtUtc||a.created||''),bt=Date.parse(b.receivedAtUtc||b.created||'');
@@ -361,8 +362,8 @@ function renderFrontDesk(selectionOnly=false){
  genericView.querySelector('[data-fd-galleries]').onclick=()=>openFrontDeskGalleries();
 
  genericView.querySelectorAll('[data-fd-financial-action]').forEach(button=>button.onclick=()=>{
-  const bookingId=entries.find(entry=>String(entry.id)===String(frontDeskSelectedEntry))?.request?.id;
-  pickFrontDeskFinancialAction(button.dataset.fdFinancialAction,bookingId).catch(error=>alert(error.message));
+  const selected=entries.find(entry=>String(entry.id)===String(frontDeskSelectedEntry));
+  pickFrontDeskFinancialAction(button.dataset.fdFinancialAction,selected?.request?.id,selected).catch(error=>alert(error.message));
  });
 
  genericView.querySelector('[data-fd-status]').onchange=e=>{frontDeskGridStatus=e.target.value;frontDeskPage=1;renderFrontDesk();};
@@ -374,6 +375,32 @@ function renderFrontDesk(selectionOnly=false){
 function frontDeskPanelFact(label,value){return '<div><dt>'+esc(label)+'</dt><dd>'+value+'</dd></div>';}
 function frontDeskPanelDate(value){if(!value)return 'Not assigned';const date=new Date(String(value).length===10?value+'T12:00:00-05:00':value);return Number.isFinite(+date)?esc(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Jamaica',day:'numeric',month:'short',year:'numeric'}).format(date)):'Not assigned';}
 const frontDeskDismissButton='<button type="button" class="action" data-fd-dismiss-message>Dismiss Message</button>';
+function frontDeskEnquiryNotes(id){
+ const messages=frontDeskDetails.get('enquiry:'+id)?.conversation?.messages||[];
+ return messages.filter(message=>message.visibility==='Internal'&&message.body).map(message=>message.body);
+}
+function frontDeskPreviewText(value){
+ const text=String(value).replace(/\s+/g,' ').trim(),limit=240;
+ if(text.length<=limit)return text;
+ const clipped=text.slice(0,limit+1),space=clipped.lastIndexOf(' ');
+ return clipped.slice(0,space>limit/2?space:limit)+'…';
+}
+function frontDeskEnquiryMessagePreview(message,channel){
+ const {body,collapsed}=StudioEmailBody.parts({...message,channel});
+ const template=document.createElement('template');
+ template.innerHTML=StudioEmailBody.renderLinks(body);
+ let remaining=160,truncated=false;
+ for(const node of [...template.content.childNodes]){
+  const text=node.textContent.replace(/\s+/g,' ');
+  truncated ||= text.trim().length>remaining;
+  if(remaining===0){node.remove();continue;}
+  const excerpt=text.slice(0,remaining);
+  node.textContent=excerpt;
+  remaining-=excerpt.length;
+ }
+ if(truncated)template.content.append('…');
+ return template.innerHTML.trim()||(collapsed?'No new reply text':'Open the conversation to read the full enquiry.');
+}
 function frontDeskSelectedMarkup(entry){
  if(entry.systemMessage){
   const message=entry.systemMessage,c=message.classification;
@@ -401,8 +428,9 @@ function frontDeskSelectedMarkup(entry){
  const nextMarkup='<div data-fd-selected-next></div>';
  if(entry.kind==='enquiry'){
   const enquiryDetail=frontDeskDetails.get('enquiry:'+entry.id),conversation=enquiryDetail?.conversation;
-  const original=conversation?.messages?.find(m=>m.visibility!=='Internal'&&m.body)?.body||entry.enquiry?.body||entry.enquiry?.message||entry.enquiry?.preview||'Open the conversation to read the full enquiry.';
-  const notes=(conversation?.messages||[]).filter(m=>m.visibility==='Internal'&&m.body).map(m=>m.body);
+  const original=conversation?.messages?.find(message=>message.visibility!=='Internal'&&message.body)
+   ||{body:entry.enquiry?.body||entry.enquiry?.message||entry.enquiry?.preview};
+  const notes=frontDeskEnquiryNotes(entry.id);
   const client=frontDeskClients.find(c=>String(c.id)===String(next?.clientId||conversation?.clientId||''));
   return `<section class="fd-selected-request fd-context-panel fd-enquiry-panel" aria-label="Selected enquiry">
    <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(entry.name)}</h2><p>${esc(entry.contact||'Contact not supplied')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-enquiry-client>✎ Edit customer</button>':''}</header>
@@ -414,10 +442,20 @@ function frontDeskSelectedMarkup(entry){
      <div class="fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button><button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button>${entry.enquiry?.canDismiss?frontDeskDismissButton:''}</div>
     </section>
    </div></section>
-   <section class="fd-context-section"><h3>Enquiry details</h3><p class="fd-enquiry-message">${StudioEmailBody.renderLinks(original)}</p>
-   <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div></section>
+   <section class="fd-context-section fd-enquiry-reading">
+    <div class="fd-enquiry-previews">
+     <div class="fd-enquiry-preview"><div class="fd-context-title"><h3>Message</h3><button type="button" class="fd-text-action" data-fd-read-message>Read message</button></div>
+      <p class="fd-enquiry-message">${frontDeskEnquiryMessagePreview(original,conversation?.channel||entry.source)}</p>
+      <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>
+     </div>
+     <div class="fd-enquiry-preview"><div class="fd-context-title"><h3>Notes</h3><div class="fd-enquiry-note-actions">
+      ${notes.length?'<button type="button" class="fd-text-action" data-fd-view-notes>View notes</button>':''}
+      ${next?.canManage?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}
+     </div></div><p class="fd-customer-note fd-enquiry-note">${esc(notes.length?frontDeskPreviewText(notes.at(-1)):enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.')}</p></div>
+    </div>
+   </section>
    ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
-   <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${next?.canManage?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.'}</div></section><div role="alert" data-fd-selection-error></div></section>`;
+   <div role="alert" data-fd-selection-error></div></section>`;
  }
  const detail=frontDeskDetails.get(String(entry.jobId)),job=detail?.job||entry.job||{},request=entry.request?.request||{};
  const client=frontDeskClients.find(c=>String(c.id)===String(job.clientId||request.clientId));
@@ -560,8 +598,12 @@ function bindFrontDeskSelection(entry){
   return;
  }
  host.querySelector('[data-fd-open-selected]')?.addEventListener('click',()=>openFrontDeskJob(entry.jobId).catch(fail));
- host.querySelector('[data-fd-open-enquiry]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
- host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:true}).catch(fail));
+ host.querySelectorAll('[data-fd-open-enquiry],[data-fd-read-message]').forEach(button=>button.onclick=()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
+ host.querySelector('[data-fd-view-notes]')?.addEventListener('click',()=>{
+  const notes=frontDeskEnquiryNotes(entry.id);
+  studioDialog('Enquiry notes',`<div class="fd-notes-reader">${notes.slice().reverse().map(note=>'<p>'+esc(note)+'</p>').join('')}</div>`,{size:'form'});
+ });
+ host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:Boolean(frontDeskNextRow(entry)?.canManage)}).catch(fail));
  host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openPendingBookingForm(frontDeskEnquiries.find(e=>e.id===entry.id)).catch(fail));
  host.querySelector('[data-fd-payment]')?.addEventListener('click',()=>takeFrontDeskPayment(entry).catch(fail));
  host.querySelector('[data-fd-payment-history]')?.addEventListener('click',()=>window.StudioRegister.paymentHistory(entry.jobId).catch(fail));
@@ -711,9 +753,7 @@ async function createFrontDeskClientJob(clientId){
 async function takeFrontDeskClientPayment(clientId){
     const jobs=frontDeskJobs.filter(job=>job.clientId===clientId&&job.status!=='Completed');
     if(!jobs.length)return alert('This client has no active job to receive a payment.');
-    if(jobs.length===1)return openPos(jobs[0].id,true);
-    const dialog=studioDialog('Receive Payment — choose job',jobs.map(job=>`<button type="button" class="job-row" data-payment-job="${job.id}"><div><strong>${esc(job.title)}</strong><small>${esc(frontDeskWorkspaces.find(w=>w.id===job.workspaceId)?.name||'Workspace')} · ${esc(job.status)}</small></div></button>`).join(''));
-    dialog.querySelectorAll('[data-payment-job]').forEach(button=>button.onclick=()=>{const id=button.dataset.paymentJob;dialog.close();openPos(id,true);});
+    return jobs.length===1?openPosBalancePayment(jobs[0].id):openPosBalancePayment(null,null,jobs);
 }
 function frontDeskClientGallerySection(clientId,all=false){
     return clientId && window.StudioClientGalleries

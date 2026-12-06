@@ -33,20 +33,24 @@
         const lines = text.split('\n');
         for (let i=0; i<lines.length; i++) {
             const line = lines[i].trim();
-            const explicit = /^--\s*$/.test(line) || /^(?:sent from my (?:iphone|ipad|android|device)|sent from outlook|get outlook for (?:ios|android))\b/i.test(line);
-            const closing = /^(?:best regards|kind regards|warm regards|regards|sincerely|yours sincerely)[,!]?$/i.test(line);
-            const trailing = lines.slice(i+1).filter(l => l.trim());
-            const contact = trailing.some(l => /@|https?:\/\/|\b(?:tel|phone|mobile):/i.test(l));
-            const nameOnly = trailing.length === 1 && /^[\p{L} .'-]{2,70}$/u.test(trailing[0].trim());
-            if ((explicit && trailing.length <= 12) || (closing && trailing.length <= 8 && (contact || nameOnly))) {
+            const explicit = line === '--' || /^(?:sent from (?:my (?:iphone|ipad|android|device)|outlook|mail for windows)|get outlook for (?:ios|android))\b/i.test(line);
+            const closing = /^(?:best(?: regards)?|kind regards|warm regards|regards|sincerely|yours sincerely|thank you|thanks|many thanks|cheers)[,!]?$/i.test(line);
+            if (!explicit && !closing) continue;
+            const trailing = lines.slice(i+1).map(value=>value.trim()).filter(Boolean);
+            const hasName = /^\p{Lu}[\p{L}.’'-]*(?: (?:\p{Lu}[\p{L}.’'-]*|de|da|van|von)){1,4}$/u.test(trailing[0]||'');
+            const hasContact = trailing.some(value => /@|https?:\/\/|\b(?:tel|phone|mobile|fax|web|email)\b|(?:\+?\d[\s.-]*){7}/i.test(value));
+            const hasProse = trailing.some(value => /^(?:please|could|can|would|will|remember|also|when|we|i|you|let|note|p\.?s\.?)\s+|[?!]$/i.test(value));
+            if ((explicit && trailing.length <= 12) || (closing && hasName && !hasProse && trailing.length <= 8 && (trailing.length===1 || hasContact))) {
                 text = lines.slice(0,i).join('\n'); collapsed = true; break;
             }
         }
         return { body: text.trim(), collapsed, original };
     }
     function parts(message) {
-        return message?.externalMessageId || message?.internetMessageId
-            ? split(message.body) : {body:String(message?.body ?? ''),collapsed:false,original:String(message?.body ?? '')};
+        const body = String(message?.body ?? '');
+        const isEmail = message?.externalMessageId || message?.internetMessageId || String(message?.channel ?? '').toLowerCase() === 'email';
+        return isEmail && message?.visibility !== 'Internal' && !message?.isInternal
+            ? split(body) : {body,collapsed:false,original:body};
     }
     function linkLabel(url) {
         const host = url.hostname.replace(/^www\./i, '');
@@ -127,7 +131,7 @@
         const result = parts(message);
         const body = result.body ? renderLinks(result.body, renderText) : result.collapsed ? '<span class="muted">No new reply text</span>' : '';
         return `<div class="studio-chat-body studio-email-body" style="white-space:pre-wrap;overflow-wrap:anywhere">${body}</div>` +
-            (result.collapsed ? `<details class="studio-email-signature"><summary>Show quoted text and signature</summary><div class="studio-chat-body" style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(result.original)}</div></details>` : '');
+            (result.collapsed ? `<details class="studio-email-signature"><summary>Show quoted text and signature</summary><div class="studio-chat-body" style="white-space:pre-wrap;overflow-wrap:anywhere">${renderLinks(result.original, renderText)}</div></details>` : '');
     }
     const api = {split,parts,render,renderLinks};
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -146,3 +146,33 @@ test('an enquiry with a newer message stays in the queue when dismissal is rejec
  assert.match(w.document.querySelector('[data-fd-selection-error]').textContent,/This enquiry changed/);
  assert.equal(w.document.querySelector('[data-fd-dismiss-message]').disabled,false);
 });
+
+test('Front Desk keeps message and note previews short with access to the full conversation and notes',async t=>{
+ const {w,fixture,render,settle}=setup(t),opened=[];
+ const previous='Earlier internal note.';
+ const latest='Latest internal note: '+('bring the large backdrop '.repeat(35));
+ const body='See [Event details](https://example.test/event). '+('Client request '.repeat(50))+'\nThanks,\nJane Smith\nPhone: 876-555-0100';
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ fixture.custom=url=>url==='/api/conversations/inquiry'?{channel:'Email',messages:[
+  {visibility:'External',body},{visibility:'Internal',body:previous},{visibility:'Internal',body:latest}
+ ]}:undefined;
+ await render();
+ const filter=w.document.querySelector('[data-fd-type]');
+ filter.value='enquiries';
+ filter.dispatchEvent(new w.Event('change'));
+ w.document.querySelector('[data-fd-row-open="inquiry"]').click();
+ await settle();
+ const sidebar=w.document.querySelector('.fd-selected-request');
+ const message=sidebar.querySelector('.fd-enquiry-message'),note=sidebar.querySelector('.fd-enquiry-note');
+ assert.equal(message.querySelector('a').getAttribute('href'),'https://example.test/event');
+ assert.ok(message.textContent.length<=161);
+ assert.doesNotMatch(message.textContent,/Jane Smith/);
+ assert.match(note.textContent,/^Latest internal note/);
+ assert.ok(note.textContent.length<=241);
+ w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
+ sidebar.querySelector('[data-fd-read-message]').click();
+ assert.deepEqual(opened,['inquiry']);
+ sidebar.querySelector('[data-fd-view-notes]').click();
+ const notes=[...w.document.querySelectorAll('.fd-notes-reader p')].map(note=>note.textContent);
+ assert.deepEqual(notes,[latest,previous]);
+});

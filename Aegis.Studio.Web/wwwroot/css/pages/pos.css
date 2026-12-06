@@ -155,5 +155,6 @@
 .studio-payment-entry[hidden], .studio-payment-split [hidden] { display: none; }
 .studio-payment-dialog .studio-payment-form { margin: 0; padding: 0; gap: 6px; }
 .studio-payment-register { margin-inline-end: auto; align-self: center; font-size: .85em; }
+.studio-payment-form .studio-payment-job { margin-bottom: 6px; }
 .studio-payment-form fieldset { margin: 0; padding: 0; min-inline-size: 0; border: 0; }
 .studio-payment-form [role=alert]:empty, .studio-payment-form [role=status]:empty { display: none; }

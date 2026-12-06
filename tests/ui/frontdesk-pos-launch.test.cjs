@@ -324,3 +324,45 @@ test('New Sale can select a job after adding an item and retries checkout on the
     assert.deepEqual(JSON.parse(completions[1][1].body).tenders,[{kind:'Card',amount:700,reference:'card slip',cashReceived:null,operationId:JSON.parse(completions[1][1].body).tenders[0].operationId}]);
     assert.equal(windows.length,0);
 });
+
+test('Front Desk Receive Payment selects deposits and balances inside one dialog',async t=>{
+    const {w,calls,booking,response}=setup();t.after(()=>w.close());
+    w.frontDeskSelectedClientId='';
+    w.frontDeskJobs=[
+        {id:'job-1',title:'Pending portraits',clientName:'Morgan'},
+        {id:'counter-job',title:'Confirmed headshots',clientName:'Simone'}
+    ];
+    load(w,'studio-status-order.js');
+    load(w,'subject-picker.js');
+    w.refreshFrontDeskAfterPos=()=>{};
+    w.json=async(url,options)=>{
+        if(url==='/api/jobs/counter-job/pos/sales'||url==='/api/pos/sales/sale-1/complete'){
+            calls.push([url,options]);
+            return {id:'sale-1'};
+        }
+        return response(url,options);
+    };
+    const dialog=await w.pickFrontDeskFinancialAction('TakePayment');
+    const form=dialog.querySelector('form'),picker=form.elements.jobId;
+    assert.ok(dialog.matches('.studio-payment-dialog[open]'));
+    assert.equal(form.querySelector('[type=submit]').disabled,true);
+    assert.match(form.querySelector('form > [role=status]').textContent,/Choose a job/);
+    assert.deepEqual([...picker.options].map(option=>option.value),['','job-1','counter-job']);
+    assert.equal(calls.length,0);
+
+    field(w,picker,'job-1','change');
+    await settle();
+    assert.equal(form.querySelector('[data-amount]').value,'75.00');
+    assert.equal(form.querySelector('[data-deposit-options]').hidden,false);
+    assert.ok(calls.some(([url])=>url==='/api/pos/payment-context?bookingId='+booking.id));
+
+    field(w,picker,'counter-job','change');
+    await settle();
+    assert.equal(form.querySelector('[data-amount]').value,'10700.00');
+    assert.equal(form.querySelector('[data-deposit-options]').hidden,true);
+    await form.onsubmit(new w.Event('submit'));
+    assert.deepEqual(JSON.parse(calls.find(([url])=>url==='/api/frontdesk/pos/launch')[1].body),{action:'TakePayment',jobId:'counter-job'});
+    assert.equal(calls.filter(([url])=>url==='/api/pos/sales/sale-1/complete').length,1);
+    assert.equal(w.document.querySelectorAll('dialog[open]').length,1);
+    assert.match(dialog.textContent,/Payment recorded/);
+});

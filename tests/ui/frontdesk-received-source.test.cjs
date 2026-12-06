@@ -7,7 +7,11 @@ test('The unified grid retains intake metadata and the Enquiries filter selects 
  assert.ok(w.document.querySelector('thead [data-fd-type]'));
  assert.ok(w.document.querySelector('thead [data-fd-status]'));
  assert.ok(w.document.querySelector('thead [data-fd-sort=received]'));
- const row=w.document.querySelector('[data-fd-row-open="booking-expected"]');assert.equal(row.querySelector('time').textContent,'02 Nov 2026');assert.match(row.querySelector('time').title,/22:20:30/);assert.equal(row.querySelector('.fd-source').textContent,'Website');
+ const row=w.document.querySelector('[data-fd-row-open="booking-expected"]');assert.equal(row.querySelector('time').textContent,'02 Nov 2026 10:20 PM');assert.match(row.querySelector('time').title,/22:20:30/);assert.equal(row.querySelector('.fd-source').textContent,'Website');
+ row.click();
+ const received=[...w.document.querySelectorAll('.fd-selected-request dt')].find(term=>term.textContent==='Date received');
+ assert.equal(received.nextElementSibling.querySelector('time').textContent,'02 Nov 2026 10:20 PM');
+ assert.equal(received.nextElementSibling.querySelector('time').dateTime,'2026-11-03T03:20:30.000Z');
  const choices=[...w.document.querySelector('[data-fd-source]').options].map(x=>x.textContent);assert.deepEqual(choices,['All Sources','Website','Walk-In','Phone','Email','Staff Entry']);
  change(w,'[data-fd-type]','enquiries');assert.deepEqual([...w.document.querySelectorAll('[data-fd-row-open]')].map(x=>x.dataset.fdRowOpen),['inquiry']);assert.ok(w.document.querySelector('time'));change(w,'[data-fd-type]','all');assert.equal(w.document.querySelectorAll('tbody tr').length,5);
 });

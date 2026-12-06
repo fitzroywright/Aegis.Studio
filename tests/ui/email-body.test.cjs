@@ -85,3 +85,12 @@ test('angle links preserve adjacent captions and keep separate prose outside the
  assert.match(window.document.body.textContent,/^See example\.test\./);
  window.close();
 });
+
+test('email signatures collapse without dropping instructions or altering internal notes',()=>{
+ const body='Please confirm the date.\n\nThanks,\nJane Smith\nStudio Manager\nPhone: 876-555-0100';
+ assert.equal(email.parts({channel:'Email',visibility:'External',body}).body,'Please confirm the date.');
+ assert.equal(email.parts({channel:'Email',visibility:'Internal',body}).body,body);
+ assert.equal(email.split('Friday works.\nSent from Mail for Windows').body,'Friday works.');
+ const postscript='Thanks,\nJane Smith\nPhone: 876-555-0100\nP.S. Please send your availability.';
+ assert.equal(email.split(postscript).body,postscript);
+});

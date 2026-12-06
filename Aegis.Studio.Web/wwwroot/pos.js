@@ -10,41 +10,37 @@ function paymentWrite(url,body,launch){
     },body:JSON.stringify(body)});
 }
 
-async function openPosBalancePayment(jobId, launch=null){
-    const initial=await json(`/api/jobs/${jobId}/payment-summary`);
-    if(initial.pendingBooking&&initial.bookingRequestId)
-        return openFrontDeskDeposit(initial.bookingRequestId,[
-            {id:initial.bookingRequestId,jobId,status:initial.status}
-        ]);
-    return openBalancePayment(jobId,launch,initial);
-}
-
-function openBalancePayment(jobId,launch,initial){
+function openPosBalancePayment(jobId,launch=null,jobs=null){
+    const picker=jobId&&!jobs?'':`<label class="studio-payment-job">Job / Client<select data-job-picker name="jobId" required autofocus>
+        <option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs||[],jobId)}</select></label>`;
     return openPaymentCollection({
-        title:'Receive Payment', action:'Complete Payment', selection:jobId,
+        title:'Receive Payment',action:'Complete Payment',selection:jobId,picker,
         load:async id=>{
-            const [summary,context]=await Promise.all([initial??json(`/api/jobs/${id}/payment-summary`),
-                json(`/api/pos/payment-context?jobId=${encodeURIComponent(id)}`)]);
+            const summary=await json(`/api/jobs/${id}/payment-summary`);
+            if(!launch&&summary.pendingBooking&&summary.bookingRequestId)
+                return loadFrontDeskDepositPayment(summary.bookingRequestId,id,summary);
+            const context=await json(`/api/pos/payment-context?jobId=${encodeURIComponent(id)}`);
             return {summary,context,rejection:summary.pendingBooking?'Open the linked booking to receive this payment.':
                 ['Cancelled','Archived'].includes(summary.status)?'This job is no longer eligible for payments.':
-                !summary.balance?'This job has no outstanding balance.':''};
-        },
-        submit:async ({selection:id,context,payments,attempt})=>{
-            attempt.launch??=launch??await authorizeFrontDeskPos('TakePayment',{jobId:id});
-            const amount=payments.reduce((sum,payment)=>sum+Math.round(payment.amount*100),0)/100;
-            attempt.sale??=await paymentWrite(`/api/jobs/${id}/pos/sales`,{
-                lines:[{code:'BALANCE',description:'Payment toward job balance',unitPrice:amount,quantity:1}],
-                clientRequestId:attempt.id,applyToJobBalance:true,expectedTotal:amount
-            },attempt.launch);
-            return paymentWrite(`/api/pos/sales/${attempt.sale.id}/complete`,{
-                tenders:payments,terminalId:context.session?.terminalId,sessionId:context.session?.id
-            },attempt.launch);
-        },
-        success:async (sale, dialog)=>{
-            if(window.posCompleted)posCompleted();
-            if(document.body.dataset.studioView==='delivery')void StudioWorkflowViews.showDelivery();
-            else if(window.refreshFrontDeskAfterPos)void refreshFrontDeskAfterPos();
-            offerPaymentReceipt(dialog,current=>showPosReceipt(sale.id,true,current),'Payment recorded.');
+                !summary.balance?'This job has no outstanding balance.':'',
+                submit:async ({context,payments,attempt})=>{
+                    attempt.launch??=launch??await authorizeFrontDeskPos('TakePayment',{jobId:id});
+                    const amount=payments.reduce((sum,payment)=>sum+Math.round(payment.amount*100),0)/100;
+                    attempt.sale??=await paymentWrite(`/api/jobs/${id}/pos/sales`,{
+                        lines:[{code:'BALANCE',description:'Payment toward job balance',unitPrice:amount,quantity:1}],
+                        clientRequestId:attempt.id,applyToJobBalance:true,expectedTotal:amount
+                    },attempt.launch);
+                    return paymentWrite(`/api/pos/sales/${attempt.sale.id}/complete`,{
+                        tenders:payments,terminalId:context.session?.terminalId,sessionId:context.session?.id
+                    },attempt.launch);
+                },
+                success:(sale,dialog)=>{
+                    if(window.posCompleted)posCompleted();
+                    if(document.body.dataset.studioView==='delivery')void StudioWorkflowViews.showDelivery();
+                    else if(window.refreshFrontDeskAfterPos)void refreshFrontDeskAfterPos();
+                    offerPaymentReceipt(dialog,current=>showPosReceipt(sale.id,true,current),'Payment recorded.');
+                }
+            };
         }
     });
 }
@@ -64,12 +60,16 @@ function offerPaymentReceipt(dialog,openReceipt,message){
     receipt.focus();
 }
 
-function openPaymentCollection({title,action,selection,picker='',extra='',showDeposit=false,load,refresh,submit,success}){
+function openPaymentCollection({title,action,selection,picker='',load}){
     const existing=document.querySelector('.studio-payment-dialog[open]');
     if(existing)return existing;
     const dialog=studioDialog(title,`<form class="studio-compact-form studio-payment-form">
         <div data-payment-context class="studio-payment-context" hidden></div>
-        <fieldset>${picker}<div data-billing></div><div data-payment-entry hidden></div>${extra}</fieldset>
+        <fieldset>${picker}<div data-billing></div><div data-payment-entry hidden></div>
+        <fieldset data-deposit-options hidden disabled><details class="studio-payment-tax-details"><summary>Deposit date and notes</summary>
+            <label>Deposit date<input name="depositDate" type="date" required></label>
+            <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label>
+        </details></fieldset></fieldset>
         <p role="status"></p><div role="alert"></div>
         <footer class="dialog-actions"><small class="studio-payment-register"></small>
         <a class="action" href="/?studio=register" target="_blank" rel="noopener" data-open-payment-register hidden>Open Register</a>
@@ -80,19 +80,22 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
     const form=dialog.querySelector('form'),fields=form.querySelector('fieldset');
     const contextHost=form.querySelector('[data-payment-context]'),billing=form.querySelector('[data-billing]');
     const entryHost=form.querySelector('[data-payment-entry]'),register=form.querySelector('.studio-payment-register');
-    const pickerControl=form.elements.bookingId;
+    const pickerControl=form.elements.jobId||form.elements.bookingId;
+    const depositOptions=form.querySelector('[data-deposit-options]');
     const openRegister=form.querySelector('[data-open-payment-register]'),checkRegister=form.querySelector('[data-check-payment-register]');
     function showRegister(){
         register.textContent=StudioPayment.registerLabel(context);
         openRegister.hidden=checkRegister.hidden=!context?.managementEnabled||!!context.session;
     }
     checkRegister.onclick=async()=>{
-        if(!context||busy)return;
+        if(!context||busy||attempt)return;
         checkRegister.disabled=true;
         const version=revision;
         try{
-            const current=await load(pickerControl?.value||selection);
+            const id=pickerControl?.value||selection;
+            const current=await load(id);
             if(!dialog.open||version!==revision)return;
+            if(current.showDeposit!==payment.showDeposit||Boolean(current.rejection)!==rejected){await select(id,current);return;}
             context=current.context;
             entry.setContext(context);showRegister();paint();
         }catch(error){studioReportError(alert,error);}
@@ -100,23 +103,23 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
     };
     const button=form.querySelector('[type=submit]'),cancel=form.querySelector('[data-cancel]'),close=dialog.querySelector('[data-close]');
     const status=form.querySelector('[role=status]'),alert=form.querySelector('[role=alert]');
-    let entry,context,summary,busy=false,attempt=null,rejected=false,revision=0,timer;
+    let entry,context,summary,payment,busy=false,attempt=null,rejected=false,revision=0,timer;
     const paint=()=>{button.disabled=busy||rejected||!entry?.ready();};
     function showSummary(value,suggested,reset=false){
         summary=value;
         billing.innerHTML=StudioCommercialUI.priceSummary(summary.pricing,summary)+
-            (showDeposit&&summary.requiredDeposit>0?StudioCommercialUI.moneyRows([['Required deposit',summary.requiredDeposit],
+            (payment.showDeposit&&summary.requiredDeposit>0?StudioCommercialUI.moneyRows([['Required deposit',summary.requiredDeposit],
                 ['Deposit paid',summary.depositPaid],['Remaining required deposit',summary.depositOutstanding,true]],summary.currency):'');
         entry.setTotal(summary.balance,{suggested:suggested??summary.balance,currency:summary.currency,reset});
         if(rejected)entryHost.hidden=true;
     }
-    function watch(id, version){
-        if(!refresh)return;
+    function watch(version){
+        if(!payment.refresh)return;
         timer=setTimeout(async()=>{
             if(!dialog.open||version!==revision||!entryHost.isConnected)return;
             if(!busy&&!attempt){
                 try{
-                    const value=await refresh(id);
+                    const value=await payment.refresh();
                     if(!dialog.open||version!==revision||busy||attempt||!entryHost.isConnected)return;
                     if(value.summary.paid!==summary.paid||value.summary.balance!==summary.balance||Boolean(value.rejection)!==rejected){
                         const change=value.summary.paid-summary.paid;
@@ -128,25 +131,33 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
                     }
                 }catch{ /* Keep the last verified balance visible during transient read failures. */ }
             }
-            watch(id,version);
+            watch(version);
         },8000);
     }
-    async function select(id){
+    async function select(id,loaded){
         const version=++revision;
         clearTimeout(timer);
-        entry=context=summary=null;
+        entry=context=summary=payment=null;
+        depositOptions.hidden=depositOptions.disabled=true;
+        depositOptions.querySelector('details').open=false;
+        form.elements.notes.value='';
         alert.textContent='';
         billing.innerHTML='';
         entryHost.hidden=contextHost.hidden=true;
         register.textContent='';
         openRegister.hidden=checkRegister.hidden=true;
         paint();
-        status.textContent=id?'Loading payment details…':'';
+        status.textContent=id?'Loading payment details…':pickerControl?.name==='jobId'?'Choose a job to see its balance.':'';
         if(!id)return;
         try{
-            const value=await load(id);
+            const value=loaded??await load(id);
             if(!dialog.open||revision!==version)return;
+            payment=value;
             ({context,summary}=value);
+            if(value.showDeposit){
+                depositOptions.hidden=depositOptions.disabled=false;
+                form.elements.depositDate.value=frontDeskDateKey(new Date());
+            }
             rejected=Boolean(value.rejection);
             contextHost.hidden=false;
             contextHost.innerHTML=`<strong>${esc(summary.customer)}</strong><span>${esc(summary.description)}</span>
@@ -155,7 +166,7 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
             entry=StudioPayment.entry(entryHost,paint);
             entry.setContext(context);
             showSummary(summary,value.suggested,true);
-            watch(id,version);
+            watch(version);
             alert.textContent=value.rejection||(!context.methods.length?'No payment methods are enabled.':'');
             if(!pickerControl&&!rejected){
                 const focused=document.activeElement;
@@ -164,14 +175,13 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
         }catch(error){if(revision===version)studioReportError(alert,error);}
         finally{if(revision===version)status.textContent='';}
     }
-    if(pickerControl)pickerControl.onchange=()=>void select(pickerControl.value);
+    if(pickerControl)pickerControl.onchange=()=>{if(!busy&&!attempt)void select(pickerControl.value);};
     cancel.onclick=()=>dialog.close();
     dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
     dialog.addEventListener('close',()=>clearTimeout(timer),{once:true});
     form.onsubmit=async event=>{
         event.preventDefault();
         if(busy||!entry?.ready()||rejected)return;
-        const id=pickerControl?.value||selection;
         const payments=entry.payments();
         attempt??={id:crypto.randomUUID(),payments,details:Object.fromEntries(new FormData(form))};
         busy=fields.disabled=button.disabled=cancel.disabled=close.disabled=true;
@@ -179,11 +189,11 @@ function openPaymentCollection({title,action,selection,picker='',extra='',showDe
         alert.textContent='';
         button.textContent='Recording…';
         try{
-            const value=await submit({selection:id,context,payments:attempt.payments,attempt,summary,details:attempt.details});
+            const value=await payment.submit({context,payments:attempt.payments,attempt,summary,details:attempt.details});
             busy=false;
             dialog.removeAttribute('aria-busy');
             close.disabled=false;
-            await success(value,dialog);
+            await payment.success(value,dialog);
         }catch(error){
             if(error.status>=400&&error.status<500)attempt=null;
             busy=cancel.disabled=close.disabled=false;
