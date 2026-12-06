@@ -110,7 +110,7 @@
 .fd-compact-table td:nth-last-child(-n+2){white-space:normal}
 .fd-compact-table .fd-arrival-pill{white-space:normal;font-size:11px}
 .fd-next-table .fd-received,.fd-next-table .fd-source{white-space:nowrap}
-.fd-next-table .fd-received-time{display:block;color:var(--fd-muted);font-size:10px;line-height:1.2}
+.fd-next-table .fd-received-time{margin-inline-start:4px;color:var(--fd-muted);font-size:10px}
 .fd-context-panel .fd-received-time{white-space:nowrap}
 .fd-next-table th button{border:0;background:transparent;padding:0;font:inherit;color:inherit}
 .fd-pagination{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:8px 24px;font-size:12px;flex-wrap:wrap}
@@ -171,7 +171,7 @@
 /* Unified reception grid: keep customer details visible with every filter. */
 .fd-unified-work .fd-service-desk{grid-template-columns:minmax(0,1fr) minmax(320px,36%)}
 .fd-unified-work .fd-appointment-list{min-width:0}
-.fd-unified-work .fd-next-table{min-width:877px;table-layout:fixed}
+.fd-unified-work .fd-next-table{min-width:933px;table-layout:fixed}
 .fd-register-settings{flex:1}
 .fd-register-settings .fd-appointment-scroll{flex:none;margin:0}
 .fd-register-settings .fd-next-table{min-width:560px}
@@ -196,7 +196,7 @@
 .fd-unified-work .fd-col-type{width:88px}
 .fd-unified-work .fd-col-source{width:97.75px}
 .fd-unified-work .fd-col-status{width:220px}
-.fd-unified-work .fd-col-received{width:112px}
+.fd-unified-work .fd-col-received{width:168px}
 .fd-unified-work .fd-col-client{width:auto}
 .fd-unified-work .fd-next-table :is(th,td):is(:nth-child(2),:nth-child(3),:nth-child(4)){padding-inline:5px}
 .fd-unified-work .fd-next-table :is(td):is(:nth-child(2),:nth-child(3),:nth-child(4)){white-space:normal;overflow-wrap:anywhere;font-size:11px}
