@@ -265,6 +265,8 @@
 .fd-context-panel .fd-context-quick{display:flex;gap:8px;flex-wrap:wrap}
 .fd-context-panel .fd-context-quick:empty{display:none}
 .fd-context-panel .fd-context-quick>button{min-height:32px}
+.fd-context-panel .fd-context-quick>[data-fd-reminders]{--fd-control-text:var(--theme-info,#245e91);min-height:var(--studio-compact-button-height);padding:4px 8px;border:1px solid var(--fd-control-text);border-radius:4px;background:var(--theme-info-surface,#edf5fc)}
+.fd-context-panel .fd-context-quick>[data-fd-reminders]:hover:enabled{background:color-mix(in srgb,var(--theme-info-surface,#edf5fc) 85%,var(--fd-control-text))}
 .fd-context-panel .fd-context-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
 .fd-context-panel .fd-context-actions:not(:has(>button)){display:none}
 .fd-context-panel .fd-message-actions{justify-content:flex-end}
@@ -356,6 +358,9 @@
 .fd-payment-card-actions{padding-inline-start:12px;border-inline-start:1px solid var(--fd-payment-rule)}
 .fd-payment-card-actions>.fd-context-actions{flex-direction:column;align-items:stretch}
 .fd-payment-card-actions button{text-align:start}
+.fd-payment-card-actions button:enabled:is(:hover,:focus-visible){border-color:var(--fd-payment-blue);box-shadow:0 0 0 2px var(--fd-payment-rule)}
+.fd-payment-card-actions button.action:enabled:is(:hover,:focus-visible){background:color-mix(in srgb,var(--fd-surface) 82%,var(--fd-payment-blue))}
+.fd-payment-card-actions button.primary:enabled:is(:hover,:focus-visible){background:color-mix(in srgb,var(--fd-gold) 88%,white)}
 .fd-payment-deposit{display:grid;gap:3px;padding-top:6px;border-top:1px solid var(--fd-payment-rule)}
 .fd-payment-deposit h3{font-size:12px}
 @container(max-width:420px){
