@@ -428,34 +428,38 @@ function frontDeskSelectedMarkup(entry){
      <div class="fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button></div>
     </section>
    </div></section>
+   ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
+   <div role="alert" data-fd-selection-error></div>
    <section class="fd-context-section fd-enquiry-reading">
     <div class="fd-enquiry-reading-group">
-     <div class="fd-context-title"><h3>Message</h3></div>
+     <div class="fd-context-title">
+      <h3>Message</h3>
+      ${entry.enquiry?.canDismiss?frontDeskDismissButton:''}
+     </div>
      <div class="fd-enquiry-message fd-enquiry-scroll" role="region" aria-label="Message text" tabindex="0">
       <p>${message.body?StudioEmailBody.renderLinks(message.body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
       <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>
      </div>
      <div class="fd-enquiry-actions">
       <button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply':'Open conversation'}</button>
-      ${entry.enquiry?.canDismiss?frontDeskDismissButton:''}
      </div>
     </div>
     <div class="fd-enquiry-reading-group">
-     <div class="fd-context-title"><h3>Notes</h3><div class="fd-enquiry-note-actions">
-      <button type="button" class="fd-text-action" data-fd-view-notes ${notes.length?'':'hidden'}>View notes</button>
-     </div></div>
+     <div class="fd-context-title"><h3>Notes</h3></div>
      <div class="fd-enquiry-note fd-enquiry-scroll">
       <div data-fd-enquiry-notes role="region" aria-label="Saved notes" tabindex="0">${notes.length?frontDeskEnquiryNotesMarkup(notes):'<p>'+(enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.')+'</p>'}</div>
       ${next?.canManage&&conversation?`<form class="fd-enquiry-note-form" data-fd-inline-note>
-       <textarea name="body" rows="2" maxlength="10000" aria-label="New internal note" aria-describedby="fd-note-instructions" enterkeyhint="done" placeholder="Type an internal note…"></textarea>
-       <small id="fd-note-instructions">Enter to save · Shift+Enter for a new line</small>
        <div role="status" data-fd-note-status></div>
+       <div class="fd-enquiry-note-form-heading">
+        <label for="fd-new-note">New note</label>
+        <small id="fd-note-instructions">Enter to save · Shift+Enter for a new line</small>
+       </div>
+       <textarea id="fd-new-note" name="body" rows="2" maxlength="10000" aria-describedby="fd-note-instructions" enterkeyhint="done" placeholder="Type an internal note…"></textarea>
       </form>`:''}
      </div>
     </div>
    </section>
-   ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
-   <div role="alert" data-fd-selection-error></div></section>`;
+  </section>`;
  }
  const detail=frontDeskDetails.get(String(entry.jobId)),job=detail?.job||entry.job||{},request=entry.request?.request||{};
  const client=frontDeskClients.find(c=>String(c.id)===String(job.clientId||request.clientId));
@@ -599,10 +603,6 @@ function bindFrontDeskSelection(entry){
  }
  host.querySelector('[data-fd-open-selected]')?.addEventListener('click',()=>openFrontDeskJob(entry.jobId).catch(fail));
  host.querySelector('[data-fd-open-enquiry]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
- host.querySelector('[data-fd-view-notes]')?.addEventListener('click',()=>{
-  const notes=frontDeskEnquiryNotes(entry.id);
-  studioDialog('Enquiry notes',`<div class="fd-notes-reader">${frontDeskEnquiryNotesMarkup(notes)}</div>`,{size:'form'});
- });
  host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:Boolean(frontDeskNextRow(entry)?.canManage)}).catch(fail));
  host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openPendingBookingForm(frontDeskEnquiries.find(e=>e.id===entry.id)).catch(fail));
  host.querySelector('[data-fd-payment]')?.addEventListener('click',()=>takeFrontDeskPayment(entry).catch(fail));
@@ -713,7 +713,6 @@ function bindFrontDeskInlineNote(form,entry){
     if(notes){
      notes.innerHTML=frontDeskEnquiryNotesMarkup(frontDeskEnquiryNotes(entry.id));
      notes.scrollTop=0;
-     genericView.querySelector('[data-fd-view-notes]').hidden=false;
     }
    }
    input.value='';

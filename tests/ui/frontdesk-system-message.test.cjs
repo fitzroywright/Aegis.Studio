@@ -176,15 +176,12 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.ok(messageGroup.contains(message)&&noteGroup.contains(note));
  w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
  assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
- assert.ok(message.nextElementSibling.querySelector('[data-fd-dismiss-message]'));
+ assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
  const subject=sidebar.querySelector('.fd-enquiry-subject [data-fd-open-enquiry]');
  assert.equal(subject.title,'Open Full Conversation');
  subject.click();
  assert.deepEqual(opened,['inquiry']);
- sidebar.querySelector('[data-fd-view-notes]').click();
- const notes=[...w.document.querySelectorAll('.fd-notes-reader p')].map(note=>note.textContent);
- assert.deepEqual(notes,[latest,previous]);
- assert.equal(w.document.querySelector('.fd-notes-reader .fd-enquiry-note-author').textContent,'Tamara & Co.');
+ assert.equal(sidebar.querySelector('[data-fd-view-notes]'),null);
 });
 
 test('Front Desk saves consecutive internal notes inline and retains a rejected draft',async t=>{
@@ -217,7 +214,10 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
  const savedNotes=sidebar.querySelector('[data-fd-enquiry-notes]');
  const form=sidebar.querySelector('[data-fd-inline-note]');
  assert.equal(savedNotes.nextElementSibling,form);
+ assert.equal(sidebar.lastElementChild,form.closest('.fd-enquiry-reading'));
  const input=form.elements.body;
+ assert.equal(form.lastElementChild,input);
+ assert.equal(input.labels[0].textContent,'New note');
  const pressEnter=()=>input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',cancelable:true}));
  input.focus();
  input.value='First note';
@@ -230,7 +230,7 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
  await settle();
  assert.equal(input.value,'');
  assert.equal(w.document.activeElement,input);
- assert.equal(sidebar.querySelector('[data-fd-view-notes]').hidden,false);
+ assert.equal(savedNotes.querySelector('p').textContent,'First note');
  assert.equal(sidebar.querySelector('.fd-enquiry-note-author').textContent,'Lisa Brown');
  input.value='Second note';
  savedNotes.scrollTop=42;
