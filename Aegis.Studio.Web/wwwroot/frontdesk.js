@@ -511,7 +511,7 @@ function frontDeskSelectedMarkup(entry){
   return `<section class="fd-selected-request fd-context-panel fd-enquiry-panel" aria-label="Selected enquiry">
    <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(entry.name)}</h2><p>${esc(entry.contact||'Contact not supplied')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-enquiry-client>✎ Edit customer</button>':''}</header>
    <section class="fd-context-section">
-    ${frontDeskSubjectMarkup(entry,`<button type="button" class="fd-job-title-link" data-fd-open-enquiry title="Open Full Conversation">${esc(entry.title)}</button>`)}
+    ${frontDeskSubjectMarkup(entry,esc(entry.title))}
     <div class="fd-appointment-columns fd-enquiry-columns">
      <section class="fd-appointment-column" aria-label="Enquiry information"><dl class="fd-context-facts">${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
      <section class="fd-appointment-column" aria-label="Received and follow-up dates"><dl class="fd-context-facts">${fact('Date received',received)}${fact('Date due',dueMarkup+'<span class="fd-enquiry-due-edit" data-fd-due-edit></span>')}</dl></section>
@@ -692,7 +692,6 @@ function bindFrontDeskSelection(entry){
   return;
  }
  host.querySelector('[data-fd-open-selected]')?.addEventListener('click',()=>openFrontDeskJob(entry.jobId).catch(fail));
- host.querySelector('[data-fd-open-enquiry]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
  host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:Boolean(frontDeskNextRow(entry)?.canManage)}).catch(fail));
  host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openPendingBookingForm(frontDeskEnquiries.find(e=>e.id===entry.id)).catch(fail));
  host.querySelector('[data-fd-payment]')?.addEventListener('click',()=>takeFrontDeskPayment(entry).catch(fail));

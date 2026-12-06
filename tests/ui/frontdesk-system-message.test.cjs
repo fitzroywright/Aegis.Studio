@@ -184,7 +184,7 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.equal(note.querySelector('[data-fd-saved-notes]').tabIndex,0);
  const [messageGroup,noteGroup]=sidebar.querySelectorAll('.fd-reading-group');
  assert.ok(messageGroup.contains(message)&&noteGroup.contains(note));
- w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
+ w.StudioNextActions={peek:()=>null,openEnquiry:async id=>opened.push(id)};
  assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
  assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
  assert.equal(sidebar.querySelector('[data-fd-booking-details-toggle], #fd-booking-details'),null);
@@ -194,9 +194,12 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
   'Reference','Location','Responsible person','Date received','Date due'
  ]);
  assert.ok(columns.querySelector('[data-fd-prepare]'));
- const title=sidebar.querySelector('.fd-context-subject [data-fd-open-enquiry]');
+ const title=sidebar.querySelector('.fd-context-subject h3');
  assert.equal(title.textContent,'Wedding quote');
+ assert.equal(title.querySelector('button, a'),null);
  title.click();
+ assert.deepEqual(opened,[]);
+ sidebar.querySelector('[data-fd-conversation]').click();
  assert.deepEqual(opened,['inquiry']);
  assert.equal(sidebar.querySelector('[data-fd-view-notes]'),null);
 });
