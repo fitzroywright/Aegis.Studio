@@ -67,7 +67,7 @@ test('the appointment grid keeps type and source separate and the enquiry sideba
     const next = w.document.querySelector('[data-fd-selected-next]');
     assert.ok(next.nextElementSibling.querySelector('[data-fd-prepare]'));
     const message = w.document.querySelector('.fd-message-box');
-    assert.ok(w.document.querySelector('.fd-context-subject [data-fd-open-conversation]'));
+    assert.ok(w.document.querySelector('.fd-customer-heading [data-fd-open-conversation]'));
     assert.equal(w.document.querySelector('.fd-enquiry-panel [data-fd-conversation]'),null);
     assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
 });

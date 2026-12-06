@@ -199,10 +199,11 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.equal(title.querySelector('button, a'),null);
  title.click();
  assert.deepEqual(opened,[]);
- const openConversation=sidebar.querySelector('.fd-context-subject [data-fd-open-conversation]');
- const enquiryStatus=sidebar.querySelector('.fd-context-subject .fd-status-pill');
+ const contactTopline=sidebar.querySelector('.fd-customer-heading .fd-enquiry-contact-topline');
+ const openConversation=contactTopline.querySelector('[data-fd-open-conversation]');
+ assert.equal(contactTopline.querySelector('h2').textContent,'New Client');
  assert.equal(openConversation.textContent,'Open Conversation');
- assert.equal(openConversation.parentElement.nextElementSibling,enquiryStatus.parentElement);
+ assert.equal(sidebar.querySelector('.fd-context-subject [data-fd-open-conversation]'),null);
  assert.equal(sidebar.querySelector('[data-fd-conversation]'),null);
  openConversation.click();
  assert.deepEqual(opened,['inquiry']);

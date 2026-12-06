@@ -245,6 +245,9 @@
 .fd-context-panel .fd-customer-heading{padding-bottom:12px;border-bottom:1px solid var(--fd-border)}
 .fd-context-panel .fd-customer-heading>div{min-width:0;flex:1}
 .fd-context-panel .fd-customer-heading h2{margin-bottom:4px}
+.fd-enquiry-contact-topline{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px}
+.fd-context-panel .fd-enquiry-contact-topline h2{min-width:0;margin:0;overflow-wrap:anywhere}
+.fd-enquiry-contact-topline>.fd-context-actions{margin-inline-start:auto}
 .fd-context-panel .fd-context-section{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--fd-border);min-width:0}
 .fd-context-panel h3{font-size:14px;margin:0;color:var(--fd-ink)}
 .fd-context-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
@@ -326,10 +329,10 @@
 /* Shared subject and type labels for Front Desk sidebars. */
 .fd-context-subject{padding:6px 8px;border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 78%,var(--fd-gold))}
 .fd-context-subject h3{flex:1 1 130px;min-width:0;overflow-wrap:anywhere}
-.fd-context-panel .fd-context-subject .fd-job-title-link{appearance:none;border:0;padding:0;min-height:0;background:transparent;color:#245e91;font-size:16px;font-weight:700;text-align:start;white-space:normal;overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:#a9c3dd;text-underline-offset:3px}
-.fd-context-panel .fd-context-subject .fd-job-title-link:hover{color:#93530b;text-decoration-color:currentColor}
 .fd-context-tags{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%;margin-inline-start:auto}
-.fd-enquiry-subject-status{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:0;margin-inline-start:auto}
+.fd-booking-disclosure{position:relative;min-width:0}
+.fd-booking-disclosure .jd-job-identity-menu{top:100%;width:min(410px,100%);box-sizing:border-box}
+.fd-booking-details-menu>.fd-context-actions{border-top:1px solid var(--fd-border);padding-top:6px}
 .fd-enquiry-due-edit{display:inline-flex;margin-inline-start:5px;vertical-align:middle}
 .fd-message-section>.fd-context-title>[data-fd-dismiss-message]{margin-inline-start:auto}
 .fd-unified-work .fd-context-panel button:is([data-fd-conversation],[data-fd-open-conversation],[data-fd-system-open]){background:#245e91;border-color:#245e91;--fd-control-text:#fff}
