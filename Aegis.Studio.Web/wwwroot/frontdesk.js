@@ -383,15 +383,60 @@ function frontDeskPanelFact(label,value){return '<div><dt>'+esc(label)+'</dt><dd
 function frontDeskPanelDate(value){if(!value)return 'Not assigned';const date=new Date(String(value).length===10?value+'T12:00:00-05:00':value);return Number.isFinite(+date)?esc(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Jamaica',day:'numeric',month:'short',year:'numeric'}).format(date)):'Not assigned';}
 const frontDeskSavingNotes=new Set();
 const frontDeskDismissButton='<button type="button" class="action" data-fd-dismiss-message>Dismiss</button>';
-function frontDeskEnquiryNotes(id){
- const messages=frontDeskDetails.get('enquiry:'+id)?.conversation?.messages||[];
- return messages.filter(message=>message.visibility==='Internal'&&message.body).reverse();
+function frontDeskNoteDetailsKey(entry){
+ return entry.kind==='enquiry'?'enquiry:'+entry.id:String(entry.jobId);
 }
-function frontDeskEnquiryNotesMarkup(notes){
+function frontDeskSavedNotes(entry){
+ const detail=frontDeskDetails.get(frontDeskNoteDetailsKey(entry));
+ if(entry.kind==='enquiry'){
+  return (detail?.conversation?.messages||[]).filter(message=>message.visibility==='Internal'&&message.body).reverse();
+ }
+ const notes=(detail?.notes||[]).filter(note=>note.body);
+ const bodies=new Set(notes.map(note=>note.body));
+ const instructions=[['Booking instructions',entry.request?.request?.notes],['Session notes',detail?.view?.data?.notes]];
+ for(const [label,body] of instructions){
+  if(!body||bodies.has(body))continue;
+  notes.push({body,author:label});
+  bodies.add(body);
+ }
+ return notes;
+}
+function frontDeskNotesMarkup(notes,empty='No notes recorded.'){
+ if(!notes.length)return '<p>'+esc(empty)+'</p>';
  return notes.map(note=>{
-  const author=note.author?.trim()||note.authorUserName?.trim()||'Unknown author';
-  return `<article class="fd-enquiry-note-item"><span class="fd-enquiry-note-author">${esc(author)}</span><p>${esc(note.body)}</p></article>`;
+  const author=note.author?.trim()||note.authorUserName?.trim()||note.createdBy?.trim()||'Unknown author';
+  return `<article class="fd-note-item"><span class="fd-note-author">${esc(author)}</span><p>${esc(note.body)}</p></article>`;
  }).join('');
+}
+function frontDeskNotesSection(entry,canWrite,empty){
+ return `<section class="fd-reading-group fd-context-notes">
+  <h3>Notes</h3>
+  <div class="fd-note-box fd-context-scroll">
+   <div data-fd-saved-notes role="region" aria-label="Saved notes" tabindex="0">${frontDeskNotesMarkup(frontDeskSavedNotes(entry),empty)}</div>
+   ${canWrite?`<form class="fd-note-form" data-fd-inline-note>
+    <div role="status" data-fd-note-status></div>
+    <div class="fd-note-form-heading">
+     <label for="fd-new-note">New note</label>
+     <small id="fd-note-instructions">Enter to save · Shift+Enter for a new line</small>
+    </div>
+    <textarea id="fd-new-note" name="body" rows="2" maxlength="10000" aria-describedby="fd-note-instructions" enterkeyhint="done" placeholder="Type an internal note…"></textarea>
+   </form>`:''}
+  </div>
+ </section>`;
+}
+function frontDeskSubjectMarkup(entry,title,status){
+ const type=frontDeskEntryTypeLabel(entry);
+ const typeTag=frontDeskStatusPill(type,frontDeskStatusTone(frontDeskEntryType(entry)));
+ return `<div class="fd-context-title fd-context-subject"><h3>${title}</h3>
+  <div class="fd-context-tags">${typeTag}${status&&status!==frontDeskEntryType(entry)?frontDeskStatusPill(status):''}</div>
+ </div>`;
+}
+function frontDeskMessageSection(content,actions,dismissible,label){
+ return `<section class="fd-reading-group fd-message-section">
+  <div class="fd-context-title"><h3>Message</h3>${dismissible?frontDeskDismissButton:''}</div>
+  <div class="fd-context-scroll fd-message-box" role="region" aria-label="${esc(label)}" tabindex="0">${content}</div>
+  <div class="fd-context-actions fd-message-actions">${actions}</div>
+ </section>`;
 }
 function frontDeskSelectedMarkup(entry){
  if(entry.systemMessage){
@@ -401,15 +446,18 @@ function frontDeskSelectedMarkup(entry){
    ['Date received',frontDeskReceivedMarkup(message.receivedAtUtc),true],['Original message subject',c.originalSubject||message.subject],
    ['Error code',c.errorCode],['Affected recipients',c.affectedRecipients.join(', ')],
    ['Probable cause',c.probableCause],['Recommended corrective action',c.recommendedAction],
-   ['Resolution status',frontDeskGridStatusOf(entry)],['Assigned to',message.assignedTo||'Unassigned']
+   ['Assigned to',message.assignedTo||'Unassigned']
   ];
-  return `<section class="fd-selected-request fd-context-panel" aria-label="Selected system message">
+  const details=`<dl class="fd-context-facts">${facts.map(([label,value,markup])=>frontDeskPanelFact(label,markup?value:esc(value||'—'))).join('')}</dl>
+   <div class="studio-message-files" data-fd-message-files role="group" aria-label="Attachments" hidden></div>`;
+  const actions=`${message.canManage?'<button type="button" class="action" data-fd-system-manage>Manage message</button>':''}
+   <button type="button" class="action" data-fd-system-open>View in Unified Inbox</button>`;
+  return `<section class="fd-selected-request fd-context-panel fd-system-panel" aria-label="Selected system message">
    <header class="fd-customer-heading"><div><h2>System Message</h2></div></header>
-   <section class="fd-context-section"><dl class="fd-context-facts">${facts.map(([label,value,markup])=>frontDeskPanelFact(label,markup?value:esc(value||'—'))).join('')}</dl></section>
-   <div class="studio-message-files" data-fd-message-files role="group" aria-label="Attachments" hidden></div>
-   <div class="fd-customer-actions fd-context-actions"><button type="button" class="primary" data-fd-system-open>View in Unified Inbox</button>
-   ${message.canManage?'<button type="button" class="action" data-fd-system-manage>Manage message</button>':''}${frontDeskDismissButton}</div>
-   <div role="alert" data-fd-selection-error></div></section>`;
+   ${frontDeskSubjectMarkup(entry,esc(message.subject),frontDeskGridStatusOf(entry))}
+   <div role="alert" data-fd-selection-error></div>
+   ${frontDeskMessageSection(details,actions,true,'System message details')}
+  </section>`;
  }
  const next=frontDeskNextRow(entry),due=window.StudioNextActions?.due(next);
  const dueMarkup='<span class="'+(due?.overdue?'fd-due-overdue':'fd-due-label')+'">'+esc(frontDeskActionError?'Unavailable':due?.label||'No due date')+'</span>';
@@ -423,48 +471,26 @@ function frontDeskSelectedMarkup(entry){
   const original=conversation?.messages?.find(message=>message.visibility!=='Internal'&&message.body)
    ||{body:entry.enquiry?.body||entry.enquiry?.message||entry.enquiry?.preview};
   const message=StudioEmailBody.parts({...original,channel:conversation?.channel||entry.source});
-  const notes=frontDeskEnquiryNotes(entry.id);
   const client=frontDeskClients.find(c=>String(c.id)===String(next?.clientId||conversation?.clientId||''));
   return `<section class="fd-selected-request fd-context-panel fd-enquiry-panel" aria-label="Selected enquiry">
    <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(entry.name)}</h2><p>${esc(entry.contact||'Contact not supplied')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-enquiry-client>✎ Edit customer</button>':''}</header>
-   <section class="fd-context-section"><div class="fd-context-title fd-enquiry-subject"><h3><button type="button" class="fd-job-title-link" data-fd-open-enquiry title="Open Full Conversation">${esc(entry.title)}</button></h3>${frontDeskStatusPill(frontDeskEntryTypeLabel(entry),frontDeskStatusTone('Enquiry'))}</div>
+   <section class="fd-context-section">${frontDeskSubjectMarkup(entry,`<button type="button" class="fd-job-title-link" data-fd-open-enquiry title="Open Full Conversation">${esc(entry.title)}</button>`)}
    <div class="fd-appointment-columns fd-enquiry-columns">
     <section class="fd-appointment-column" aria-label="Enquiry information"><dl class="fd-context-facts">${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
     <section class="fd-appointment-column" aria-label="Received and follow-up dates"><dl class="fd-context-facts">${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
     <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${nextMarkup}
-     <div class="fd-enquiry-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button></div>
+     <div class="fd-context-actions"><button type="button" class="primary" data-fd-prepare ${next?.canManage?'':'disabled'}>Prepare booking</button></div>
     </section>
    </div></section>
    ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
    <div role="alert" data-fd-selection-error></div>
    <section class="fd-context-section fd-enquiry-reading">
-    <div class="fd-enquiry-reading-group">
-     <div class="fd-context-title">
-      <h3>Message</h3>
-      ${entry.enquiry?.canDismiss?frontDeskDismissButton:''}
-     </div>
-     <div class="fd-enquiry-message fd-enquiry-scroll" role="region" aria-label="Message text" tabindex="0">
-      <p>${message.body?StudioEmailBody.renderLinks(message.body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
-      <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>
-     </div>
-     <div class="fd-enquiry-actions">
-      <button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply':'Open conversation'}</button>
-     </div>
-    </div>
-    <div class="fd-enquiry-reading-group">
-     <div class="fd-context-title"><h3>Notes</h3></div>
-     <div class="fd-enquiry-note fd-enquiry-scroll">
-      <div data-fd-enquiry-notes role="region" aria-label="Saved notes" tabindex="0">${notes.length?frontDeskEnquiryNotesMarkup(notes):'<p>'+(enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.')+'</p>'}</div>
-      ${next?.canManage&&conversation?`<form class="fd-enquiry-note-form" data-fd-inline-note>
-       <div role="status" data-fd-note-status></div>
-       <div class="fd-enquiry-note-form-heading">
-        <label for="fd-new-note">New note</label>
-        <small id="fd-note-instructions">Enter to save · Shift+Enter for a new line</small>
-       </div>
-       <textarea id="fd-new-note" name="body" rows="2" maxlength="10000" aria-describedby="fd-note-instructions" enterkeyhint="done" placeholder="Type an internal note…"></textarea>
-      </form>`:''}
-     </div>
-    </div>
+    ${frontDeskMessageSection(
+     `<p>${message.body?StudioEmailBody.renderLinks(message.body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
+      <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>`,
+     `<button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply':'Open conversation'}</button>`,
+     entry.enquiry?.canDismiss,'Message text')}
+    ${frontDeskNotesSection(entry,next?.canManage&&conversation,enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':undefined)}
    </section>
   </section>`;
  }
@@ -476,7 +502,6 @@ function frontDeskSelectedMarkup(entry){
  const snapshot=detail?.view?.data||{},sessions=snapshot.sessions||[],crew=[...new Set(sessions.flatMap(s=>(s.crew||[]).map(c=>c.display_name||c.user_name)).filter(Boolean))];
 
  const jobCount=client?frontDeskJobs.filter(j=>j.clientId===client.id).length:0;
- const notes=[...new Set([request.notes,snapshot.notes,...(detail?.notes||[]).map(n=>n.body)].filter(Boolean))];
  const subjects=Array.isArray(detail?.subjects)?detail.subjects.filter(person=>!person.isSystem):null;
 
  const start=entry.startsAtUtc?new Date(entry.startsAtUtc).toLocaleTimeString([],{timeZone:'America/Jamaica',hour:'2-digit',minute:'2-digit'}):'Time not supplied';
@@ -498,9 +523,9 @@ function frontDeskSelectedMarkup(entry){
     :detail?.view?.bookingConfirmationBlocker?'<p>'+esc(detail.view.bookingConfirmationBlocker)+'</p>':'';
  return `<section class="fd-selected-request fd-context-panel fd-appointment-panel" aria-label="Selected customer">
  <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(client?.displayName||entry.name)} ${jobCount>1?'<small class="fd-returning">Returning client</small>':''}</h2><p>${esc(client?.phone||request.clientPhone||'')}${(client?.phone||request.clientPhone)&&(client?.email||request.clientEmail)?' · ':''}${esc(client?.email||request.clientEmail||entry.contact||'')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-client>✎ Edit customer</button>':''}</header>
- <section class="fd-context-section"><div class="fd-context-title"><h3>${entry.jobId?`<button type="button" class="fd-job-title-link" data-fd-open-selected title="Open job">${esc(entry.title)}</button>`:esc(entry.title)}</h3>${frontDeskStatusPill(frontDeskGridStatusOf({...entry,job}))}</div>
+ <section class="fd-context-section">${frontDeskSubjectMarkup(entry,entry.jobId?`<button type="button" class="fd-job-title-link" data-fd-open-selected title="Open job">${esc(entry.title)}</button>`:esc(entry.title),frontDeskGridStatusOf({...entry,job}))}
  <div class="fd-appointment-columns">
-  <section class="fd-appointment-column" aria-label="Appointment information"><dl class="fd-context-facts">${fact('Type',esc(frontDeskEntryTypeLabel(entry)))}${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
+  <section class="fd-appointment-column" aria-label="Appointment information"><dl class="fd-context-facts">${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
   <section class="fd-appointment-column" aria-label="Dates and time"><dl class="fd-context-facts">${fact('Time',esc(start))}${fact('Appointment date',frontDeskPanelDate(entry.startsAtUtc||entry.date))}${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
   <section class="fd-appointment-column fd-appointment-action" aria-label="Next required action">${receptionNext}<div class="fd-context-quick">${pending?confirmation:''}${entry.request&&entry.jobId&&access.viewConversation?'<button type="button" class="fd-text-action" data-fd-reminders>Client reminders</button>':''}</div></section>
  </div></section>
@@ -525,8 +550,10 @@ function frontDeskSelectedMarkup(entry){
  </section>`:''}
  ${entry.jobId?`<details class="fd-production-context fd-context-section"><summary>Booking and session details</summary><dl class="fd-context-facts">${fact('Photographer',esc(crew.join(', ')||'Not assigned'))}${fact('Job owner',esc(snapshot.owner||job.jobOwner||job.jobLead||'Not assigned'))}${fact('Subjects',subjects?esc(subjects.length):'Unavailable')}${fact('Session plan','<button type="button" class="fd-text-action" data-fd-session-plan>View session plan →</button>')}</dl></details>`:''}
  ${frontDeskClientGallerySection(client?.id||job.clientId||request.clientId)}
- <section class="fd-context-section fd-context-notes"><div class="fd-context-title"><h3>Notes</h3>${entry.jobId&&(access.editJob||access.manageProduction)?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}</div><div class="fd-customer-note">${notes.length?notes.map(n=>'<p>'+esc(n)+'</p>').join(''):detail?.loading?'Loading notes…':'No notes recorded.'}</div></section>
- ${detail?.error?'<p role="alert">'+esc(detail.error)+'</p><button type="button" class="fd-text-action" data-fd-detail-retry>Retry details</button>':''}<div role="alert" data-fd-selection-error></div></section>`;
+ ${detail?.error?'<p role="alert">'+esc(detail.error)+'</p><button type="button" class="fd-text-action" data-fd-detail-retry>Retry details</button>':''}
+ <div role="alert" data-fd-selection-error></div>
+ ${frontDeskNotesSection(entry,entry.jobId&&(access.editJob||access.manageProduction),detail?.loading?'Loading notes…':undefined)}
+ </section>`;
 
 }
 async function bindFrontDeskMessageFiles(host, entry) {
@@ -683,7 +710,6 @@ function bindFrontDeskSelection(entry){
 
  const noteForm=host.querySelector('[data-fd-inline-note]');
  if(noteForm)bindFrontDeskInlineNote(noteForm,entry);
- host.querySelector('[data-fd-add-note]')?.addEventListener('click',()=>frontDeskAddContextNote(entry).catch(fail));
  host.querySelector('[data-fd-detail-retry]')?.addEventListener('click',()=>{frontDeskDetails.delete(String(entry.jobId));loadFrontDeskSelectedDetails(entry);});
  if(entry.kind==='enquiry'&&!frontDeskDetails.has('enquiry:'+entry.id))loadFrontDeskEnquiryDetails(entry);
  if(entry.jobId&&!frontDeskDetails.has(String(entry.jobId)))loadFrontDeskSelectedDetails(entry);
@@ -696,6 +722,9 @@ async function loadFrontDeskEnquiryDetails(entry){
 }
 function bindFrontDeskInlineNote(form,entry){
  const input=form.elements.body,status=form.querySelector('[data-fd-note-status]');
+ const key=frontDeskNoteDetailsKey(entry),isEnquiry=entry.kind==='enquiry';
+ const url=isEnquiry?'/api/conversations/'+encodeURIComponent(entry.id)+'/messages':'/api/jobs/'+encodeURIComponent(entry.jobId)+'/notes';
+ let jobDraft;
  input.addEventListener('keydown',event=>{
   if(event.key!=='Enter'||event.shiftKey||event.isComposing)return;
   event.preventDefault();
@@ -703,44 +732,37 @@ function bindFrontDeskInlineNote(form,entry){
  });
  form.addEventListener('submit',async event=>{
   event.preventDefault();
-  const body=input.value.trim(),key='enquiry:'+entry.id;
+  const body=input.value.trim();
   if(!body||frontDeskSavingNotes.has(key))return;
   frontDeskSavingNotes.add(key);
   input.readOnly=true;
   status.textContent='Saving note…';
+  let saved=false;
   try{
-   const {conversation}=await json('/api/conversations/'+encodeURIComponent(entry.id)+'/messages',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({body,isInternal:true,sendingIdentity:'Workspace'})
-   });
+   if(!isEnquiry&&jobDraft?.body!==body)jobDraft={id:crypto.randomUUID(),body};
+   const payload=isEnquiry?{body,isInternal:true,sendingIdentity:'Workspace'}:jobDraft;
+   const result=await json(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+   saved=true;
+   input.value='';
+   jobDraft=undefined;
+   const update=isEnquiry?{conversation:result.conversation}:{notes:await json(url)};
    const state=frontDeskDetails.get(key);
-   if(state)state.conversation=conversation;
+   if(state)Object.assign(state,update);
    if(document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)){
-    const notes=genericView.querySelector('[data-fd-enquiry-notes]');
+    const notes=genericView.querySelector('[data-fd-saved-notes]');
     if(notes){
-     notes.innerHTML=frontDeskEnquiryNotesMarkup(frontDeskEnquiryNotes(entry.id));
+     notes.innerHTML=frontDeskNotesMarkup(frontDeskSavedNotes(entry));
      notes.scrollTop=0;
     }
    }
-   input.value='';
    status.textContent='Note saved.';
   }catch(error){
-   status.textContent=error.message||String(error);
+   status.textContent=saved?'Note saved. Saved notes could not be refreshed.':error.message||String(error);
   }finally{
    input.readOnly=false;
    frontDeskSavingNotes.delete(key);
   }
  });
-}
-async function frontDeskAddContextNote(entry){
- const dialog=studioDialog('Add note','<form class="subject-form"><label>Internal note<textarea name="body" required maxlength="10000"></textarea></label><div role="alert"></div><button type="submit" class="primary">Save note</button></form>');
- const form=dialog.querySelector('form'),id=crypto.randomUUID();
- form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;try{
-  const body=form.elements.body.value.trim();if(!body)throw Error('Enter a note.');
-  await json('/api/jobs/'+encodeURIComponent(entry.jobId)+'/notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,body})});
-  dialog.close();
-  await loadFrontDeskSelectedDetails(entry);
- }catch(error){studioReportError(form.querySelector('[role=alert]'),error);button.disabled=false;}};
 }
 async function loadFrontDeskSelectedDetails(entry){
  const key=String(entry.jobId),state={loading:true};frontDeskDetails.set(key,state);

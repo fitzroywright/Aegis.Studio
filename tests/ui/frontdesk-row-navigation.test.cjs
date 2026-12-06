@@ -20,3 +20,57 @@ test('unknown charges and published zero-price sessions are distinct',async t=>{
  await settle();
  assert.match(charge(),/\$0\.00/);
 });
+
+test('bookings and jobs share inline notes and keep the existing note permissions',async t=>{
+ const {w,fixture,render,settle}=setup(t);
+ const notes=[{id:'older',body:'Check wardrobe',createdBy:'Lisa Brown'}],attempts=[];
+ fixture.custom=(url,options)=>{
+  if(url==='/api/jobs/expected/access')return {permissions:{viewJob:true,editJob:true,usePos:true}};
+  if(url==='/api/jobs/expected/notes'){
+   if(options?.method!=='POST')return [...notes];
+   const note=JSON.parse(options.body);
+   attempts.push(note);
+   if(attempts.length===1)throw Error('Try again');
+   notes.unshift({...note,createdBy:'Paul Notice'});
+   return {id:note.id};
+  }
+ };
+ await render();
+ w.document.querySelector('[data-fd-row-open="booking-expected"]').click();
+ await settle();
+ const sidebar=()=>w.document.querySelector('.fd-selected-request');
+ const form=sidebar().querySelector('[data-fd-inline-note]');
+ const saved=form.previousElementSibling,input=form.elements.body;
+ assert.equal(saved.tabIndex,0);
+ assert.equal(sidebar().lastElementChild,form.closest('.fd-context-notes'));
+ assert.equal(saved.querySelector('.fd-note-author').textContent,'Lisa Brown');
+ assert.match(saved.textContent,/Booking instructions.*Bring gown/s);
+ assert.ok(sidebar().querySelector('.fd-context-subject [data-fd-open-selected]'));
+ const enter=()=>input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',cancelable:true}));
+ input.focus();
+ input.value='Call before arrival';
+ enter();
+ await settle();
+ assert.equal(input.value,'Call before arrival');
+ assert.match(form.querySelector('[data-fd-note-status]').textContent,/Try again/);
+ enter();
+ await settle();
+ assert.equal(attempts[1].id,attempts[0].id);
+ assert.equal(saved.querySelector('p').textContent,'Call before arrival');
+ assert.equal(saved.querySelector('.fd-note-author').textContent,'Paul Notice');
+ assert.equal(input.value,'');
+ assert.equal(w.document.activeElement,input);
+
+ fixture.requests=fixture.requests.filter(booking=>!['expected','arrived'].includes(booking.jobId));
+ await render();
+ const type=w.document.querySelector('[data-fd-type]');
+ type.value='jobs';
+ type.dispatchEvent(new w.Event('change'));
+ w.document.querySelector('[data-fd-row-open="job:expected"]').click();
+ await settle();
+ assert.ok(sidebar().querySelector('[data-fd-inline-note]'));
+ assert.match(sidebar().querySelector('[data-fd-saved-notes]').textContent,/Call before arrival/);
+ w.document.querySelector('[data-fd-row-open="job:arrived"]').click();
+ await settle();
+ assert.equal(sidebar().querySelector('[data-fd-inline-note]'),null);
+});

@@ -29,6 +29,12 @@ test('Front Desk uses the current sidebar for a system message and opens its exa
  for(const value of ['System Message','Delivery failure','Microsoft Exchange','Date received','Your proofs','550 5.7.520','client@example.test','Forwarding policy','Check the forwarding rule','Open','Paul'])
   assert.ok(sidebar.textContent.includes(value),value);
  assert.equal(sidebar.querySelector('[data-fd-prepare]'),null);
+ assert.equal(sidebar.querySelector('.fd-context-subject h3').textContent,'Undeliverable: proofs');
+ assert.deepEqual([...sidebar.querySelectorAll('.fd-context-tags .fd-status-pill')].map(tag=>tag.textContent),['Email System Message','Open']);
+ const messageBox=sidebar.querySelector('.fd-message-box');
+ assert.ok(messageBox.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
+ assert.ok(messageBox.nextElementSibling.querySelector('[data-fd-system-open]'));
+ assert.equal(sidebar.querySelector('[data-fd-inline-note]'),null);
  await settle();
  const attachments=sidebar.querySelector('[data-fd-message-files]');
  assert.equal(attachments.hidden,false);
@@ -73,7 +79,7 @@ test('Front Desk shows enquiry attachments only when the conversation file endpo
  assert.equal(attachment.getAttribute('href'),'/api/attachments/email-file');
  assert.equal(attachment.dataset.studioAttachmentName,'Reference photo.jpg');
  assert.ok(attachment.querySelector('svg'));
- assert.match(w.document.querySelector('.fd-enquiry-message').textContent,/Please see the reference/);
+ assert.match(w.document.querySelector('.fd-message-box').textContent,/Please see the reference/);
  assert.equal(fixture.calls.filter(({url})=>url==='/api/conversations/inquiry/attachments').length,1);
 
  canView=false;
@@ -164,20 +170,20 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  w.document.querySelector('[data-fd-row-open="inquiry"]').click();
  await settle();
  const sidebar=w.document.querySelector('.fd-selected-request');
- const message=sidebar.querySelector('.fd-enquiry-message'),note=sidebar.querySelector('.fd-enquiry-note');
+ const message=sidebar.querySelector('.fd-message-box'),note=sidebar.querySelector('.fd-note-box');
  assert.equal(message.querySelector('a').getAttribute('href'),'https://example.test/event');
  assert.ok(message.textContent.includes('Client request '.repeat(50).trim()));
  assert.equal(message.tabIndex,0);
  assert.doesNotMatch(message.textContent,/Jane Smith/);
  assert.deepEqual([...note.querySelectorAll('p')].map(item=>item.textContent),[latest,previous]);
- assert.deepEqual([...note.querySelectorAll('.fd-enquiry-note-author')].map(tag=>tag.textContent),['Tamara & Co.','studio.agent']);
- assert.equal(note.querySelector('[data-fd-enquiry-notes]').tabIndex,0);
- const [messageGroup,noteGroup]=sidebar.querySelectorAll('.fd-enquiry-reading-group');
+ assert.deepEqual([...note.querySelectorAll('.fd-note-author')].map(tag=>tag.textContent),['Tamara & Co.','studio.agent']);
+ assert.equal(note.querySelector('[data-fd-saved-notes]').tabIndex,0);
+ const [messageGroup,noteGroup]=sidebar.querySelectorAll('.fd-reading-group');
  assert.ok(messageGroup.contains(message)&&noteGroup.contains(note));
  w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
  assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
  assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
- const subject=sidebar.querySelector('.fd-enquiry-subject [data-fd-open-enquiry]');
+ const subject=sidebar.querySelector('.fd-context-subject [data-fd-open-enquiry]');
  assert.equal(subject.title,'Open Full Conversation');
  subject.click();
  assert.deepEqual(opened,['inquiry']);
@@ -211,7 +217,7 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
  reply.click();
  assert.deepEqual(opened,[['inquiry',true]]);
  assert.equal(sidebar.querySelector('[data-fd-add-note]'),null);
- const savedNotes=sidebar.querySelector('[data-fd-enquiry-notes]');
+ const savedNotes=sidebar.querySelector('[data-fd-saved-notes]');
  const form=sidebar.querySelector('[data-fd-inline-note]');
  assert.equal(savedNotes.nextElementSibling,form);
  assert.equal(sidebar.lastElementChild,form.closest('.fd-enquiry-reading'));
@@ -231,7 +237,7 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
  assert.equal(input.value,'');
  assert.equal(w.document.activeElement,input);
  assert.equal(savedNotes.querySelector('p').textContent,'First note');
- assert.equal(sidebar.querySelector('.fd-enquiry-note-author').textContent,'Lisa Brown');
+ assert.equal(sidebar.querySelector('.fd-note-author').textContent,'Lisa Brown');
  input.value='Second note';
  savedNotes.scrollTop=42;
  pressEnter();

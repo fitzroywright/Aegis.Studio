@@ -59,12 +59,12 @@ test('the appointment grid combines type and source and the enquiry sidebar omit
     assert.equal(headers().length, 5);
     assert.equal(w.document.querySelector('.fd-selected-request .fd-arrival-progress'), null);
     assert.equal(w.document.querySelector('.fd-selected-request [data-fd-payment]'), null);
-    const link = w.document.querySelector('.fd-enquiry-message a');
+    const link = w.document.querySelector('.fd-message-box a');
     assert.equal(link.textContent, 'Venue');
     assert.equal(link.getAttribute('href'), 'https://example.test/wedding?ref=studio');
     const next = w.document.querySelector('[data-fd-selected-next]');
     assert.ok(next.nextElementSibling.querySelector('[data-fd-prepare]'));
-    const message = w.document.querySelector('.fd-enquiry-message');
+    const message = w.document.querySelector('.fd-message-box');
     assert.ok(message.nextElementSibling.querySelector('[data-fd-conversation]'));
     assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
 });

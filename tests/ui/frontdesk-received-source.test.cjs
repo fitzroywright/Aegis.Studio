@@ -15,11 +15,11 @@ test('The unified grid retains intake metadata and the Enquiries filter selects 
  const choices=[...w.document.querySelector('[data-fd-source]').options].map(x=>x.textContent);assert.deepEqual(choices,['All Sources','Website','Walk-In','Phone','Email','Staff Entry']);
  change(w,'[data-fd-type]','enquiries');assert.deepEqual([...w.document.querySelectorAll('[data-fd-row-open]')].map(x=>x.dataset.fdRowOpen),['inquiry']);assert.ok(w.document.querySelector('time'));
  assert.equal(w.document.querySelector('tbody .fd-type').textContent,'Email Enquiry');
- assert.equal(w.document.querySelector('.fd-enquiry-subject .fd-status-pill').textContent,'Email Enquiry');
+ assert.equal(w.document.querySelector('.fd-context-subject .fd-status-pill').textContent,'Email Enquiry');
  fixture.intake.find(entry=>entry.conversationId==='inquiry').source='Website';
  w.fdTest.render();
  assert.equal(w.document.querySelector('tbody .fd-type').textContent,'Web Site Enquiry');
- assert.equal(w.document.querySelector('.fd-enquiry-subject .fd-status-pill').textContent,'Web Site Enquiry');
+ assert.equal(w.document.querySelector('.fd-context-subject .fd-status-pill').textContent,'Web Site Enquiry');
  change(w,'[data-fd-type]','all');assert.equal(w.document.querySelectorAll('tbody tr').length,5);
 });
 test('unknown metadata displays dashes without inventing a received or appointment date',async t=>{
