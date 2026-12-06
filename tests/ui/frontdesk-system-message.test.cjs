@@ -149,12 +149,13 @@ test('an enquiry with a newer message stays in the queue when dismissal is rejec
 
 test('Front Desk shows the full message and notes in separate, keyboard-scrollable regions',async t=>{
  const {w,fixture,render,settle}=setup(t),opened=[];
+ fixture.enquiries[0].canDismiss=true;
  const previous='Earlier internal note.';
  const latest='Latest internal note: '+('bring the large backdrop '.repeat(35));
  const body='See [Event details](https://example.test/event). '+('Client request '.repeat(50))+'\nThanks,\nJane Smith\nPhone: 876-555-0100';
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
  fixture.custom=url=>url==='/api/conversations/inquiry'?{channel:'Email',messages:[
-  {visibility:'External',body},{visibility:'Internal',body:previous},{visibility:'Internal',body:latest}
+  {visibility:'External',body},{visibility:'Internal',body:previous,authorUserName:'studio.agent'},{visibility:'Internal',body:latest,author:'Tamara & Co.'}
  ]}:undefined;
  await render();
  const filter=w.document.querySelector('[data-fd-type]');
@@ -169,13 +170,68 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  assert.equal(message.tabIndex,0);
  assert.doesNotMatch(message.textContent,/Jane Smith/);
  assert.deepEqual([...note.querySelectorAll('p')].map(item=>item.textContent),[latest,previous]);
+ assert.deepEqual([...note.querySelectorAll('.fd-enquiry-note-author')].map(tag=>tag.textContent),['Tamara & Co.','studio.agent']);
  assert.equal(note.tabIndex,0);
  const [messageGroup,noteGroup]=sidebar.querySelectorAll('.fd-enquiry-reading-group');
  assert.ok(messageGroup.contains(message)&&noteGroup.contains(note));
  w.StudioNextActions={openEnquiry:async id=>opened.push(id)};
- sidebar.querySelector('[data-fd-read-message]').click();
+ assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
+ assert.ok(message.nextElementSibling.matches('[data-fd-dismiss-message]'));
+ const subject=sidebar.querySelector('.fd-enquiry-subject [data-fd-open-enquiry]');
+ assert.equal(subject.title,'Open Full Conversation');
+ subject.click();
  assert.deepEqual(opened,['inquiry']);
  sidebar.querySelector('[data-fd-view-notes]').click();
  const notes=[...w.document.querySelectorAll('.fd-notes-reader p')].map(note=>note.textContent);
  assert.deepEqual(notes,[latest,previous]);
+ assert.equal(w.document.querySelector('.fd-notes-reader .fd-enquiry-note-author').textContent,'Tamara & Co.');
+});
+
+test('Front Desk saves consecutive internal notes inline and retains a rejected draft',async t=>{
+ const {w,fixture,render,settle}=setup(t),messages=[],opened=[];
+ w.StudioNextActions={mount:()=>{},load:async()=>{},peek:()=>({canManage:true}),due:()=>null,
+  openEnquiry:async(id,options)=>opened.push([id,options.focusReply])};
+ fixture.custom=(url,options)=>{
+  if(url==='/api/conversations/inquiry')return {channel:'Email',messages:[...messages]};
+  if(url==='/api/conversations/inquiry/messages'){
+   assert.equal(options.method,'POST');
+   const {body,isInternal}=JSON.parse(options.body);
+   assert.equal(isInternal,true);
+   if(!messages.length)throw Error('Try again');
+   messages.push({visibility:'Internal',body,author:'Lisa Brown'});
+   return {conversation:{channel:'Email',messages:[...messages]}};
+  }
+ };
+ await render();
+ const filter=w.document.querySelector('[data-fd-type]');
+ filter.value='enquiries';
+ filter.dispatchEvent(new w.Event('change'));
+ w.document.querySelector('[data-fd-row-open="inquiry"]').click();
+ await settle();
+ const sidebar=w.document.querySelector('.fd-enquiry-panel');
+ const reply=sidebar.querySelector('[data-fd-conversation]');
+ assert.equal(reply.textContent,'Reply');
+ reply.click();
+ assert.deepEqual(opened,[['inquiry',true]]);
+ assert.equal(sidebar.querySelector('[data-fd-add-note]'),null);
+ const input=sidebar.querySelector('[data-fd-inline-note] textarea');
+ const pressEnter=()=>input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',cancelable:true}));
+ input.focus();
+ input.value='First note';
+ pressEnter();
+ await settle();
+ assert.equal(input.value,'First note');
+ assert.match(sidebar.querySelector('[data-fd-note-status]').textContent,/Try again/);
+ messages.push({visibility:'External',body:'Original enquiry'});
+ pressEnter();
+ await settle();
+ assert.equal(input.value,'');
+ assert.equal(w.document.activeElement,input);
+ assert.equal(sidebar.querySelector('[data-fd-view-notes]').hidden,false);
+ assert.equal(sidebar.querySelector('.fd-enquiry-note-author').textContent,'Lisa Brown');
+ input.value='Second note';
+ pressEnter();
+ await settle();
+ assert.deepEqual([...sidebar.querySelectorAll('[data-fd-enquiry-notes] p')].map(note=>note.textContent),['Second note','First note']);
+ assert.equal(w.document.activeElement,input);
 });

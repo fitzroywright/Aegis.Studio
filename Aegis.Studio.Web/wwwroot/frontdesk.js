@@ -374,10 +374,17 @@ function renderFrontDesk(selectionOnly=false){
 }
 function frontDeskPanelFact(label,value){return '<div><dt>'+esc(label)+'</dt><dd>'+value+'</dd></div>';}
 function frontDeskPanelDate(value){if(!value)return 'Not assigned';const date=new Date(String(value).length===10?value+'T12:00:00-05:00':value);return Number.isFinite(+date)?esc(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Jamaica',day:'numeric',month:'short',year:'numeric'}).format(date)):'Not assigned';}
+const frontDeskSavingNotes=new Set();
 const frontDeskDismissButton='<button type="button" class="action" data-fd-dismiss-message>Dismiss Message</button>';
 function frontDeskEnquiryNotes(id){
  const messages=frontDeskDetails.get('enquiry:'+id)?.conversation?.messages||[];
- return messages.filter(message=>message.visibility==='Internal'&&message.body).map(message=>message.body).reverse();
+ return messages.filter(message=>message.visibility==='Internal'&&message.body).reverse();
+}
+function frontDeskEnquiryNotesMarkup(notes){
+ return notes.map(note=>{
+  const author=note.author?.trim()||note.authorUserName?.trim()||'Unknown author';
+  return `<article class="fd-enquiry-note-item"><span class="fd-enquiry-note-author">${esc(author)}</span><p>${esc(note.body)}</p></article>`;
+ }).join('');
 }
 function frontDeskSelectedMarkup(entry){
  if(entry.systemMessage){
@@ -413,7 +420,7 @@ function frontDeskSelectedMarkup(entry){
   const client=frontDeskClients.find(c=>String(c.id)===String(next?.clientId||conversation?.clientId||''));
   return `<section class="fd-selected-request fd-context-panel fd-enquiry-panel" aria-label="Selected enquiry">
    <header class="fd-customer-heading"><span class="fd-initials">${esc(initials)}</span><div><h2>${esc(entry.name)}</h2><p>${esc(entry.contact||'Contact not supplied')}</p></div>${client?'<button type="button" class="fd-text-action" data-fd-edit-enquiry-client>✎ Edit customer</button>':''}</header>
-   <section class="fd-context-section"><div class="fd-context-title"><h3><button type="button" class="fd-job-title-link" data-fd-open-enquiry title="Open enquiry">${esc(entry.title)}</button></h3>${frontDeskStatusPill(frontDeskGridStatusOf(entry))}</div>
+   <section class="fd-context-section"><div class="fd-context-title fd-enquiry-subject"><h3><button type="button" class="fd-job-title-link" data-fd-open-enquiry title="Open Full Conversation">${esc(entry.title)}</button></h3>${frontDeskStatusPill(frontDeskGridStatusOf(entry))}</div>
    <div class="fd-appointment-columns fd-enquiry-columns">
     <section class="fd-appointment-column" aria-label="Enquiry information"><dl class="fd-context-facts">${fact('Source',esc(entry.source==='Unknown'?'Not recorded':entry.source||'Not recorded'))}${fact('Reference',esc(entry.reference||'Not supplied'))}${fact('Location',esc(entry.location||'Not assigned'))}${fact('Responsible person',responsible)}</dl></section>
     <section class="fd-appointment-column" aria-label="Received and follow-up dates"><dl class="fd-context-facts">${fact('Date received',received)}${fact('Date due',dueMarkup+'<span data-fd-due-edit style="display:inline-flex;margin-inline-start:.5rem;vertical-align:middle"></span>')} </dl></section>
@@ -423,23 +430,29 @@ function frontDeskSelectedMarkup(entry){
    </div></section>
    <section class="fd-context-section fd-enquiry-reading">
     <div class="fd-enquiry-reading-group">
-     <div class="fd-context-title"><h3>Message</h3><button type="button" class="fd-text-action" data-fd-read-message>Read message</button></div>
-     <div class="fd-enquiry-message fd-enquiry-scroll" role="region" aria-label="Message text" tabindex="0">
-      <p>${message.body?StudioEmailBody.renderLinks(message.body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
-      <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>
+     <div class="fd-context-title"><h3>Message</h3></div>
+     <div class="fd-enquiry-message-row">
+      <div class="fd-enquiry-message fd-enquiry-scroll" role="region" aria-label="Message text" tabindex="0">
+       <p>${message.body?StudioEmailBody.renderLinks(message.body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
+       <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>
+      </div>
+      ${entry.enquiry?.canDismiss?frontDeskDismissButton:''}
      </div>
      <div class="fd-enquiry-actions">
-      <button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply to enquiry':'Open conversation'}</button>
-      ${entry.enquiry?.canDismiss?frontDeskDismissButton:''}
+      <button type="button" class="action" data-fd-conversation>${next?.canManage?'Reply':'Open conversation'}</button>
      </div>
     </div>
     <div class="fd-enquiry-reading-group">
      <div class="fd-context-title"><h3>Notes</h3><div class="fd-enquiry-note-actions">
-      ${notes.length?'<button type="button" class="fd-text-action" data-fd-view-notes>View notes</button>':''}
-      ${next?.canManage?'<button type="button" class="fd-text-action" data-fd-add-note>＋ Add note</button>':''}
+      <button type="button" class="fd-text-action" data-fd-view-notes ${notes.length?'':'hidden'}>View notes</button>
      </div></div>
      <div class="fd-enquiry-note fd-enquiry-scroll" role="region" aria-label="Notes text" tabindex="0">
-      ${notes.length?notes.map(note=>'<p>'+esc(note)+'</p>').join(''):'<p>'+(enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.')+'</p>'}
+      ${next?.canManage&&conversation?`<form class="fd-enquiry-note-form" data-fd-inline-note>
+       <textarea name="body" rows="2" maxlength="10000" aria-label="New internal note" aria-describedby="fd-note-instructions" enterkeyhint="done" placeholder="Type an internal note…"></textarea>
+       <small id="fd-note-instructions">Enter to save · Shift+Enter for a new line</small>
+       <div role="status" data-fd-note-status></div>
+      </form>`:''}
+      <div data-fd-enquiry-notes>${notes.length?frontDeskEnquiryNotesMarkup(notes):'<p>'+(enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':'No notes recorded.')+'</p>'}</div>
      </div>
     </div>
    </section>
@@ -587,10 +600,10 @@ function bindFrontDeskSelection(entry){
   return;
  }
  host.querySelector('[data-fd-open-selected]')?.addEventListener('click',()=>openFrontDeskJob(entry.jobId).catch(fail));
- host.querySelectorAll('[data-fd-open-enquiry],[data-fd-read-message]').forEach(button=>button.onclick=()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
+ host.querySelector('[data-fd-open-enquiry]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
  host.querySelector('[data-fd-view-notes]')?.addEventListener('click',()=>{
   const notes=frontDeskEnquiryNotes(entry.id);
-  studioDialog('Enquiry notes',`<div class="fd-notes-reader">${notes.map(note=>'<p>'+esc(note)+'</p>').join('')}</div>`,{size:'form'});
+  studioDialog('Enquiry notes',`<div class="fd-notes-reader">${frontDeskEnquiryNotesMarkup(notes)}</div>`,{size:'form'});
  });
  host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:Boolean(frontDeskNextRow(entry)?.canManage)}).catch(fail));
  host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openPendingBookingForm(frontDeskEnquiries.find(e=>e.id===entry.id)).catch(fail));
@@ -663,6 +676,8 @@ function bindFrontDeskSelection(entry){
  }
  host.querySelector('[data-fd-edit-enquiry-client]')?.addEventListener('click',()=>editFrontDeskCustomer(frontDeskNextRow(entry)?.clientId||frontDeskDetails.get('enquiry:'+entry.id)?.conversation?.clientId).catch(error=>{if(host.isConnected)fail(error);else alert(error.message);}));
 
+ const noteForm=host.querySelector('[data-fd-inline-note]');
+ if(noteForm)bindFrontDeskInlineNote(noteForm,entry);
  host.querySelector('[data-fd-add-note]')?.addEventListener('click',()=>frontDeskAddContextNote(entry).catch(fail));
  host.querySelector('[data-fd-detail-retry]')?.addEventListener('click',()=>{frontDeskDetails.delete(String(entry.jobId));loadFrontDeskSelectedDetails(entry);});
  if(entry.kind==='enquiry'&&!frontDeskDetails.has('enquiry:'+entry.id))loadFrontDeskEnquiryDetails(entry);
@@ -674,15 +689,52 @@ async function loadFrontDeskEnquiryDetails(entry){
  state.loading=false;
  if(frontDeskDetails.get(key)===state&&document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)&&genericView.querySelector('.fd-selected-request')){genericView.querySelector('.fd-selected-request').outerHTML=frontDeskSelectedMarkup(entry);bindFrontDeskSelection(entry);}
 }
+function bindFrontDeskInlineNote(form,entry){
+ const input=form.elements.body,status=form.querySelector('[data-fd-note-status]');
+ input.addEventListener('keydown',event=>{
+  if(event.key!=='Enter'||event.shiftKey||event.isComposing)return;
+  event.preventDefault();
+  if(!event.repeat)form.requestSubmit();
+ });
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const body=input.value.trim(),key='enquiry:'+entry.id;
+  if(!body||frontDeskSavingNotes.has(key))return;
+  frontDeskSavingNotes.add(key);
+  input.readOnly=true;
+  status.textContent='Saving note…';
+  try{
+   const {conversation}=await json('/api/conversations/'+encodeURIComponent(entry.id)+'/messages',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({body,isInternal:true,sendingIdentity:'Workspace'})
+   });
+   const state=frontDeskDetails.get(key);
+   if(state)state.conversation=conversation;
+   if(document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)){
+    const notes=genericView.querySelector('[data-fd-enquiry-notes]');
+    if(notes){
+     notes.innerHTML=frontDeskEnquiryNotesMarkup(frontDeskEnquiryNotes(entry.id));
+     genericView.querySelector('[data-fd-view-notes]').hidden=false;
+    }
+   }
+   input.value='';
+   status.textContent='Note saved.';
+  }catch(error){
+   status.textContent=error.message||String(error);
+  }finally{
+   input.readOnly=false;
+   frontDeskSavingNotes.delete(key);
+  }
+ });
+}
 async function frontDeskAddContextNote(entry){
  const dialog=studioDialog('Add note','<form class="subject-form"><label>Internal note<textarea name="body" required maxlength="10000"></textarea></label><div role="alert"></div><button type="submit" class="primary">Save note</button></form>');
  const form=dialog.querySelector('form'),id=crypto.randomUUID();
  form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;try{
   const body=form.elements.body.value.trim();if(!body)throw Error('Enter a note.');
-  if(entry.kind==='enquiry')await json('/api/conversations/'+encodeURIComponent(entry.id)+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body,isInternal:true,sendingIdentity:'Workspace'})});
-  else await json('/api/jobs/'+encodeURIComponent(entry.jobId)+'/notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,body})});
+  await json('/api/jobs/'+encodeURIComponent(entry.jobId)+'/notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,body})});
   dialog.close();
-  if(entry.kind==='enquiry')await loadFrontDeskEnquiryDetails(entry);else await loadFrontDeskSelectedDetails(entry);
+  await loadFrontDeskSelectedDetails(entry);
  }catch(error){studioReportError(form.querySelector('[role=alert]'),error);button.disabled=false;}};
 }
 async function loadFrontDeskSelectedDetails(entry){
