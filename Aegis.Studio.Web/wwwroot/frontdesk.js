@@ -373,7 +373,7 @@ function renderFrontDesk(selectionOnly=false){
 }
 function frontDeskPanelFact(label,value){return '<div><dt>'+esc(label)+'</dt><dd>'+value+'</dd></div>';}
 function frontDeskPanelDate(value){if(!value)return 'Not assigned';const date=new Date(String(value).length===10?value+'T12:00:00-05:00':value);return Number.isFinite(+date)?esc(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Jamaica',day:'numeric',month:'short',year:'numeric'}).format(date)):'Not assigned';}
-const frontDeskDismissButton='<button type="button" class="action" data-fd-dismiss-message>Dismiss from Front Desk</button>';
+const frontDeskDismissButton='<button type="button" class="action" data-fd-dismiss-message>Dismiss Message</button>';
 function frontDeskSelectedMarkup(entry){
  if(entry.systemMessage){
   const message=entry.systemMessage,c=message.classification;
