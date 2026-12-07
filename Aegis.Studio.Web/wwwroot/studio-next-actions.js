@@ -115,29 +115,26 @@
      <h3>${esc(conversation.subject)}</h3>
      <p>${esc(contact||'Contact not supplied')}</p>
     </header>
-    <div class="studio-enquiry-layout">
-     <section class="studio-enquiry-thread" aria-label="Messages and reply">
-      <details class="studio-enquiry-disclosure" ${focusReply&&canReply?'':'open'}>
-       <summary>Message history <small>${messages.length}</small></summary>
-       <div class="studio-enquiry-history" role="region" aria-label="Message history" tabindex="0">${messages.map(message=>{
-        const timestamp=new Date(message.createdAt||message.createdAtUtc);
-        const internal=message.visibility==='Internal';
-        return `<article class="studio-enquiry-message${internal?' studio-enquiry-message-internal':''}">
-         <header><strong>${esc(message.author)}</strong>${internal?'<small>Internal note</small>':''}
-          ${Number.isFinite(+timestamp)?`<time datetime="${timestamp.toISOString()}">${esc(messageTime.format(timestamp))}</time>`:''}
-         </header>
-         ${StudioEmailBody.render({...message,channel:conversation.channel})}
-        </article>`;
-       }).join('')||'<p>No messages recorded.</p>'}</div>
-      </details>
-      ${canReply?`<div class="studio-compact-form studio-enquiry-composer">
-       <h3>Reply</h3>
-       <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="10000" placeholder="Write your reply…"></textarea></label>
-       <p role="alert"></p>
-      </div>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
-     </section>
-     <aside class="studio-enquiry-rail" aria-label="Client association"></aside>
-    </div>
+    <section class="studio-enquiry-thread" aria-label="Messages and reply">
+     <details class="studio-enquiry-disclosure" ${focusReply&&canReply?'':'open'}>
+      <summary>Message history <small>${messages.length}</small></summary>
+      <div class="studio-enquiry-history" role="region" aria-label="Message history" tabindex="0">${messages.map(message=>{
+       const timestamp=new Date(message.createdAt||message.createdAtUtc);
+       const internal=message.visibility==='Internal';
+       return `<article class="studio-enquiry-message${internal?' studio-enquiry-message-internal':''}">
+        <header><strong>${esc(message.author)}</strong>${internal?'<small>Internal note</small>':''}
+         ${Number.isFinite(+timestamp)?`<time datetime="${timestamp.toISOString()}">${esc(messageTime.format(timestamp))}</time>`:''}
+        </header>
+        ${StudioEmailBody.render({...message,channel:conversation.channel})}
+       </article>`;
+      }).join('')||'<p>No messages recorded.</p>'}</div>
+     </details>
+     ${canReply?`<div class="studio-compact-form studio-enquiry-composer">
+      <h3>Reply</h3>
+      <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="10000" placeholder="Write your reply…"></textarea></label>
+      <p role="alert"></p>
+     </div>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
+    </section>
     <footer class="studio-enquiry-footer">
      <div class="studio-enquiry-workflow-actions" role="group" aria-label="Enquiry actions">
       <button type="button" class="action studio-enquiry-button" data-enquiry-prepare>Prepare booking</button>
@@ -171,13 +168,6 @@
     host.append(associationHost);
     const association=await StudioInquiryAssociation.mount(associationHost,id,conversation,async()=>{dialog.close();changed();await openEnquiry(id);});
     if(!dialog.isConnected)return dialog;
-    const history=association?.querySelector('details');
-    if(history){
-     history.classList.add('studio-enquiry-disclosure','studio-enquiry-association-history');
-     const entries=history.querySelector('.inquiry-association-history');
-     entries.tabIndex=0;
-     host.querySelector('.studio-enquiry-rail').append(history);
-    }
     const actions=association?.querySelector('.inquiry-association-actions');
     if(actions){
      actions.querySelectorAll('button').forEach(button=>button.classList.add('studio-enquiry-button'));

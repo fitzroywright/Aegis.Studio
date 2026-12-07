@@ -56,7 +56,7 @@ test('enquiry popup keeps a failed reply draft and focuses its existing composer
  const form=dialog.querySelector('.studio-enquiry-reply');form.elements.body.value='Your reply draft';await form.onsubmit({preventDefault(){}});assert.equal(form.elements.body.value,'Your reply draft');assert.match(form.textContent,/Delivery failed/);
  assert.equal(w.document.querySelectorAll('dialog').length,1);
 });
-test('Open Conversation keeps Association History and footer actions without the Enquiry Details panel',async t=>{
+test('Open Conversation keeps footer actions and opens Association History in the Client association dialog',async t=>{
  const {w,set}=setup(t);
  set(row({kind:'enquiry',entityId:'c',jobId:null,canAttach:true}));
  w.eval(read('inquiry-association.js'));
@@ -84,13 +84,14 @@ test('Open Conversation keeps Association History and footer actions without the
  const footer=dialog.querySelector('footer');
  assert.ok(footer.querySelector('[data-enquiry-prepare]'));
  assert.ok(footer.querySelector('[type=submit]'));
- const history=dialog.querySelector('.studio-enquiry-rail > .studio-enquiry-association-history');
- assert.equal(history.open,false);
- assert.match(history.textContent,/Assigned client.*Lisa.*School/s);
+ assert.doesNotMatch(dialog.textContent,/Association history|Assigned client/);
  const addContact=footer.querySelector('[data-contact]');
  assert.equal(addContact.type,'button');
  addContact.click();
  assert.equal(w.document.querySelectorAll('dialog')[1].querySelector('h2').textContent,'Add alternate contact');
+ set(row({kind:'enquiry',entityId:'c',jobId:null,action:{key:'association',route:'association',title:'Client association'}}));
+ const association=await w.StudioNextActions.activate(row({kind:'enquiry',entityId:'c'}));
+ assert.match(association.querySelector('details').textContent,/Association history.*Assigned client.*Lisa.*School/s);
 });
 test('conversation split Send preserves the selected mode and keeps note attachments internal',async t=>{
  const {w,set}=setup(t);
