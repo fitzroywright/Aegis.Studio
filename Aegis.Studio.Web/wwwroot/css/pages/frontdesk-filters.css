@@ -229,7 +229,7 @@
 .fd-enquiry-contact-topline{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px}
 .fd-context-panel .fd-enquiry-contact-topline h2{min-width:0;margin:0;overflow-wrap:anywhere}
 .fd-enquiry-contact-topline>.fd-context-actions{margin-inline-start:auto}
-.fd-context-panel .fd-context-section:not([hidden]){display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--fd-border);min-width:0}
+.fd-context-panel .fd-context-section:where(:not([hidden])){display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--fd-border);min-width:0}
 .fd-context-panel h3{font-size:14px;margin:0;color:var(--fd-ink)}
 .fd-context-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .fd-client-galleries :is([data-fd-gallery-list],[data-fd-gallery-status],[data-fd-view-galleries]){font-size:.8rem}
@@ -263,17 +263,16 @@
 .fd-context-panel [data-fd-message-files] a{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
 .fd-context-panel [data-fd-message-files] svg{flex:none}
 .fd-context-panel button:disabled{opacity:.45}
-.fd-unified-work .fd-enquiry-panel{overflow:clip}
 .fd-enquiry-panel > :not(.fd-enquiry-reading){flex:none}
 .fd-context-panel > [data-fd-selection-error]:empty{display:none}
 .fd-enquiry-panel > .fd-client-galleries{max-height:min(24%,160px);overflow:auto;overscroll-behavior:contain}
-.fd-enquiry-panel .fd-enquiry-reading{flex:1 1 0;min-height:0;display:grid;grid-template-rows:minmax(0,1.2fr) minmax(0,1.3fr);gap:10px}
+.fd-enquiry-panel .fd-enquiry-reading{flex:1 1 0;min-height:min-content;display:grid;grid-template-rows:auto minmax(126px,1fr);gap:10px}
 .fd-reading-group{display:grid;grid-template-rows:auto minmax(0,1fr);gap:4px;min-width:0;min-height:0}
-.fd-message-section:has(>.fd-message-actions){grid-template-rows:auto minmax(0,1fr) auto}
+.fd-message-section{grid-template-rows:auto auto;flex:none}
 .fd-context-scroll{overflow:auto;overscroll-behavior:contain;padding:7px 9px;min-width:0;min-height:0;border:1px solid var(--fd-border);border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 95%,#dbe3ef);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.fd-message-box{box-sizing:border-box;block-size:clamp(96px,16dvh,144px)}
 :is(.fd-context-scroll,[data-fd-saved-notes]):focus-visible{outline:2px solid var(--fd-gold);outline-offset:-2px}
 .fd-context-scroll p{margin:0;white-space:pre-wrap}
-.fd-system-panel .fd-message-section{flex:1 0 210px}
 .fd-appointment-tabs{display:grid;gap:8px;min-width:0}
 .fd-appointment-tablist{display:flex;flex-wrap:wrap;gap:4px;align-items:stretch;border-bottom:1px solid var(--fd-border);font-size:12px;line-height:1.25}
 .fd-appointment-tablist>button{min-height:var(--studio-compact-button-height);margin-bottom:-1px;padding:5px 10px;border:1px solid var(--fd-border);border-radius:4px 4px 0 0;background:var(--theme-surface-2,var(--fd-surface));overflow-wrap:anywhere}
@@ -295,7 +294,7 @@
 .fd-note-box .fd-note-item+.fd-note-item{padding-top:7px;margin-top:7px;border-top:1px solid #deca77}
 .fd-note-author{display:inline-block;margin-bottom:3px;padding:1px 6px;border-radius:999px;background:#efdf98;color:#493804;font-size:11px;font-weight:600;overflow-wrap:anywhere}
 @media(max-width:900px){.fd-enquiry-panel .fd-enquiry-reading{flex:none;height:clamp(270px,50dvh,440px)}}
-@media(min-width:901px) and (max-height:560px){.fd-unified-work .fd-service-desk:has(.fd-enquiry-panel){overflow-y:auto;grid-auto-rows:minmax(680px,1fr)}}
+@media(min-width:901px){.fd-enquiry-panel{overscroll-behavior:contain}}
 @container(max-width:320px){.fd-context-facts{grid-template-columns:1fr}}
 
 /* Compact three-column appointment overview below the job title and status. */
