@@ -76,7 +76,9 @@ test('Open Conversation groups message history and reply alongside enquiry detai
  assert.equal(thread.querySelector('details').open,true);
  assert.match(thread.querySelector('.studio-enquiry-message-internal').textContent,/Internal note.*Check photographer availability/s);
  assert.ok(thread.querySelector('form [name=files]'));
- assert.ok(dialog.querySelector('.studio-enquiry-layout > details [data-enquiry-prepare]'));
+ const details=dialog.querySelector('.studio-enquiry-layout > details');
+ assert.equal(details.open,false);
+ assert.ok(details.querySelector('[data-enquiry-prepare]'));
  assert.match(dialog.querySelector('.studio-enquiry-details').textContent,/After this: Assign photographer/);
 });
 test('an enquiry converted by another user opens its linked job without offering another booking',async t=>{

@@ -137,7 +137,7 @@
        </div>
       </form>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
      </section>
-     <details class="studio-enquiry-disclosure" ${focusReply?'':'open'}>
+     <details class="studio-enquiry-disclosure">
       <summary>Enquiry details</summary>
       <div class="studio-enquiry-details">
        <dl><dt>Channel</dt><dd>${esc(conversation.channel||'Not recorded')}</dd></dl>
