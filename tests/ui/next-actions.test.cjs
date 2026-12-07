@@ -59,6 +59,7 @@ test('enquiry popup keeps a failed reply draft and focuses its existing composer
 test('Open Conversation groups message history and reply alongside enquiry details',async t=>{
  const {w,set}=setup(t);
  set(row({kind:'enquiry',entityId:'c',jobId:null,canAttach:true}));
+ w.eval(read('inquiry-association.js'));
  const api=w.json;
  w.json=async(url,options)=>{
   if(url==='/api/conversations/c')return {id:'c',subject:'Graduation portraits',contactName:'School',
@@ -67,6 +68,8 @@ test('Open Conversation groups message history and reply alongside enquiry detai
     {author:'Lisa',visibility:'Internal',body:'Check photographer availability',createdAt:'2026-10-30T15:00:00Z'}
    ]};
   if(url.endsWith('/sending-identities'))return {identities:[{type:'Workspace',label:'Graduations'}]};
+  if(url.endsWith('/association'))return {clientId:'client',clientName:'School',reference:'G-100',canEdit:true,canCreateJob:true,
+   history:[{action:'Assigned client',actor:'Lisa',at:'2026-10-30T15:00:00Z',previous:'Unassigned',next:'School'}]};
   return api(url,options);
  };
  const dialog=await w.StudioNextActions.openEnquiry('c');
@@ -75,10 +78,20 @@ test('Open Conversation groups message history and reply alongside enquiry detai
  const thread=dialog.querySelector('.studio-enquiry-thread');
  assert.equal(thread.querySelector('details').open,true);
  assert.match(thread.querySelector('.studio-enquiry-message-internal').textContent,/Internal note.*Check photographer availability/s);
- assert.ok(thread.querySelector('form [name=files]'));
- const details=dialog.querySelector('.studio-enquiry-layout > details');
+ assert.ok(thread.querySelector('textarea'));
+ const details=dialog.querySelector('[data-enquiry-details]');
  assert.equal(details.open,false);
- assert.ok(details.querySelector('[data-enquiry-prepare]'));
+ assert.ok(dialog.querySelector('footer [name=files]'));
+ const footer=dialog.querySelector('footer');
+ assert.ok(footer.querySelector('[data-enquiry-prepare]'));
+ assert.ok(footer.querySelector('[type=submit]'));
+ const history=dialog.querySelector('.studio-enquiry-rail > .studio-enquiry-association-history');
+ assert.equal(history.open,false);
+ assert.match(history.textContent,/Assigned client.*Lisa.*School/s);
+ const addContact=footer.querySelector('[data-contact]');
+ assert.equal(addContact.type,'button');
+ addContact.click();
+ assert.equal(w.document.querySelectorAll('dialog')[1].querySelector('h2').textContent,'Add alternate contact');
  assert.match(dialog.querySelector('.studio-enquiry-details').textContent,/After this: Assign photographer/);
 });
 test('conversation split Send preserves the selected mode and keeps note attachments internal',async t=>{
@@ -117,7 +130,7 @@ test('conversation split Send preserves the selected mode and keeps note attachm
  choose('');
  await form.onsubmit({preventDefault(){}});
  assert.equal(writes.length,2);
- assert.match(form.querySelector('[role=alert]').textContent,/different visibility/);
+ assert.match(form.querySelector('.studio-enquiry-composer [role=alert]').textContent,/different visibility/);
  choose('Internal');
  await form.onsubmit({preventDefault(){}});
  assert.deepEqual(uploads,['/api/conversations/c/attachments?visibility=Internal']);

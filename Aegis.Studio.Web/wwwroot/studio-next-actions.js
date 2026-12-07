@@ -95,7 +95,6 @@
  async function openEnquiry(id,{focusReply=false}={}){
   const dialog=studioDialog(focusReply?'Reply to client':'Conversation','<section class="studio-enquiry"><p role="status">Loading enquiry…</p></section>',{size:'form'});
   dialog.classList.add('studio-enquiry-dialog');
-  if(focusReply)dialog.classList.add('studio-enquiry-reply-mode');
   const host=dialog.querySelector('.studio-enquiry');
   try{
    const [conversation,row,identities]=await Promise.all([json('/api/conversations/'+id),get('enquiry',id),json('/api/conversations/'+id+'/sending-identities')]);
@@ -108,8 +107,10 @@
    const workspaceSender=senders.find(identity=>identity.type==='Workspace');
    const selfSender=senders.find(identity=>identity.type==='Self');
    const contact=[conversation.contactName,conversation.contactAddress].filter(Boolean).join(' · ');
+   const contentTag=canReply?'form':'div';
    const messageTime=new Intl.DateTimeFormat('en-JM',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Jamaica'});
    host.innerHTML=`
+    <${contentTag} class="studio-enquiry-content${canReply?' studio-enquiry-reply':''}"${canReply?' aria-label="Message composer"':''}>
     <header class="studio-enquiry-recipient">
      <h3>${esc(conversation.subject)}</h3>
      <p>${esc(contact||'Contact not supplied')}</p>
@@ -129,11 +130,28 @@
         </article>`;
        }).join('')||'<p>No messages recorded.</p>'}</div>
       </details>
-      ${canReply?`<form class="studio-compact-form studio-enquiry-reply" aria-label="Message composer">
+      ${canReply?`<div class="studio-compact-form studio-enquiry-composer">
        <h3>Reply</h3>
        <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="10000" placeholder="Write your reply…"></textarea></label>
        <p role="alert"></p>
-       <div class="studio-enquiry-reply-actions">
+      </div>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
+     </section>
+     <aside class="studio-enquiry-rail" aria-label="Enquiry information">
+      <details class="studio-enquiry-disclosure" data-enquiry-details>
+       <summary>Enquiry details</summary>
+       <div class="studio-enquiry-details">
+        <dl><dt>Channel</dt><dd>${esc(conversation.channel||'Not recorded')}</dd></dl>
+        <div data-enquiry-next></div>
+        <div data-enquiry-association></div>
+       </div>
+      </details>
+     </aside>
+    </div>
+    <footer class="studio-enquiry-footer">
+     <div class="studio-enquiry-workflow-actions" role="group" aria-label="Enquiry actions">
+      <button type="button" class="action studio-enquiry-button" data-enquiry-prepare>Prepare booking</button>
+     </div>
+     ${canReply?`<div class="studio-enquiry-reply-actions">
         ${row.canAttach?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
         <div class="studio-enquiry-send" role="group" aria-label="Send message">
          <button type="submit" class="primary studio-enquiry-button"${defaultSender?` title="${esc(defaultSender.label)}"`:''}>Send</button>
@@ -147,19 +165,9 @@
           </div>
          </details>
         </div>
-       </div>
-      </form>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
-     </section>
-     <details class="studio-enquiry-disclosure">
-      <summary>Enquiry details</summary>
-      <div class="studio-enquiry-details">
-       <dl><dt>Channel</dt><dd>${esc(conversation.channel||'Not recorded')}</dd></dl>
-       <div data-enquiry-next></div>
-       <div data-enquiry-association></div>
-       <button type="button" class="action studio-enquiry-button" data-enquiry-prepare>Prepare booking</button>
-      </div>
-     </details>
-    </div>`;
+     </div>`:''}
+    </footer>
+    </${contentTag}>`;
    mount(host.querySelector('[data-enquiry-next]'),row);
    // Focusing the composer here prevents opening a second enquiry popup from its own action.
    host.querySelector('[data-next-activate]')?.addEventListener('click',event=>{if(row?.action.route==='reply'){event.stopImmediatePropagation();host.querySelector('textarea[name=body]')?.focus();}},true);
@@ -169,7 +177,22 @@
      dialog.close();
     }catch(error){studioShowError(error);}
    };
-   if(root.StudioInquiryAssociation)await StudioInquiryAssociation.mount(host.querySelector('[data-enquiry-association]'),id,conversation,async()=>{dialog.close();changed();await openEnquiry(id);});
+   if(root.StudioInquiryAssociation){
+    const association=await StudioInquiryAssociation.mount(host.querySelector('[data-enquiry-association]'),id,conversation,async()=>{dialog.close();changed();await openEnquiry(id);});
+    if(!dialog.isConnected)return dialog;
+    const history=association?.querySelector('details');
+    if(history){
+     history.classList.add('studio-enquiry-disclosure','studio-enquiry-association-history');
+     const entries=history.querySelector('.inquiry-association-history');
+     entries.tabIndex=0;
+     host.querySelector('.studio-enquiry-rail').append(history);
+    }
+    const actions=association?.querySelector('.inquiry-association-actions');
+    if(actions){
+     actions.querySelectorAll('button').forEach(button=>button.classList.add('studio-enquiry-button'));
+     host.querySelector('.studio-enquiry-workflow-actions').append(actions);
+    }
+   }
    const form=host.querySelector('form.studio-enquiry-reply');
    if(form){
     const options=form.querySelector('.studio-enquiry-send-options');
@@ -177,7 +200,7 @@
     const send=form.querySelector('button[type=submit]');
     const choices=[...options.querySelectorAll('button')];
     const uploads=new Map();
-    const alert=form.querySelector('[role=alert]');
+    const alert=form.querySelector('.studio-enquiry-composer [role=alert]');
     let mode='';
     choices.forEach(choice=>{
      choice.onclick=()=>{
