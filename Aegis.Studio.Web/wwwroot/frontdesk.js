@@ -2,6 +2,9 @@ let frontDeskJobs = [];
 const frontDeskSources=['Website','Walk-In','Phone','Email','Staff Entry'];
 let frontDeskTimeZone='America/Jamaica',frontDeskIntake=[],frontDeskReceived='any',frontDeskReceivedFrom='',frontDeskReceivedTo='',frontDeskSource='',frontDeskPage=1;
 const frontDeskPageSize=50;
+const frontDeskBusinessDayFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica'});
+const frontDeskNameOrder=new Intl.Collator(undefined,{sensitivity:'base',numeric:true});
+let frontDeskReceivedFormats,frontDeskIntakeRevision=0,frontDeskIntakeFiltered=false,frontDeskIntakeStatus='';
 let frontDeskReceivedPeriod='week',frontDeskReceivedAnchor='';
 function frontDeskReceivedDay(){return new Intl.DateTimeFormat('en-CA',{timeZone:frontDeskTimeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
 function frontDeskReceivedCalendarRange(){
@@ -32,7 +35,38 @@ function frontDeskIntakeUrl(){
  if(frontDeskSource)query.set('source',frontDeskSource);
  return '/api/frontdesk/intake?'+query;
 }
-function frontDeskIntakeFor(entry){if(entry.systemMessage)return entry.intake;return frontDeskIntake.find(item=>entry.jobId?String(item.jobId)===String(entry.jobId):String(item.conversationId)===String(entry.conversationId));}
+function frontDeskHasIntakeFilter(){
+ return !!(frontDeskSource||frontDeskReceived!=='any'&&(frontDeskReceived!=='custom'||frontDeskReceivedFrom&&frontDeskReceivedTo));
+}
+function updateFrontDeskIntakeStatus(){
+ const status=genericView.querySelector('[data-fd-intake-status]');
+ if(!status)return;
+ status.hidden=!frontDeskIntakeStatus;
+ status.querySelector('span').textContent=frontDeskIntakeStatus==='loading'?'Updating records…':
+  frontDeskIntakeStatus==='failed'?'The filter could not be applied. Showing the previous results.':'';
+ status.querySelector('button').hidden=frontDeskIntakeStatus!=='failed';
+}
+async function reloadFrontDeskIntake(){
+ const revision=++frontDeskIntakeRevision,filtered=frontDeskHasIntakeFilter(),url=frontDeskIntakeUrl();
+ const current=()=>revision===frontDeskIntakeRevision&&document.body.dataset.studioView==='frontdesk'&&!window.StudioQuotations?.isOpen();
+ frontDeskIntakeStatus='loading';
+ updateFrontDeskIntakeStatus();
+ try{
+  const intake=await json(url);
+  if(!current())return;
+  if(!Array.isArray(intake))throw Error('Unexpected intake response.');
+  frontDeskIntake=intake;
+  frontDeskIntakeFiltered=filtered;
+  frontDeskIntakeStatus='';
+  frontDeskPage=1;
+  renderFrontDesk();
+ }catch(error){
+  if(!current())return;
+  frontDeskIntakeStatus='failed';
+  updateFrontDeskIntakeStatus();
+  console.warn('[Studio Front Desk] Intake filter failed:',error.message);
+ }
+}
 function frontDeskStatusTone(status){
  const value=String(status).toLowerCase();
  if(/cancel|declin|fail|revoked|expired/.test(value))return 'cancelled';
@@ -42,9 +76,15 @@ function frontDeskStatusTone(status){
 }
 function frontDeskReceivedMarkup(value){
  const date=value?new Date(value):null;if(!date||Number.isNaN(+date))return '—';
- const label=new Intl.DateTimeFormat('en-GB',{timeZone:frontDeskTimeZone,day:'2-digit',month:'short',year:'numeric'}).format(date);
- const full=new Intl.DateTimeFormat('en-GB',{timeZone:frontDeskTimeZone,day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'long'}).format(date);
- const time=new Intl.DateTimeFormat('en-US',{timeZone:frontDeskTimeZone,hour:'2-digit',minute:'2-digit',hour12:true}).format(date).replace(/\s+/g,' ');
+ if(frontDeskReceivedFormats?.zone!==frontDeskTimeZone){
+  const timeZone=frontDeskTimeZone,day='2-digit',month='short',year='numeric';
+  frontDeskReceivedFormats={zone:timeZone,
+   label:new Intl.DateTimeFormat('en-GB',{timeZone,day,month,year}),
+   full:new Intl.DateTimeFormat('en-GB',{timeZone,day,month,year,hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'long'}),
+   time:new Intl.DateTimeFormat('en-US',{timeZone,hour:'2-digit',minute:'2-digit',hour12:true})};
+ }
+ const label=frontDeskReceivedFormats.label.format(date),full=frontDeskReceivedFormats.full.format(date);
+ const time=frontDeskReceivedFormats.time.format(date).replace(/\s+/g,' ');
  return `<time datetime="${esc(date.toISOString())}" title="${esc(full)}">${esc(label)} <span class="fd-received-time">${esc(time)}</span></time>`;
 }
 function frontDeskCompareReceived(a,b,direction){
@@ -99,7 +139,14 @@ async function showFrontDesk(options={}) {
     genericView.classList.remove('hidden');
 
     genericView.innerHTML='<p>Loading Front Desk…</p>';
-    try{const options=await json('/api/frontdesk/intake-options');frontDeskTimeZone=options.timeZone||frontDeskTimeZone;}catch(error){console.warn('[Studio Front Desk] Intake options unavailable:',error.message);}
+    ++frontDeskIntakeRevision;
+    frontDeskIntakeStatus='';
+    const intakeFiltered=frontDeskHasIntakeFilter();
+    const intakeOptions=json('/api/frontdesk/intake-options').catch(error=>{
+        console.warn('[Studio Front Desk] Intake options unavailable:',error.message);
+        return null;
+    });
+    const nextActions=window.StudioNextActions?.load().then(()=>'',error=>'Next actions could not be loaded: '+error.message);
     const dayStart=new Date(frontDeskDate+'T00:00:00-05:00');
     const sources=[
         ['/api/jobs','jobs'],
@@ -113,7 +160,10 @@ async function showFrontDesk(options={}) {
         ['/api/frontdesk/gallery-access-requests/unresolved','galleryRequests'],
         [frontDeskIntakeUrl(),'intake']
     ];
-    const results=await Promise.allSettled(sources.map(([url])=>json(url)));
+    const [results,intakeSettings,actionError]=await Promise.all([
+        Promise.allSettled(sources.map(([url])=>json(url))),intakeOptions,nextActions
+    ]);
+    if(loadRevision!==frontDeskLoadRevision||document.body.dataset.studioView!=='frontdesk')return;
     const errors=[];
     const arrays=results.map((result,index)=>{
         if(result.status==='rejected'){
@@ -126,13 +176,12 @@ async function showFrontDesk(options={}) {
         }
         return result.value;
     });
-    if(loadRevision!==frontDeskLoadRevision||document.body.dataset.studioView!=='frontdesk')return;
+    frontDeskTimeZone=intakeSettings?.timeZone||frontDeskTimeZone;
+    frontDeskIntakeFiltered=intakeFiltered;
     frontDeskReceptionAvailable=results[7].status==='fulfilled'&&Array.isArray(results[7].value);
     [frontDeskJobs,frontDeskRequests,frontDeskEnquiries,frontDeskWorkspaces,frontDeskClients,frontDeskSchedule,frontDeskInvoices,frontDeskReception,frontDeskGalleryRequests,frontDeskIntake]=arrays;
     frontDeskDetails.clear();
-    frontDeskActionError='';
-    if(window.StudioNextActions){try{await StudioNextActions.load();}catch(error){frontDeskActionError='Next actions could not be loaded: '+error.message;}}
-    if(loadRevision!==frontDeskLoadRevision||document.body.dataset.studioView!=='frontdesk')return;
+    frontDeskActionError=actionError||'';
     if(frontDeskDashboardWorkspace){
         const id=frontDeskDashboardWorkspace;
         frontDeskJobs=frontDeskJobs.filter(j=>String(j.workspaceId)===id||(j.participatingWorkspaceIds||[]).map(String).includes(id));
@@ -189,7 +238,7 @@ function openFrontDeskJob(jobId){
     return Promise.reject(new Error('Job navigation is unavailable.'));
 }
 
-let frontDeskDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica'}).format(new Date());
+let frontDeskDate=frontDeskBusinessDayFormat.format(new Date());
 let frontDeskArrivalFilter='',frontDeskAppointmentSort='received-new';
 let frontDeskReception=[],frontDeskReceptionAvailable=false,frontDeskLoadRevision=0;
 const frontDeskDetails=new Map();
@@ -203,7 +252,7 @@ const frontDeskReceptionActions={
  expected:['Arrive','Check in'],arrived:['Handover','Hand over to photographer'],
  photographer:['Start','Start photography'],photography:['Complete','Complete photography'],ready:['Depart','Record departure']
 };
-function frontDeskDateKey(value){if(!value)return '';const date=new Date(value);return Number.isNaN(+date)?'':new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica'}).format(date);}
+function frontDeskDateKey(value){if(!value)return '';const date=new Date(value);return Number.isNaN(+date)?'':frontDeskBusinessDayFormat.format(date);}
 function frontDeskLocationName(value){return ({BK:'Kings Plaza',BE:'East Queen Street'})[value]||value||'';}
 function frontDeskVisitDate(entry){return frontDeskDateKey(entry.startsAtUtc)||String(entry.date||'').slice(0,10)||frontDeskDate;}
 function frontDeskArrival(entry){
@@ -215,25 +264,46 @@ function frontDeskArrival(entry){
 }
 function frontDeskEntries(all=false){
  const knownJobs=new Map(frontDeskJobs.map(job=>[String(job.id),job]));
- const daySchedule=frontDeskSchedule.filter(s=>s.status!=='Cancelled'&&frontDeskDateKey(s.startsAtUtc)===frontDeskDate);
+ const scheduleByJob=new Map();
+ for(const slot of frontDeskSchedule){
+  if(slot.status==='Cancelled'||frontDeskDateKey(slot.startsAtUtc)!==frontDeskDate)continue;
+  const key=String(slot.jobId),slots=scheduleByJob.get(key);
+  if(slots)slots.push(slot);else scheduleByJob.set(key,[slot]);
+ }
  const bookingJobs=new Set(frontDeskRequests.filter(b=>b.jobId).map(b=>String(b.jobId)));
  const requests=frontDeskRequests.filter(b=>b&&b.status!=='Cancelled'&&!['Completed','Closed','Cancelled','Archived'].includes(knownJobs.get(String(b.jobId))?.status)).flatMap(booking=>{
-  const r=booking.request||{},job=knownJobs.get(String(booking.jobId)),schedule=daySchedule.filter(s=>String(s.jobId)===String(booking.jobId));
+  const r=booking.request||{},job=knownJobs.get(String(booking.jobId)),schedule=scheduleByJob.get(String(booking.jobId))||[];
   if(!all&&!frontDeskMetricView&&!schedule.length&&(r.eventDate||frontDeskDateKey(r.startsAtUtc))!==frontDeskDate)return [];
   return (schedule.length?schedule:[null]).map(slot=>({kind:'request',id:booking.id+(slot?':'+slot.id:''),jobId:booking.jobId,job,request:booking,name:r.clientName||job?.clientName||'Client',title:r.title||job?.title||'Booking',date:r.eventDate,startsAtUtc:slot?.startsAtUtc||r.startsAtUtc,endsAtUtc:slot?.endsAtUtc||r.endsAtUtc,location:frontDeskLocationName(slot?.location||r.location||job?.location),reference:booking.intakeReference||r.intakeReference||'',conversationId:r.conversationId}));
  });
  const jobs=frontDeskJobs.filter(job=>!bookingJobs.has(String(job.id))&&!['Cancelled','Archived','Completed','Closed'].includes(job.status)).flatMap(job=>{
-  const schedule=daySchedule.filter(s=>String(s.jobId)===String(job.id));
+  const schedule=scheduleByJob.get(String(job.id))||[];
   return (schedule.length?schedule:all||job.eventDate===frontDeskDate?[null]:[]).map(slot=>({kind:'job',id:'job:'+job.id+(slot?':'+slot.id:''),jobId:job.id,job,name:job.clientName||'Client',title:job.title,date:job.eventDate,startsAtUtc:slot?.startsAtUtc,endsAtUtc:slot?.endsAtUtc,location:frontDeskLocationName(slot?.location||job.location),reference:job.intakeReference||'',conversationId:job.conversationId}));
  });
  return [...requests,...jobs];
 }
 function frontDeskWaiting(entry){const at=frontDeskArrival(entry).state?.arrivedAtUtc;return at?'Waiting '+Math.max(0,Math.floor((Date.now()-new Date(at))/60000))+' min':'';}
-function frontDeskFilterEntries(entries,arrival=true){
- entries=entries.filter(e=>(!arrival||!frontDeskArrivalFilter||frontDeskTab!=='today'||frontDeskArrival(e).key===frontDeskArrivalFilter)&&[e.name,e.title,e.reference,e.location,e.contact,e.request?.request?.clientPhone,e.request?.request?.clientEmail,frontDeskClients.find(c=>c.id===(e.job?.clientId||e.request?.request?.clientId))?.phone].join(' ').toLowerCase().includes(frontDeskTerm.toLowerCase()));
- const intakeFilter=frontDeskSource||frontDeskReceived!=='any'&&(frontDeskReceived!=='custom'||frontDeskReceivedFrom&&frontDeskReceivedTo);
- entries=entries.map(entry=>{const intake=frontDeskIntakeFor(entry);return {...entry,receivedAtUtc:intake?.receivedAtUtc||null,source:intake?.source||entry.source||'Unknown',hasIntake:!!intake};}).filter(entry=>!intakeFilter||entry.hasIntake);
- return entries;
+function frontDeskFilterEntries(entries){
+ const term=frontDeskTerm.toLowerCase();
+ const clientsById=term?new Map(frontDeskClients.map(client=>[client.id,client])):null;
+ const intakeByJob=new Map(),intakeByConversation=new Map();
+ for(const item of frontDeskIntake){
+  const job=String(item.jobId),conversation=String(item.conversationId);
+  if(!intakeByJob.has(job))intakeByJob.set(job,item);
+  if(!intakeByConversation.has(conversation))intakeByConversation.set(conversation,item);
+ }
+ const matches=[];
+ for(const entry of entries){
+  if(frontDeskArrivalFilter&&frontDeskTab==='today'&&frontDeskArrival(entry).key!==frontDeskArrivalFilter)continue;
+  if(term){
+   const request=entry.request?.request,client=clientsById.get(entry.job?.clientId||request?.clientId);
+   const searchable=[entry.name,entry.title,entry.reference,entry.location,entry.contact,request?.clientPhone,request?.clientEmail,client?.phone];
+   if(!searchable.join(' ').toLowerCase().includes(term))continue;
+  }
+  const intake=entry.systemMessage?entry.intake:entry.jobId?intakeByJob.get(String(entry.jobId)):intakeByConversation.get(String(entry.conversationId));
+  if(!frontDeskIntakeFiltered||intake)matches.push({...entry,receivedAtUtc:intake?.receivedAtUtc||null,source:intake?.source||entry.source||'Unknown'});
+ }
+ return matches;
 }
 function frontDeskEntryType(entry){return entry.systemMessage?'System Message':entry.kind==='enquiry'?'Enquiry':entry.startsAtUtc||entry.date?'Appointment':entry.kind==='request'?'Booking':'Job';}
 function frontDeskEntryTypeLabel(entry){
@@ -261,11 +331,12 @@ function frontDeskFilterHeader(label,statuses){
  if(label==='Client / enquiry')return `<div class="sj-job-header">${frontDeskSortHeader('name',label)}<input id="frontDeskSearch" data-sj-search type="search" aria-label="Find client, phone or booking" placeholder="Search name…" autocomplete="off" value="${esc(frontDeskTerm)}"></div>`;
  return label;
 }
-function renderFrontDesk(selectionOnly=false){
+function renderFrontDesk(){
  if(window.StudioQuotations?.isOpen())return;
  if(!['all','today','enquiries','bookings','jobs','sales','system'].includes(frontDeskTab))frontDeskTab='today';
  const search=genericView.querySelector('#frontDeskSearch'),focused=search===document.activeElement,range=search?[search.selectionStart,search.selectionEnd]:null;
- const enquiries=frontDeskEnquiries.filter(e=>e&&!frontDeskRequests.some(b=>b.request?.conversationId===e.id)).map(e=>({kind:'enquiry',id:e.id,name:e.contactName||'New inquiry',title:e.subject||'Inquiry',conversationId:e.id,reference:e.intakeReference||'',contact:e.contactAddress,created:e.createdAtUtc,source:e.channel,location:frontDeskLocationName(e.location),enquiry:e}));
+ const bookedConversations=new Set(frontDeskRequests.map(booking=>booking.request?.conversationId));
+ const enquiries=frontDeskEnquiries.filter(e=>e&&!bookedConversations.has(e.id)).map(e=>({kind:'enquiry',id:e.id,name:e.contactName||'New inquiry',title:e.subject||'Inquiry',conversationId:e.id,reference:e.intakeReference||'',contact:e.contactAddress,created:e.createdAtUtc,source:e.channel,location:frontDeskLocationName(e.location),enquiry:e}));
  const appointments=frontDeskEntries(['all','bookings','jobs'].includes(frontDeskTab));
  const locationEntries=appointments;
  const systemEntries=frontDeskIntake.filter(item=>item.systemMessage&&(!frontDeskDashboardWorkspace||String(item.systemMessage.workspaceId)===frontDeskDashboardWorkspace)).map(intake=>({
@@ -285,7 +356,7 @@ function renderFrontDesk(selectionOnly=false){
  if(frontDeskGridStatus)entries=entries.filter(entry=>frontDeskGridStatusOf(entry)===frontDeskGridStatus);
  entries.sort((a,b)=>{
   const sort=frontDeskAppointmentSort;
-  const result=sort.startsWith('received-')?frontDeskCompareReceived(a,b,sort==='received-new'?-1:1):a.name.localeCompare(b.name,undefined,{sensitivity:'base',numeric:true})*(sort==='name-desc'?-1:1);
+  const result=sort.startsWith('received-')?frontDeskCompareReceived(a,b,sort==='received-new'?-1:1):frontDeskNameOrder.compare(a.name,b.name)*(sort==='name-desc'?-1:1);
   return result||String(a.id).localeCompare(String(b.id));
  });
  const total=entries.length,pages=Math.max(1,Math.ceil(total/frontDeskPageSize));frontDeskPage=Math.min(Math.max(1,frontDeskPage),pages);
@@ -294,10 +365,6 @@ function renderFrontDesk(selectionOnly=false){
  const selected=entries.find(e=>String(e.id)===String(frontDeskSelectedEntry));
  if(frontDeskBookingDisclosure!==selected?.id)frontDeskBookingDisclosure=null;
  const detail=selected?frontDeskSelectedMarkup(selected):'<section class="fd-selected-request fd-empty"><h2>'+'No matching records'+'</h2><p>Choose another date or filter.</p></section>';
- if(selectionOnly&&genericView.querySelector('.fd-selected-request')){
-  genericView.querySelectorAll('[data-fd-row-open]').forEach(row=>row.setAttribute('aria-selected',String(row.dataset.fdRowOpen===String(frontDeskSelectedEntry))));
-  genericView.querySelector('.fd-selected-request').outerHTML=detail;bindFrontDeskSelection(selected);return;
- }
  const time=value=>value?new Date(value).toLocaleTimeString([],{timeZone:'America/Jamaica',hour:'2-digit',minute:'2-digit'}):'—';
  const compact=false;
  const headers=['Client / enquiry','Type','Source','Status','Date Received','Date Due'];
@@ -309,19 +376,20 @@ function renderFrontDesk(selectionOnly=false){
   return `<tr class="fd-appointment-row studio-speedbump-row" data-fd-row-open="${esc(e.id)}" tabindex="0" aria-selected="${e.id===frontDeskSelectedEntry}">${cells.map((cell,i)=>`<td class="${headers[i]==='Type'?'fd-type':headers[i]==='Source'?'fd-source':headers[i]==='Date Received'?'fd-received':headers[i]==='Client / enquiry'?'fd-appointment-copy':''}">${cell}</td>`).join('')}</tr>`;
  }).join('');
  const heading=frontDeskTab==='all'?'Jobs and enquiries':frontDeskTab==='bookings'?'Bookings':frontDeskTab==='jobs'?'Jobs':frontDeskTab==='enquiries'?'Open inquiries':frontDeskTab==='sales'?'Sales & payments':frontDeskMetricView==='deposits'?'Deposits needed':frontDeskMetricView==='confirmation'?'Needs confirmation':frontDeskDate===frontDeskDateKey(new Date())?"Today's appointments":'Appointments';
- genericView.innerHTML=`<section class="fd-reception fd-unified-work" aria-label="Front Desk">${!frontDeskReceptionAvailable?'<p class="fd-warning" role="status">Arrival status is unavailable. Booking and customer details remain accessible.</p>':''}${frontDeskActionError?`<p class="fd-warning" role="alert">${esc(frontDeskActionError)} <button type="button" data-fd-next-retry>Retry</button></p>`:''}<div class="fd-service-desk"><section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions"><div class="fd-create-split"><button type="button" class="primary" data-fd-financial-action="NewSale">＋ New Walk-in Sale</button><button type="button" class="primary" data-fd-create-menu aria-label="More creation actions" aria-haspopup="menu" aria-expanded="false" aria-controls="fdCreateMenu">▾</button></div><div id="fdCreateMenu" popover class="fd-create-menu" role="menu" aria-label="Create at Front Desk"><button type="button" role="menuitem" tabindex="-1" data-fd-new-enquiry><span aria-hidden="true">✉</span> New Enquiry</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-booking><span aria-hidden="true">▦</span> New Booking</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-client hidden><span aria-hidden="true">♙</span> New Client</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-quote hidden><span aria-hidden="true">▤</span> New Quote</button></div><button type="button" class="action" data-fd-financial-action="TakePayment">Receive Payment</button><button type="button" class="action" data-fd-quotations hidden>Quotations</button><button type="button" class="action" data-fd-galleries>Client Galleries${frontDeskGalleryRequests.length?` (${frontDeskGalleryRequests.length})`:``}</button></div><div class="fd-grid-date-tools"><label class="fd-date" ${frontDeskTab==='today'?'':'hidden'}><span class="sr-only">Appointment date</span><span aria-hidden="true">◷ ${esc(new Date(frontDeskDate+'T12:00:00-05:00').toLocaleDateString([],{timeZone:'America/Jamaica',weekday:'long',month:'long',day:'numeric'}))}</span><input class="fd-calendar-native" type="date" data-fd-date aria-label="Appointment date" value="${esc(frontDeskDate)}"></label>${frontDeskReceivedCalendarMarkup()}</div></header><div class="fd-appointment-scroll"><table class="fd-next-table ${compact?'fd-compact-table':''}"><colgroup><col class="fd-col-client"><col class="fd-col-type"><col class="fd-col-source"><col class="fd-col-status"><col class="fd-col-received"><col class="fd-col-due"></colgroup><thead><tr>${headers.map(label=>`<th ${label==='Date Received'?`aria-sort="${frontDeskSortDirection('received')}"`:label==='Client / enquiry'?`aria-sort="${frontDeskSortDirection('name')}"`:''}>${frontDeskFilterHeader(label,statuses)}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${headers.length}">No matching records.</td></tr>`}</tbody></table></div><div class="fd-pagination" aria-label="Front Desk pages"><span>${total?((frontDeskPage-1)*frontDeskPageSize+1)+'–'+Math.min(frontDeskPage*frontDeskPageSize,total):'0'} of ${total} records</span><button type="button" data-fd-page="${frontDeskPage-1}" ${frontDeskPage<=1?'disabled':''}>Previous</button><span>Page ${frontDeskPage} of ${pages}</span><button type="button" data-fd-page="${frontDeskPage+1}" ${frontDeskPage>=pages?'disabled':''}>Next</button></div></section>${detail}</div></section>`;
+ genericView.innerHTML=`<section class="fd-reception fd-unified-work" aria-label="Front Desk">${!frontDeskReceptionAvailable?'<p class="fd-warning" role="status">Arrival status is unavailable. Booking and customer details remain accessible.</p>':''}${frontDeskActionError?`<p class="fd-warning" role="alert">${esc(frontDeskActionError)} <button type="button" data-fd-next-retry>Retry</button></p>`:''}<div class="fd-service-desk"><section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions"><div class="fd-create-split"><button type="button" class="primary" data-fd-financial-action="NewSale">＋ New Walk-in Sale</button><button type="button" class="primary" data-fd-create-menu aria-label="More creation actions" aria-haspopup="menu" aria-expanded="false" aria-controls="fdCreateMenu">▾</button></div><div id="fdCreateMenu" popover class="fd-create-menu" role="menu" aria-label="Create at Front Desk"><button type="button" role="menuitem" tabindex="-1" data-fd-new-enquiry><span aria-hidden="true">✉</span> New Enquiry</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-booking><span aria-hidden="true">▦</span> New Booking</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-client hidden><span aria-hidden="true">♙</span> New Client</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-quote hidden><span aria-hidden="true">▤</span> New Quote</button></div><button type="button" class="action" data-fd-financial-action="TakePayment">Receive Payment</button><button type="button" class="action" data-fd-quotations hidden>Quotations</button><button type="button" class="action" data-fd-galleries>Client Galleries${frontDeskGalleryRequests.length?` (${frontDeskGalleryRequests.length})`:``}</button></div><div class="fd-grid-date-tools"><label class="fd-date" ${frontDeskTab==='today'?'':'hidden'}><span class="sr-only">Appointment date</span><span aria-hidden="true">◷ ${esc(new Date(frontDeskDate+'T12:00:00-05:00').toLocaleDateString([],{timeZone:'America/Jamaica',weekday:'long',month:'long',day:'numeric'}))}</span><input class="fd-calendar-native" type="date" data-fd-date aria-label="Appointment date" value="${esc(frontDeskDate)}"></label>${frontDeskReceivedCalendarMarkup()}</div></header><div class="fd-warning" data-fd-intake-status role="status" hidden><span></span> <button type="button" class="action" hidden>Retry</button></div><div class="fd-appointment-scroll"><table class="fd-next-table ${compact?'fd-compact-table':''}"><colgroup><col class="fd-col-client"><col class="fd-col-type"><col class="fd-col-source"><col class="fd-col-status"><col class="fd-col-received"><col class="fd-col-due"></colgroup><thead><tr>${headers.map(label=>`<th ${label==='Date Received'?`aria-sort="${frontDeskSortDirection('received')}"`:label==='Client / enquiry'?`aria-sort="${frontDeskSortDirection('name')}"`:''}>${frontDeskFilterHeader(label,statuses)}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${headers.length}">No matching records.</td></tr>`}</tbody></table></div><div class="fd-pagination" aria-label="Front Desk pages"><span>${total?((frontDeskPage-1)*frontDeskPageSize+1)+'–'+Math.min(frontDeskPage*frontDeskPageSize,total):'0'} of ${total} records</span><button type="button" data-fd-page="${frontDeskPage-1}" ${frontDeskPage<=1?'disabled':''}>Previous</button><span>Page ${frontDeskPage} of ${pages}</span><button type="button" data-fd-page="${frontDeskPage+1}" ${frontDeskPage>=pages?'disabled':''}>Next</button></div></section>${detail}</div></section>`;
  if(search){genericView.querySelector('#frontDeskSearch').replaceWith(search);if(focused){search.focus({preventScroll:true});if(range[0]!==null)search.setSelectionRange(...range);}}
  genericView.querySelector('#frontDeskSearch').oninput=e=>{frontDeskTerm=e.target.value;frontDeskPage=1;renderFrontDesk();};
  genericView.querySelector('[data-fd-next-retry]')?.addEventListener('click',()=>showFrontDesk({workspaceId:frontDeskDashboardWorkspace}));
  genericView.querySelector('[data-fd-date]').onchange=e=>{if(!e.target.value)return;frontDeskDate=e.target.value;frontDeskSelectedEntry='';frontDeskDetails.clear();showFrontDesk({workspaceId:frontDeskDashboardWorkspace}).catch(error=>alert(error.message));};
- const reloadIntake=()=>{frontDeskPage=1;showFrontDesk({workspaceId:frontDeskDashboardWorkspace}).catch(error=>alert(error.message));};
- genericView.querySelectorAll('[data-fd-received-period]').forEach(button=>button.onclick=()=>{frontDeskReceivedPeriod=button.dataset.fdReceivedPeriod;frontDeskApplyReceivedCalendar();reloadIntake();});
- genericView.querySelectorAll('[data-fd-received-step]').forEach(button=>button.onclick=()=>{frontDeskStepReceived(Number(button.dataset.fdReceivedStep));reloadIntake();});
- genericView.querySelector('[data-fd-received-current]').onclick=()=>{if(frontDeskReceived==='any'){frontDeskReceivedAnchor=frontDeskReceivedDay();frontDeskApplyReceivedCalendar();}else{frontDeskReceived='any';frontDeskReceivedFrom='';frontDeskReceivedTo='';}reloadIntake();};
- genericView.querySelector('[data-fd-received-anchor]').onchange=e=>{if(!e.target.value)return;frontDeskReceivedAnchor=e.target.value;frontDeskApplyReceivedCalendar();reloadIntake();};
+ updateFrontDeskIntakeStatus();
+ genericView.querySelector('[data-fd-intake-status] button').onclick=reloadFrontDeskIntake;
+ genericView.querySelectorAll('[data-fd-received-period]').forEach(button=>button.onclick=()=>{frontDeskReceivedPeriod=button.dataset.fdReceivedPeriod;frontDeskApplyReceivedCalendar();void reloadFrontDeskIntake();});
+ genericView.querySelectorAll('[data-fd-received-step]').forEach(button=>button.onclick=()=>{frontDeskStepReceived(Number(button.dataset.fdReceivedStep));void reloadFrontDeskIntake();});
+ genericView.querySelector('[data-fd-received-current]').onclick=()=>{if(frontDeskReceived==='any'){frontDeskReceivedAnchor=frontDeskReceivedDay();frontDeskApplyReceivedCalendar();}else{frontDeskReceived='any';frontDeskReceivedFrom='';frontDeskReceivedTo='';}void reloadFrontDeskIntake();};
+ genericView.querySelector('[data-fd-received-anchor]').onchange=e=>{if(!e.target.value)return;frontDeskReceivedAnchor=e.target.value;frontDeskApplyReceivedCalendar();void reloadFrontDeskIntake();};
  genericView.querySelector('[data-fd-received-picker]').onclick=()=>{const input=genericView.querySelector('[data-fd-received-anchor]');if(typeof input.showPicker==='function')input.showPicker();else input.click();};
 
- genericView.querySelector('[data-fd-source]')?.addEventListener('change',e=>{frontDeskSource=e.target.value;reloadIntake();});
+ genericView.querySelector('[data-fd-source]')?.addEventListener('change',e=>{frontDeskSource=e.target.value;void reloadFrontDeskIntake();});
  genericView.querySelector('[data-fd-reception-status]')?.addEventListener('change',e=>{frontDeskArrivalFilter=e.target.value;frontDeskPage=1;renderFrontDesk();});
  genericView.querySelectorAll('[data-fd-page]').forEach(button=>button.onclick=()=>{frontDeskPage=Number(button.dataset.fdPage);renderFrontDesk();});
  genericView.querySelectorAll('[data-fd-sort]').forEach(button=>button.onclick=()=>{
@@ -376,9 +444,16 @@ function renderFrontDesk(selectionOnly=false){
 
  genericView.querySelector('[data-fd-status]').onchange=e=>{frontDeskGridStatus=e.target.value;frontDeskPage=1;renderFrontDesk();};
  genericView.querySelector('[data-fd-type]').onchange=e=>{frontDeskPage=1;frontDeskTab=e.target.value;frontDeskMetricView='';frontDeskArrivalFilter='';renderFrontDesk();};
- genericView.querySelectorAll('[data-fd-row-open]').forEach(row=>{const entry=entries.find(e=>String(e.id)===row.dataset.fdRowOpen);const open=()=>{frontDeskBookingDisclosure=null;frontDeskSelectedEntry=row.dataset.fdRowOpen;renderFrontDesk(true);};row.onclick=event=>{if(!event.target.closest('button'))open();};row.onkeydown=event=>{if(event.target===row&&['Enter',' '].includes(event.key)){event.preventDefault();open();}};row.ondblclick=()=>{if(entry?.jobId)openFrontDeskJob(entry.jobId).catch(error=>alert(error.message));else if(entry?.kind==='enquiry'&&window.StudioNextActions)StudioNextActions.openEnquiry(entry.id).catch(error=>alert(error.message));};});
+ genericView.querySelectorAll('[data-fd-row-open]').forEach(row=>{const entry=entries.find(e=>String(e.id)===row.dataset.fdRowOpen);const open=()=>selectFrontDeskRow(entry);row.onclick=event=>{if(!event.target.closest('button'))open();};row.onkeydown=event=>{if(event.target===row&&['Enter',' '].includes(event.key)){event.preventDefault();open();}};row.ondblclick=()=>{if(entry?.jobId)openFrontDeskJob(entry.jobId).catch(error=>alert(error.message));else if(entry?.kind==='enquiry'&&window.StudioNextActions)StudioNextActions.openEnquiry(entry.id).catch(error=>alert(error.message));};});
  const count=document.getElementById('studioFooterRate');if(count)count.textContent=total+' '+heading;
  bindFrontDeskJobClickDelegation();bindFrontDeskSelection(selected);
+}
+function selectFrontDeskRow(entry){
+ frontDeskBookingDisclosure=null;
+ frontDeskSelectedEntry=entry.id;
+ genericView.querySelectorAll('[data-fd-row-open]').forEach(row=>row.setAttribute('aria-selected',String(row.dataset.fdRowOpen===String(entry.id))));
+ genericView.querySelector('.fd-selected-request').outerHTML=frontDeskSelectedMarkup(entry);
+ bindFrontDeskSelection(entry);
 }
 function frontDeskPanelFact(label,value){return '<div><dt>'+esc(label)+'</dt><dd>'+value+'</dd></div>';}
 function frontDeskAppointmentDateMarkup(dateValue,startsAtUtc){
@@ -474,7 +549,7 @@ function frontDeskAppointmentTabs(entry,panels){
   ${panels.map(([key,,content])=>`<section class="fd-appointment-tabpanel" id="fd-panel-${key}" role="tabpanel" aria-labelledby="fd-tab-${key}" tabindex="0" ${key===active?'':'hidden'}>${content}</section>`).join('')}
  </section>`;
 }
-function bindFrontDeskAppointmentTabs(host,entry){
+function bindFrontDeskAppointmentTabs(host,entry,loadGalleries){
  const tabs=[...host.querySelectorAll('[data-fd-appointment-tab]')];
  const activate=tab=>{
   frontDeskAppointmentTab={entryId:entry.id,key:tab.dataset.fdAppointmentTab};
@@ -484,6 +559,7 @@ function bindFrontDeskAppointmentTabs(host,entry){
    candidate.tabIndex=selected?0:-1;
    host.querySelector('#'+candidate.getAttribute('aria-controls')).hidden=!selected;
   }
+  if(tab.dataset.fdAppointmentTab==='galleries')loadGalleries();
  };
  tabs.forEach((tab,index)=>{
   tab.addEventListener('click',()=>activate(tab));
@@ -745,8 +821,14 @@ function bindFrontDeskSelection(entry){
   });
  }
  const galleries=host.querySelector('[data-fd-client-galleries]');
- if(galleries)bindFrontDeskClientGalleries(galleries,galleries.dataset.fdClientGalleries);
- bindFrontDeskAppointmentTabs(host,entry);
+ let galleriesMounted=false;
+ const loadGalleries=()=>{
+  if(!galleries||galleriesMounted)return;
+  galleriesMounted=true;
+  bindFrontDeskClientGalleries(galleries,galleries.dataset.fdClientGalleries);
+ };
+ if(!galleries?.closest('[role="tabpanel"][hidden]'))loadGalleries();
+ bindFrontDeskAppointmentTabs(host,entry,loadGalleries);
  bindFrontDeskBookingDetails(host,entry);
  const files=host.querySelector('[data-fd-message-files]');
  if(files)void bindFrontDeskMessageFiles(files,entry);

@@ -23,6 +23,10 @@ test('client sidebar polls gallery status, shows all accessible jobs, and separa
  await render();
  w.document.querySelector('[data-fd-row-open="booking-expected"]').click();
  await settle();
+ assert.equal(fixture.calls.some(call=>call.url.endsWith('/galleries')),false);
+ w.document.querySelector('[data-fd-appointment-tab="galleries"]').click();
+ await settle();
+ assert.equal(fixture.calls.filter(call=>call.url.endsWith('/galleries')).length,1);
  const sidebar=()=>w.document.querySelector('.fd-selected-request .fd-client-galleries');
  assert.match(sidebar().textContent,/Portrait collection.*Preparing.*Earlier portrait session.*5 photographs/s);
  assert.equal(sidebar().querySelector('[data-gallery-action]'),null);

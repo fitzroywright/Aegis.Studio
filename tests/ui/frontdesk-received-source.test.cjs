@@ -62,3 +62,68 @@ test('Bookings and Jobs filters retain dated records of the requested kind',asyn
  change(w,'[data-fd-type]','jobs');
  assert.deepEqual([...w.document.querySelectorAll('[data-fd-row-open]')].map(row=>row.dataset.fdRowOpen),['job:ready']);
 });
+
+test('changing intake filters leaves the grid available and ignores responses from older selections',async t=>{
+ const {w,fixture,render,settle}=setup(t);
+ intake(fixture);
+ await render();
+ await settle();
+ change(w,'[data-fd-type]','all');
+ let finishWebsite;
+ fixture.custom=url=>{
+  if(url.includes('source=Website'))return new Promise(resolve=>{finishWebsite=resolve;});
+ };
+ fixture.calls.length=0;
+ const grid=()=>w.document.querySelector('.fd-appointment-scroll');
+ const originalGrid=grid();
+ change(w,'[data-fd-source]','Website');
+ assert.equal(grid(),originalGrid);
+ assert.match(w.document.querySelector('[data-fd-intake-status]').textContent,/Updating records/);
+ change(w,'[data-fd-source]','Phone');
+ await settle();
+ assert.deepEqual([...grid().querySelectorAll('[data-fd-row-open]')].map(row=>row.dataset.fdRowOpen),['booking-photographer']);
+ finishWebsite([fixture.intake[0]]);
+ await settle();
+ assert.deepEqual([...grid().querySelectorAll('[data-fd-row-open]')].map(row=>row.dataset.fdRowOpen),['booking-photographer']);
+ assert.equal(w.document.querySelector('[data-fd-source]').value,'Phone');
+ const gridRequests=fixture.calls.map(call=>call.url)
+  .filter(url=>!url.startsWith('/api/jobs/')&&url!=='/api/finance/permissions');
+ assert.deepEqual(gridRequests,['/api/frontdesk/intake?received=any&source=Website','/api/frontdesk/intake?received=any&source=Phone']);
+});
+
+test('the initial grid, intake options, and next actions start loading together',async t=>{
+ const {w,fixture,render,settle}=setup(t);
+ let finishOptions,finishActions;
+ fixture.custom=url=>{
+  if(url==='/api/frontdesk/intake-options')return new Promise(resolve=>{finishOptions=resolve;});
+ };
+ w.StudioNextActions={load:()=>new Promise(resolve=>{finishActions=resolve;}),peek:()=>null,due:()=>null,mount:()=>{}};
+ const loading=render();
+ await settle();
+ assert.equal(typeof finishOptions,'function');
+ assert.equal(typeof finishActions,'function');
+ assert.ok(fixture.calls.some(call=>call.url==='/api/jobs'));
+ finishOptions({timeZone:'America/Jamaica'});
+ finishActions();
+ await loading;
+ assert.equal(w.document.querySelectorAll('[data-fd-row-open]').length,4);
+});
+
+test('a failed intake filter preserves the displayed records and can be retried',async t=>{
+ const {w,fixture,render,settle}=setup(t);
+ intake(fixture);
+ await render();
+ fixture.custom=url=>{
+  if(url.includes('source=Phone'))throw Error('Intake unavailable');
+ };
+ change(w,'[data-fd-source]','Phone');
+ await settle();
+ const status=w.document.querySelector('[data-fd-intake-status]');
+ assert.match(status.textContent,/Showing the previous results/);
+ assert.equal(w.document.querySelectorAll('[data-fd-row-open]').length,4);
+ fixture.custom=null;
+ status.querySelector('button').click();
+ await settle();
+ assert.equal(w.document.querySelector('[data-fd-intake-status]').hidden,true);
+ assert.deepEqual([...w.document.querySelectorAll('[data-fd-row-open]')].map(row=>row.dataset.fdRowOpen),['booking-photographer']);
+});
