@@ -87,7 +87,7 @@
 .fd-status-confirmed{background:var(--theme-success-surface,#e9f4df);color:var(--theme-success,#35641e)}
 .fd-status-progress{background:var(--theme-info-surface,#e6efff);color:var(--theme-info,#245d9b)}
 .fd-status-cancelled{background:var(--theme-danger-surface,#fbe8e5);color:var(--theme-danger,#983b33)}
-@media(max-width:1100px){.fd-next-table td{padding:10px 8px}.fd-appointment-copy strong{font-size:12px}.fd-arrival-pill{font-size:9px;padding:4px 6px}.fd-customer-heading h2{font-size:17px}}
+@media(max-width:1100px){.fd-next-table td{padding:10px 8px}.fd-front-desk .fd-next-table th{padding-inline:8px}.fd-appointment-copy strong{font-size:12px}.fd-arrival-pill{font-size:9px;padding:4px 6px}.fd-customer-heading h2{font-size:17px}}
 @media(max-width:760px){.fd-reception{overflow:auto}.fd-work-tabs{padding-inline:12px;gap:12px}.fd-service-desk{flex:none}.fd-appointment-list{border-right:0}}
 
 /* Keep the quotation dates, amounts and status readable in the split view. */
@@ -102,8 +102,8 @@
 .studio-quotation-pdf { width: 100%; height: min(68vh, 760px); border: 1px solid var(--fd-border); }
 
 /* Unified reception grid: keep customer details visible with every filter. */
-.fd-unified-work .fd-next-table{min-width:var(--fd-grid-min-width,933px)}
-.fd-front-desk{--fd-grid-min-width:640px;--fd-toolbar-wrap:wrap}
+.fd-unified-work .fd-next-table{min-width:933px}
+.fd-front-desk{--fd-toolbar-wrap:wrap}
 .fd-register-settings{flex:1}
 .fd-register-settings .fd-appointment-scroll{flex:none;margin:0}
 .fd-register-settings .fd-next-table{min-width:560px}
@@ -119,22 +119,16 @@
 .fd-next-table th .fd-sort-header:focus-visible{outline:2px solid #ffbc6d;outline-offset:2px;border-radius:2px}
 .fd-next-table th .fd-sort-header span{font-size:12px;opacity:.85}
 
-/* Keep categorical columns narrow; client details take remaining space. */
-.fd-unified-work .fd-col-type{width:clamp(76px,10%,88px)}
-.fd-unified-work .fd-col-source{width:clamp(80px,11%,98px)}
-.fd-unified-work .fd-col-status{width:clamp(114px,20%,220px)}
-.fd-unified-work .fd-col-received{width:clamp(158px,18%,168px)}
-.fd-unified-work .fd-col-client{width:auto}
-.fd-unified-work .fd-next-table :is(th,td):is(:nth-child(2),:nth-child(3),:nth-child(4)){padding-inline:5px}
-.fd-unified-work .fd-next-table td:is(:nth-child(2),:nth-child(3),:nth-child(4)){white-space:normal;overflow-wrap:anywhere;font-size:11px}
-.fd-unified-work .fd-next-table th :is(.sj-column-filter,.sj-column-filter select){width:100%;min-width:0;max-width:100%}
-.fd-unified-work .fd-status-pill{max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:10px;padding:3px 6px;box-sizing:border-box}
-
+/* Let the visible values size each column and give the client column the remaining width. */
+.fd-front-desk .fd-next-table{table-layout:auto;min-width:0}
+.fd-front-desk .fd-value-columns{width:1px}
+.fd-front-desk .fd-next-table :is(th,td):is(:nth-child(2),:nth-child(3),:nth-child(4)){padding-inline:5px}
+.fd-front-desk .fd-next-table td:not(:first-child){white-space:nowrap;font-size:11px}
+.fd-front-desk .fd-next-table td .fd-status-pill{white-space:nowrap}
+.fd-front-desk .fd-next-table th .sj-column-filter select{width:1px;min-width:8em}
+.fd-unified-work .fd-status-pill{max-width:100%;overflow-wrap:anywhere;white-space:normal;font-size:10px;padding:3px 6px;box-sizing:border-box}
 .fd-unified-work .fd-next-table td:first-child{white-space:normal;font-size:12px;overflow-wrap:anywhere}
-
-.fd-unified-work .fd-col-due{width:clamp(80px,12%,112px)}
-.fd-unified-work .fd-next-table td:last-child{white-space:normal;overflow-wrap:anywhere;font-size:11px}
-.fd-unified-work .fd-next-table td:last-child .fd-due-overdue{max-width:100%;box-sizing:border-box;padding:3px 6px}
+.fd-front-desk .fd-next-table td:last-child .fd-due-overdue{padding:3px 6px}
 
 /* One toolbar, aligned with the grid edges. */
 .fd-unified-work .fd-appointment-list>header.fd-grid-toolbar{display:flex;flex-wrap:var(--fd-toolbar-wrap,nowrap);justify-content:space-between;align-items:center;gap:12px;padding:14px 24px 10px;overflow-x:auto;flex:none}
