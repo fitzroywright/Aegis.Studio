@@ -107,3 +107,74 @@
     gap: 8px;
     padding-block: 8px;
 }
+
+.client-gallery-dialog {
+    --studio-dialog-width: 650px;
+    --studio-dialog-body-padding: 12px 16px 16px;
+}
+.client-gallery-dialog-customer {
+    margin: 0 0 10px;
+    font-size: 15px;
+    font-weight: 700;
+}
+.client-gallery-dialog [data-gallery-items],
+.client-gallery-queue [data-fd-gallery-queue] {
+    display: grid;
+    gap: 8px;
+}
+.client-gallery-dialog .client-gallery-row,
+.client-gallery-queue-item {
+    padding: 10px;
+    border: 1px solid var(--theme-border);
+    border-radius: 7px;
+    background: var(--theme-surface-2, var(--theme-surface));
+}
+.client-gallery-dialog .client-gallery-row { grid-template-columns: clamp(50px, 12vw, 100px) minmax(0, 1fr); }
+.client-gallery-dialog .client-gallery-dates { margin-block: 7px 9px; font-size: 12px; }
+.client-gallery-dialog .client-gallery-state {
+    display: inline-block;
+    margin-top: 3px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--theme-info-surface, #e3effc);
+    color: var(--theme-info, #2c5c8b);
+    font-size: 11px;
+    font-weight: 600;
+}
+.client-gallery-dialog .client-gallery-state[data-gallery-state=live] {
+    background: var(--theme-success-surface, #e9f4df);
+    color: var(--theme-success, #35641e);
+}
+.client-gallery-dialog .client-gallery-state[data-gallery-state=pending] {
+    background: var(--theme-warning-surface, #fff1d8);
+    color: var(--theme-warning, #905607);
+}
+.client-gallery-queue h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+    font-size: 14px;
+}
+.client-gallery-queue h3 span {
+    padding: 2px 7px;
+    border: 1px solid var(--theme-border);
+    border-radius: 999px;
+    font-size: 11px;
+}
+.client-gallery-queue-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    overflow-wrap: anywhere;
+}
+.client-gallery-queue-item p { margin: 2px 0; color: var(--theme-muted); }
+.client-gallery-dialog .client-gallery-empty {
+    margin: 0;
+    padding: 16px 12px;
+    border: 1px dashed var(--theme-border);
+    border-radius: 7px;
+    color: var(--theme-muted);
+}

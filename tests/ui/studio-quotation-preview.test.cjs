@@ -107,7 +107,7 @@ test('quotation filters and sort update the paged grid and its selected detail',
     assert.deepEqual([...document.querySelectorAll('thead [data-sort]')].map(button => button.dataset.sort),
         ['reference', 'customer', 'description', 'issued', 'expires', 'total', 'status']);
     assert.equal(selected(), 'quote-1');
-    assert.match(sidebar(), /Q-1 · Family portraits/);
+    assert.match(sidebar(), /Q-1 · Revision 2\s*Family portraits/);
     assert.equal(find('[data-count]').textContent, '1–50 of 52 quotations');
     assert.equal(find('[data-quote-prev]').disabled, true);
     find('[data-quote-next]').click();
@@ -122,7 +122,7 @@ test('quotation filters and sort update the paged grid and its selected detail',
     await flush();
     assert.equal(document.activeElement, school);
     assert.equal(selected(), 'quote-52');
-    assert.match(sidebar(), /Q-52 · School portraits/);
+    assert.match(sidebar(), /Q-52 · Revision 2\s*School portraits/);
 
     const status = find('thead [data-status]');
     const statusSort = find('thead [data-sort=status]');
@@ -157,7 +157,7 @@ test('quotation filters and sort update the paged grid and its selected detail',
     assert.equal(sort.querySelector('span').textContent, '↓');
     assert.equal(find('[data-quote]').dataset.quote, 'quote-52');
     assert.equal(selected(), 'quote-52');
-    assert.match(sidebar(), /Q-52 · School portraits/);
+    assert.match(sidebar(), /Q-52 · Revision 2\s*School portraits/);
 });
 
 test('a direct link selects the page that contains its quotation', async t => {
@@ -196,4 +196,58 @@ test('quotation rows and sidebar share the Front Desk pill style for each status
         assert.equal(detailPill.textContent, caption);
         assert.equal(detailPill.className, pill.className);
     }
+});
+
+test('quotation detail separates workflow actions, totals, and readable item rows', async t => {
+    const record = {
+        ...quote, status: 'Issued', current: true, nextAction: 'Send to the customer',
+        content: { ...quote.content, deposit: 1000, lines: [{ description: 'Framed portrait' }] },
+        pricing: { ...quote.pricing, lines: [{ quantity: 2, unitPrice: 1500, discount: 500, total: 2500 }] }
+    };
+    const window = quotationWindow(t, [record]);
+    window.StudioCommercialUI.permissions = async () => ['studio.quotations.send', 'studio.quotations.cancel'];
+    await window.StudioQuotations.render();
+    const detail = window.document.querySelector('[data-detail]');
+    assert.match(detail.querySelector('h2').textContent, /Family portraits/);
+    assert.match(detail.querySelector('.quotation-totals').textContent, /Quotation total.*2,500.*Required deposit.*1,000/s);
+    assert.match(detail.querySelector('button.primary[data-quote-action=send]').textContent, /Send Quotation/);
+    assert.ok(detail.querySelector('button.action[data-quote-preview]'));
+    assert.match(detail.querySelector('.quotation-items tbody').textContent, /Framed portrait.*1,500.*500.*2,500/s);
+});
+
+test('New Quote groups fields and saves the item and customer through the existing editor', async t => {
+    const window = quotationWindow(t, []);
+    window.eval(fs.readFileSync(path.join(webRoot, 'commercial-finance.js'), 'utf8'));
+    window.eval(fs.readFileSync(path.join(webRoot, 'studio-quotations.js'), 'utf8'));
+    window.eval(`frontDeskWorkspaces=[{id:'w',name:'Portraits'}];
+        frontDeskClients=[{id:'c',displayName:'Anderson family'}];`);
+    let saved;
+    window.json = async (url, request) => {
+        if (url === '/api/finance/permissions') return ['studio.quotations.create'];
+        if (url === '/api/pos/catalog') return [{ id: 'p', name: 'Portrait package' }];
+        if (url === route + '/templates') return [{ id: 't', name: 'Standard', validDays: 14, defaultDeposit: 500 }];
+        if (url === '/api/auth/me') return { user: { isAdministrator: true } };
+        if (url === route && request?.method === 'POST') { saved = JSON.parse(request.body); return { id: 'new' }; }
+        if (['/api/schedule/resources', '/api/studio-employees'].includes(url)) return [];
+        throw new Error('Unexpected ' + url);
+    };
+
+    const dialog = await window.StudioQuotations.editor({ clientId: 'c' });
+    const form = dialog.querySelector('form');
+    assert.ok(dialog.classList.contains('quotation-editor'));
+    assert.equal(form.querySelector('legend').textContent, 'Customer and quote details');
+    assert.equal(form.querySelectorAll('[data-quote-line]').length, 1);
+    assert.equal(form.elements.deposit.value, '500');
+    form.querySelector('[data-add-line]').click();
+    assert.equal(form.querySelectorAll('[data-quote-line]').length, 2);
+    form.querySelectorAll('[data-remove-line]')[1].click();
+    form.elements.title.value = 'Family portrait';
+    form.querySelector('[data-product]').value = 'p';
+    form.querySelector('[data-quantity]').value = '2';
+    await form.onsubmit(new window.Event('submit'));
+    assert.equal(saved.clientId, 'c');
+    assert.equal(saved.lines[0].catalogItemId, 'p');
+    assert.equal(saved.lines[0].quantity, 2);
+    assert.equal(saved.deposit, 500);
+    assert.equal(dialog.open, false);
 });

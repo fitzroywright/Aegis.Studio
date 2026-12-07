@@ -28,7 +28,7 @@
             <div class="fd-service-desk">
                 <section class="fd-appointment-list">
                     <header class="fd-grid-toolbar"><div class="fd-new-actions">
-                        ${ui.xButton('Back to Front Desk','quote-back')}${allowed.includes('studio.quotations.create')?ui.xButton('＋ New Quote','quote-create'):''}
+                        ${ui.xButton('Back to Front Desk','quote-back')}${allowed.includes('studio.quotations.create')?'<button class="action primary" type="button" data-quote-create>＋ New Quote</button>':''}
                     </div></header>
                     <div class="fd-appointment-scroll" data-list></div>
                     <footer class="fd-pagination" aria-label="Quotation pages">
@@ -224,24 +224,55 @@
                 add('decline','Record Decline',['Issued','AwaitingAcceptance'].includes(status)&&can('accept'));
                 add('convert','Convert to Booking',status==='Accepted'&&can('convert'));
                 add('cancel','Cancel Quotation',['Draft','Issued','AwaitingAcceptance','Accepted'].includes(status)&&can('cancel'));
-                detail.innerHTML=`<section class="job-section"><header><h2>${esc(q.reference)} · ${esc(c.title)}</h2>${statusPill(status)}</header>
-                    <p><strong>${esc(q.nextAction)}</strong></p>
-                    <p>${esc([q.customer.name,q.customer.email,q.customer.phone].filter(Boolean).join(' · '))}</p>
-                    <p>Valid through ${date(c.expiresAt)} · ${esc(c.assignedEmployee||q.createdBy)}</p>
-                    ${c.appointmentDate||c.startsAt||c.location?`<p>Proposed appointment ${esc(time(c.startsAt)||c.appointmentDate||'')} ${esc(c.location||'')}</p>`:''}
-                    <div class="fd-new-actions"><button class="action" type="button" data-quote-preview>Preview PDF</button>
-                    ${actions.map(([key,text])=>`<button class="action" type="button" data-quote-action="${key}">${text}</button>`).join('')}</div>
-                    <p role="alert"></p>
-                    ${ui.table(['Item','Qty','Unit price','Discount','Total'],c.lines.map((line,i)=>[esc(line.description),q.pricing.lines[i].quantity,
-                        format(q.pricing.lines[i].unitPrice,q.pricing.currency),format(q.pricing.lines[i].discount,q.pricing.currency),
-                        format(q.pricing.lines[i].total,q.pricing.currency)]))}
-                    ${ui.priceSummary(q.pricing)}
-                    <p><strong>Total ${format(q.pricing.total,q.pricing.currency)}</strong> · Deposit ${format(c.deposit,q.pricing.currency)}</p>
+                const primaryAction=({
+                    Draft:q.requiredAuthority!=='Cashier'&&!q.approvedBy?'approve':'issue',
+                    Issued:'send',AwaitingAcceptance:'resend',Accepted:'convert',Expired:'revise',Declined:'revise'
+                })[status];
+                const currency=q.pricing.currency;
+                const fact=(name,value)=>value?`<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`:'';
+                const appointment=[time(c.startsAt)||c.appointmentDate,c.location].filter(Boolean).join(' · ');
+                const lines=c.lines.map((line,i)=>{
+                    const price=q.pricing.lines[i];
+                    return `<tr><th scope="row">${esc(line.description)}<small>${format(price.unitPrice,currency)} each${price.discount?` · ${format(price.discount,currency)} discount`:''}</small></th>
+                        <td>${price.quantity}</td><td>${format(price.total,currency)}</td></tr>`;
+                });
+                detail.innerHTML=`<section class="quotation-detail">
+                    <header class="quotation-detail-heading">
+                        <div><p class="quotation-reference">${esc(q.reference)} · Revision ${esc(q.revision)}</p><h2>${esc(c.title)}</h2></div>
+                        ${statusPill(status)}
+                    </header>
+                    <dl class="quotation-facts">
+                        <div><dt>Customer</dt><dd>${esc(q.customer.name)}
+                            ${[q.customer.email,q.customer.phone].filter(Boolean).map(value=>`<small>${esc(value)}</small>`).join('')}</dd></div>
+                        ${fact('Valid through',date(c.expiresAt))}
+                        ${fact('Proposed appointment',appointment)}
+                        ${fact('Assigned to',c.assignedEmployee||q.createdBy)}
+                    </dl>
+                    <dl class="quotation-totals">
+                        <div><dt>Quotation total</dt><dd>${format(q.pricing.total,currency)}</dd></div>
+                        <div><dt>Required deposit</dt><dd>${format(c.deposit,currency)}</dd></div>
+                    </dl>
+                    <section class="quotation-workflow" aria-label="Next required action">
+                        <h3>Next required action</h3>
+                        <p>${esc(q.nextAction)}</p>
+                        <div class="quotation-actions">
+                            ${actions.map(([key,text])=>`<button class="action${key===primaryAction?' primary':''}" type="button" data-quote-action="${key}">${text}</button>`).join('')}
+                            <button class="action" type="button" data-quote-preview>Preview PDF</button>
+                        </div>
+                        <p role="alert"></p>
+                    </section>
+                    <section class="quotation-items" aria-label="Quotation items">
+                        <h3>Items</h3>
+                        ${lines.length?`<table><thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Total</th></tr></thead><tbody>${lines.join('')}</tbody></table>`:'<p>No items on this quotation.</p>'}
+                        <details><summary>Pricing breakdown</summary>${ui.priceSummary(q.pricing,null,{hideTotal:true,asTable:true})}</details>
+                    </section>
+                    ${c.customerNotes?`<details><summary>Customer notes</summary><p>${esc(c.customerNotes)}</p></details>`:''}
                     ${c.terms?`<details><summary>Terms and conditions</summary><p>${esc(c.terms)}</p></details>`:''}
-                    ${c.customerNotes?`<p>${esc(c.customerNotes)}</p>`:''}${c.internalNotes?`<p>Internal notes · ${esc(c.internalNotes)}</p>`:''}
-                    <details><summary>Revision history</summary>${revisions.map(r=>`<p><button type="button" class="link-button" data-revision="${r.id}">Revision ${r.revision} · ${label(r.status)}</button></p>`).join('')}</details>
+                    ${c.internalNotes?`<details><summary>Internal notes</summary><p>${esc(c.internalNotes)}</p></details>`:''}
+                    <details><summary>Revision history</summary>${revisions.map(r=>`<p><button type="button" class="action" data-revision="${esc(r.id)}">Revision ${esc(r.revision)} · ${esc(label(r.status))}</button></p>`).join('')}</details>
                     <details><summary>Communication history</summary>${communications.length?communications.map(message=>`<p>${esc(time(message.at))} · ${esc(message.status)}${message.error?' · '+esc(message.error):''}</p>`).join(''):'<p>No quotation notifications.</p>'}
-                    ${q.decisionAt?`<p>${esc(time(q.decisionAt))} · ${esc(q.decisionMethod)} · ${esc(q.decisionContext)}</p>`:''}</details></section>`;
+                    ${q.decisionAt?`<p>${esc(time(q.decisionAt))} · ${esc(q.decisionMethod)} · ${esc(q.decisionContext)}</p>`:''}</details>
+                </section>`;
                 detail.querySelector('[data-quote-preview]').onclick=()=>void previewPdf(q);
                 detail.querySelectorAll('[data-revision]').forEach(button=>button.onclick=()=>void showDetail(button.dataset.revision));
                 detail.querySelectorAll('[data-quote-action]').forEach(button=>button.onclick=async()=>{
@@ -339,28 +370,48 @@
             if(!value)return '';
             return new Date(Date.parse(value)-5*3600000).toISOString().slice(0,16);
         };
-        const content=ui.select('Workspace','workspace',ui.choices(frontDeskWorkspaces,'name'),c.workspaceId,'required')+
-            ui.select('Customer','client',[['','Choose a customer'],...ui.choices(customers,'displayName'),...(createClient?[['new','＋ New customer']]:[])],c.clientId||clientId,'required')+
-            `<fieldset data-new-customer hidden><legend>New customer</legend>${ui.input('Name','customerName')}${ui.input('Email','customerEmail','','email')}${ui.input('Telephone','customerPhone','','tel')}</fieldset>`+
-            ui.input('Quotation title','title',c.title,'text','required maxlength="160"')+
-            ui.select('Quotation template','template',templates.map(t=>[t.id,t.name]),c.templateId)+
-            ui.input('Expiry date and time','expires',local(c.expiresAt),'datetime-local','required')+
-            ui.input('Required deposit','deposit',c.deposit??0,'number','required min="0" step=".01"')+
-            ui.input('Currency','currency',c.currency||'JMD','text','required minlength="3" maxlength="3"')+
-            ui.select('Assigned employee','assigned',[['','Quotation creator'],...employees.filter(e=>e.isActive&&e.isAssignable)
-                .map(e=>[e.userName,e.displayName])],c.assignedEmployee)+
-            ui.input('Proposed date','appointmentDate',c.appointmentDate,'date')+
-            ui.input('Start (Studio time)','startsAt',local(c.startsAt),'datetime-local')+ui.input('End (Studio time)','endsAt',local(c.endsAt),'datetime-local')+
-            ui.input('Location','location',c.location)+
-            ui.multi('Proposed resources','resources',ui.choices(resources,'name'),c.resources??[])+
-            `<fieldset class="commercial-bundle"><legend>Items and services</legend><div data-items></div>${ui.xButton('＋ Add item','add-line')}</fieldset>`+
-            (canDiscount?`<details class="commercial-bundle"><summary>Discount</summary>${ui.select('Promotion or rule','rule',[['','None'],...ui.choices(rules,'name')],c.discounts?.find(d=>d.ruleId)?.ruleId)}
+        const content=`<fieldset class="quotation-editor-section"><legend>Customer and quote details</legend>
+            ${ui.select('Workspace','workspace',ui.choices(frontDeskWorkspaces,'name'),c.workspaceId,'required')}
+            ${ui.select('Customer','client',[['','Choose a customer'],...ui.choices(customers,'displayName'),...(createClient?[['new','＋ New customer']]:[])],c.clientId||clientId,'required')}
+            <fieldset class="quotation-new-customer" data-new-customer hidden><legend>New customer</legend>
+                ${ui.input('Name','customerName')}${ui.input('Email','customerEmail','','email')}${ui.input('Telephone','customerPhone','','tel')}
+            </fieldset>
+            <div class="quotation-editor-full">${ui.input('Quotation title','title',c.title,'text','required maxlength="160"')}</div>
+            ${ui.select('Quotation template','template',templates.map(t=>[t.id,t.name]),c.templateId)}
+            ${ui.input('Expiry date and time','expires',local(c.expiresAt),'datetime-local','required')}
+            ${ui.input('Required deposit','deposit',c.deposit??0,'number','required min="0" step=".01"')}
+            ${ui.input('Currency','currency',c.currency||'JMD','text','required minlength="3" maxlength="3"')}
+            ${ui.select('Assigned employee','assigned',[['','Quotation creator'],...employees.filter(e=>e.isActive&&e.isAssignable)
+                .map(e=>[e.userName,e.displayName])],c.assignedEmployee)}
+        </fieldset>
+        <fieldset class="quotation-editor-section"><legend>Items and services</legend>
+            <div class="quotation-editor-full quotation-editor-lines" data-items></div>
+            <div class="quotation-editor-full">${ui.xButton('＋ Add item','add-line')}</div>
+        </fieldset>
+        ${canDiscount?`<details class="quotation-editor-section" ${c.discounts?.some(discount=>!discount.lineId)?'open':''}>
+            <summary>Quotation discount</summary><div class="quotation-editor-grid">
+                ${ui.select('Promotion or rule','rule',[['','None'],...ui.choices(rules,'name')],c.discounts?.find(d=>d.ruleId)?.ruleId)}
                 ${ui.input('Coupon code','coupon',c.discounts?.find(d=>d.couponCode)?.couponCode)}
                 ${ui.select('Discretionary type','kind',[['','None'],...ui.enumValues('Percentage','FixedAmount')],c.discounts?.find(d=>d.kind&&!d.lineId)?.kind)}
                 ${ui.input('Discount value','discountValue',c.discounts?.find(d=>d.kind&&!d.lineId)?.value,'number','min="0" step=".01"')}
-                ${ui.input('Discount reason','discountReason',c.discounts?.find(d=>d.kind&&!d.lineId)?.reason)}</details>`:'')+
-            ui.textarea('Terms and conditions','terms',c.terms)+ui.textarea('Customer notes','customerNotes',c.customerNotes)+
-            ui.textarea('Internal notes','internalNotes',c.internalNotes);
+                <div class="quotation-editor-full">${ui.input('Discount reason','discountReason',c.discounts?.find(d=>d.kind&&!d.lineId)?.reason)}</div>
+            </div></details>`:''}
+        <details class="quotation-editor-section" ${c.appointmentDate||c.startsAt||c.endsAt||c.location||c.resources?.length?'open':''}>
+            <summary>Proposed appointment</summary><div class="quotation-editor-grid">
+                ${ui.input('Proposed date','appointmentDate',c.appointmentDate,'date')}
+                ${ui.input('Location','location',c.location)}
+                ${ui.input('Start (Studio time)','startsAt',local(c.startsAt),'datetime-local')}
+                ${ui.input('End (Studio time)','endsAt',local(c.endsAt),'datetime-local')}
+                <div class="quotation-editor-full">${ui.multi('Proposed resources','resources',ui.choices(resources,'name'),c.resources??[])}</div>
+            </div>
+        </details>
+        <details class="quotation-editor-section">
+            <summary>Notes and terms</summary><div class="quotation-editor-grid">
+                <div class="quotation-editor-full">${ui.textarea('Terms and conditions','terms',c.terms)}</div>
+                ${ui.textarea('Customer notes','customerNotes',c.customerNotes)}
+                ${ui.textarea('Internal notes','internalNotes',c.internalNotes)}
+            </div>
+        </details>`;
         const dialog=await ui.edit(revise?'Revise Quotation':quote?'Edit Draft':'New Quote',content,async f=>{
             let customer=f.client.value;
             if(customer==='new'){
@@ -394,10 +445,13 @@
                 ui.write(route,payload));
             await done?.(result);
         });
+        dialog.classList.add('quotation-editor');
         const form=dialog.querySelector('form'),f=form.elements;
+        form.querySelector('[type=submit]').textContent='Save Quotation';
         const rows=dialog.querySelector('[data-items]');
         function addLine(line={}){
             const row=document.createElement('div');
+            row.className='quotation-editor-line';
             row.dataset.quoteLine='';
             row.dataset.key=line.lineKey||crypto.randomUUID();
             const lineDiscount=c.discounts?.find(discount=>discount.lineId===row.dataset.key);
@@ -405,20 +459,25 @@
             row.innerHTML=`<label>Item<select data-product ${custom?'':'required'}><option value="">${custom?'Custom item':'Choose an item'}</option>
                 ${unavailable?`<option value="${line.catalogItemId}" selected>${esc(line.description)} (unavailable)</option>`:''}
                 ${items.map(p=>`<option value="${p.id}" ${line.catalogItemId===p.id?'selected':''}>${esc(p.name)}${p.customerPrice==null?'':' · '+money(p.customerPrice)}</option>`).join('')}</select></label>
-                <label>Description<input data-description value="${esc(line.description||'')}" maxlength="500"></label>
+                <label class="quotation-line-description">Description<input data-description value="${esc(line.description||'')}" maxlength="500"></label>
                 <label>Quantity<input data-quantity type="number" min="1" max="100000" step="1" value="${line.quantity||1}" required></label>
                 ${custom?`<label>Custom unit price<input data-price type="number" min="0" step=".01" value="${line.customUnitPrice??''}"></label>`:''}
-                ${canDiscount?`<details><summary>Line discount</summary><label>Type<select data-line-kind><option value="">None</option>
+                ${canDiscount?`<details class="quotation-line-discount" ${lineDiscount?'open':''}><summary>Line discount</summary><div class="quotation-editor-grid"><label>Type<select data-line-kind><option value="">None</option>
                     <option value="Percentage" ${lineDiscount?.kind==='Percentage'?'selected':''}>Percentage</option>
                     <option value="FixedAmount" ${lineDiscount?.kind==='FixedAmount'?'selected':''}>Fixed amount</option>
                     </select></label><label>Value<input data-line-value type="number" min="0" step=".01" value="${lineDiscount?.value??''}"></label>
-                    <label>Reason<input data-line-reason maxlength="500" value="${esc(lineDiscount?.reason||'')}"></label></details>`:''}
+                    <label>Reason<input data-line-reason maxlength="500" value="${esc(lineDiscount?.reason||'')}"></label></div></details>`:''}
                 ${ui.xButton('Remove item','remove-line')}`;
             rows.append(row);
-            row.querySelector('[data-remove-line]').onclick=()=>{row.remove();if(!rows.children.length)addLine();};
+            row.querySelector('[data-remove-line]').onclick=()=>{
+                row.remove();
+                if(rows.children.length)dialog.querySelector('[data-add-line]').focus();
+                else addLine().focus();
+            };
+            return row.querySelector('[data-product]');
         }
         for(const line of c.lines??[{}])addLine(line);
-        dialog.querySelector('[data-add-line]').onclick=()=>addLine();
+        dialog.querySelector('[data-add-line]').onclick=()=>addLine().focus();
         f.client.onchange=()=>{dialog.querySelector('[data-new-customer]').hidden=f.client.value!=='new';};
         f.template.onchange=()=>{
             const t=templates.find(item=>item.id===f.template.value);

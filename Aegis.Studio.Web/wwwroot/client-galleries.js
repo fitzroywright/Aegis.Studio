@@ -51,7 +51,7 @@ window.StudioClientGalleries = (() => {
         return `<article class="client-gallery-row">
           <div class="client-gallery-thumb" aria-hidden="true">${thumbnail}</div>
           <div class="client-gallery-info">
-            <div class="fd-context-title"><strong>${esc(g.title)}</strong><span class="client-gallery-state${statusClass}">${esc(g.status)}</span></div>
+            <div class="fd-context-title"><strong>${esc(g.title)}</strong><span class="client-gallery-state${statusClass}" data-gallery-state="${g.isLive?'live':g.canPublish?'ready':'pending'}">${esc(g.status)}</span></div>
             <p class="fd-context-reference">Job · ${esc(g.jobTitle)} · ${g.photoCount} ${g.photoCount===1?'photograph':'photographs'}</p>
             <dl class="client-gallery-dates">
              <div><dt>Session date</dt><dd>${date(g.sessionDate)}</dd></div>
@@ -92,7 +92,7 @@ window.StudioClientGalleries = (() => {
                 const next=JSON.stringify(visible);
                 if(next!==snapshot){
                     snapshot=next;
-                    items.innerHTML=visible.map(row=>renderRow(row,compact,jobId)).join('')||'<p class="muted">No accessible galleries for this client.</p>';
+                    items.innerHTML=visible.map(row=>renderRow(row,compact,jobId)).join('')||'<p class="client-gallery-empty muted">No accessible galleries for this client.</p>';
                     for(const img of items.querySelectorAll('img'))img.onerror=()=>img.remove();
                 }
                 feedStatus.hidden=response.statusAvailable!==false;

@@ -101,6 +101,56 @@
 .studio-quotation-screen .quotation-status-heading .sj-column-filter{flex:1}
 .studio-quotation-pdf { width: 100%; height: min(68vh, 760px); border: 1px solid var(--fd-border); }
 
+/* Quotation detail and actions. */
+.quotation-detail{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.quotation-detail :is(h2,h3,p,dl){margin:0}
+.quotation-detail-heading{display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.quotation-detail-heading h2{font-size:19px;line-height:1.25}
+.quotation-detail-heading .quotation-reference{margin-bottom:3px;color:var(--fd-muted);font-size:11px}
+.quotation-facts,.quotation-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:8px 14px}
+.quotation-facts dt,.quotation-totals dt{font-size:11px;color:var(--fd-muted)}
+.quotation-facts dd,.quotation-totals dd{margin:2px 0 0;font-weight:600}
+.quotation-facts small,.quotation-items th small{display:block;color:var(--fd-muted);font-weight:400}
+.quotation-totals,.quotation-workflow{padding:10px 12px;border:1px solid var(--fd-border);border-radius:6px;background:var(--theme-surface-2,var(--fd-surface))}
+.quotation-totals dd{font-size:16px;font-variant-numeric:tabular-nums}
+.quotation-detail h3{font-size:13px}
+.quotation-workflow p{margin-top:4px}
+.quotation-workflow [role=alert]:empty{display:none}
+.quotation-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+:is(.quotation-detail,.studio-quotation-screen .fd-grid-toolbar,.quotation-editor) button.action{min-height:30px;max-width:100%;padding:4px 8px;border:1px solid var(--fd-border,var(--theme-border));border-radius:5px;background:var(--fd-surface,var(--theme-surface));color:var(--fd-ink,var(--theme-text));font-size:12px;font-weight:600}
+:is(.quotation-detail,.studio-quotation-screen .fd-grid-toolbar,.quotation-editor) button.action:enabled:hover{border-color:var(--theme-info,#245e91);background:var(--theme-info-surface,#e8f1fc)}
+:is(.quotation-detail,.studio-quotation-screen .fd-grid-toolbar,.quotation-editor) button.action.primary{border-color:var(--theme-info,#245e91);background:var(--theme-info-surface,#e8f1fc);color:var(--theme-info,#245e91)}
+:is(.quotation-detail,.studio-quotation-screen .fd-grid-toolbar,.quotation-editor) button.action.primary:enabled:hover{background:color-mix(in srgb,var(--theme-info-surface,#e8f1fc) 86%, var(--theme-info,#245e91))}
+.quotation-items{display:grid;gap:6px}
+.quotation-items table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.quotation-items :is(th,td){padding:5px 0;border-bottom:1px solid var(--fd-border);text-align:start}
+.quotation-items :is(th,td):not(:first-child){padding-inline-start:8px;text-align:end;white-space:nowrap}
+.quotation-detail details{border-top:1px solid var(--fd-border)}
+.quotation-detail summary{padding-block:5px;cursor:pointer;font-weight:600}
+.quotation-detail details p{margin-top:4px;white-space:pre-wrap}
+
+/* New, draft, and revision quotation editor. */
+.quotation-editor{--studio-dialog-width:680px;--studio-dialog-body-padding:0}
+.quotation-editor form.commercial-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;max-height:none;overflow:visible;padding:12px 16px 0}
+.quotation-editor :is(input,select,textarea){width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+.quotation-editor-section,.quotation-new-customer{min-width:0;margin:0;padding:8px 10px 10px;border:1px solid var(--theme-border);border-radius:6px}
+.quotation-editor :is(legend,summary){font-size:13px;font-weight:700}
+.quotation-editor summary{cursor:pointer}
+.quotation-editor fieldset.quotation-editor-section,.quotation-editor-grid,.quotation-new-customer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+.quotation-editor-section > .quotation-editor-grid,.quotation-line-discount > .quotation-editor-grid{margin-top:8px}
+.quotation-editor-full,.quotation-new-customer,.quotation-line-discount{grid-column:1/-1}
+.quotation-editor-lines{display:grid;gap:8px}
+.quotation-editor-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(64px,0.32fr) minmax(85px,0.5fr);gap:7px 10px;align-items:end;padding:8px;border:1px solid var(--theme-border);border-radius:5px;background:var(--theme-surface-2,var(--theme-surface))}
+.quotation-line-description{grid-column:1/-1;grid-row:2}
+.quotation-editor button.action{justify-self:start}
+.quotation-editor form.commercial-form > footer{position:sticky;bottom:0;z-index:1;margin-inline:-16px;padding:9px 16px;border-top:1px solid var(--theme-border);background:var(--theme-surface)}
+.quotation-editor form > [role=alert]:empty{display:none}
+@media(max-width:460px){
+  .quotation-editor fieldset.quotation-editor-section,.quotation-editor-grid,.quotation-new-customer{grid-template-columns:minmax(0,1fr)}
+  .quotation-editor-line{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .quotation-editor-line label:has([data-product]),.quotation-line-description{grid-column:1/-1}
+}
+
 /* Unified reception grid: keep customer details visible with every filter. */
 .fd-unified-work .fd-next-table{min-width:933px}
 .fd-front-desk{--fd-toolbar-wrap:wrap}

@@ -1059,17 +1059,31 @@ function openGalleryTab(getUrl){
 }
 function bindFrontDeskClientGalleries(host,clientId,all=false){
     return StudioClientGalleries.mount(host,clientId,{compact:true,summary:!all,onViewAll:()=>{
-        const dialog=studioDialog('Client Galleries',frontDeskClientGallerySection(clientId,true),{size:'form'});
+        const client=frontDeskClients.find(record=>record.id===clientId);
+        const heading=client?`<p class="client-gallery-dialog-customer">${esc(client.displayName)}</p>`:'';
+        const dialog=studioDialog('Client Galleries',heading+frontDeskClientGallerySection(clientId,true));
+        dialog.classList.add('client-gallery-dialog');
         bindFrontDeskClientGalleries(dialog.querySelector('[data-fd-client-galleries]'),clientId,true);
     }});
 }
 function openFrontDeskGalleries(){
-    const dialog=studioDialog('Client Galleries',`<div class="admin-form-stack" data-fd-gallery-queue></div>`,{size:'form'});
+    const dialog=studioDialog('Client Galleries',`<section class="client-gallery-queue" aria-label="Gallery requests">
+        <h3>Awaiting review <span>${frontDeskGalleryRequests.length}</span></h3>
+        <div data-fd-gallery-queue></div>
+    </section>`);
+    dialog.classList.add('client-gallery-dialog');
     const queue=dialog.querySelector('[data-fd-gallery-queue]');
-    queue.innerHTML=frontDeskGalleryRequests.map(request=>`<div class="admin-list-row">
-      <div><strong>${esc(request.title||request.request?.clientName||'Gallery request')}</strong><p>${esc(request.publicationUpdate?`${request.request?.clientName||'Client'} · Ready to publish`:request.status)}</p></div>
-      <button type="button" class="action" data-fd-review-gallery="${esc(request.conversationId)}">${request.publicationUpdate?'Review and Publish':'Review Request'}</button>
-    </div>`).join('')||'<p>No galleries are awaiting review.</p>';
+    queue.innerHTML=frontDeskGalleryRequests.map(request=>{
+        const name=request.request?.clientName;
+        const title=request.title||name||'Gallery request';
+        const status=request.publicationUpdate?'Ready to publish':String(request.status||'Awaiting review').replace(/([a-z])([A-Z])/g,'$1 $2');
+        return `<article class="client-gallery-queue-item">
+            <div><strong>${esc(title)}</strong>${name&&name!==title?`<p>${esc(name)}</p>`:''}
+                <span class="client-gallery-state" data-gallery-state="${request.publicationUpdate||request.status==='ReadyToPublish'?'ready':'pending'}">${esc(status)}</span>
+            </div>
+            <div class="client-gallery-actions"><button type="button" class="action${request.publicationUpdate?' primary':''}" data-fd-review-gallery="${esc(request.conversationId)}">${request.publicationUpdate?'Review and Publish':'Review Request'}</button></div>
+        </article>`;
+    }).join('')||'<p class="client-gallery-empty">No galleries are awaiting review.</p>';
     queue.querySelectorAll('[data-fd-review-gallery]').forEach(button=>button.onclick=()=>{
         dialog.close();
         void reviewFrontDeskGalleryRequest(button.dataset.fdReviewGallery);
