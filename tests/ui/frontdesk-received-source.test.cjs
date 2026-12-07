@@ -1,4 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),setup=require('./frontdesk-reception-fixture.cjs');
+const {readFileSync}=require('node:fs'),{join}=require('node:path');
 function intake(fixture){fixture.intake=fixture.jobs.map((job,i)=>({jobId:job.id,conversationId:'cv-'+job.id,receivedAtUtc:`2026-11-0${i+1}T15:20:30Z`,source:['Website','Walk-In','Phone','Staff Entry'][i]}));fixture.intake.push({conversationId:'inquiry',jobId:null,receivedAtUtc:'2026-10-28T12:00:00Z',source:'Email'});}
 function change(w,selector,value){const input=w.document.querySelector(selector);input.value=value;input.dispatchEvent(new w.Event('change'));}
 test('The unified grid retains intake metadata and the Enquiries filter selects only enquiries',async t=>{
@@ -126,4 +127,49 @@ test('a failed intake filter preserves the displayed records and can be retried'
  await settle();
  assert.equal(w.document.querySelector('[data-fd-intake-status]').hidden,true);
  assert.deepEqual([...w.document.querySelectorAll('[data-fd-row-open]')].map(row=>row.dataset.fdRowOpen),['booking-photographer']);
+});
+
+test('partial-load warnings survive filtering and clear after a successful retry',async t=>{
+ const {w,fixture,render,settle}=setup(t);
+ fixture.custom=url=>{if(url==='/api/accounts/invoices')throw Error('Invoices offline');};
+ await render();
+ const warning=()=>w.document.querySelector('.fd-load-warning');
+ assert.match(warning().textContent,/Invoices offline/);
+ const search=w.document.querySelector('#frontDeskSearch');
+ search.value='Alicia';
+ search.dispatchEvent(new w.Event('input'));
+ assert.match(warning().textContent,/Invoices offline/);
+ fixture.custom=null;
+ warning().querySelector('[data-fd-load-retry]').click();
+ await settle();
+ assert.equal(warning(),null);
+ assert.equal(w.document.querySelector('#frontDeskSearch').value,'Alicia');
+});
+
+test('global booking search selects the exact booking even on a later page',async t=>{
+ const {w,fixture,render,settle}=setup(t);
+ fixture.requests=Array.from({length:60},(_,index)=>({
+  id:'booking-'+String(index).padStart(2,'0'),status:'Requested',
+  request:{title:'Family portrait',clientName:'Customer '+index,eventDate:'2026-11-15',workspaceId:'w'}
+ }));
+ fixture.custom=url=>{if(url.endsWith('/subjects'))return [];};
+ await render();
+ change(w,'[data-fd-source]','Phone');
+ await settle();
+ w.document.body.insertAdjacentHTML('afterbegin','<form id="studioSearchForm"><input id="studioSearch" value="Family portrait"></form>');
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+ w.studioNavigate=(view,options)=>{
+  assert.equal(view,'frontdesk');
+  assert.equal(options.workspaceId,'');
+  return w.showFrontDesk(options);
+ };
+ w.eval(readFileSync(join(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-search.js'),'utf8'));
+ await w.document.getElementById('studioSearchForm').onsubmit(new w.Event('submit'));
+ await w.document.querySelector('[data-search-booking="booking-55"]').onclick();
+ assert.equal(w.document.querySelector('[data-fd-type]').value,'bookings');
+ assert.equal(w.document.querySelector('[data-fd-source]').value,'');
+ assert.match(w.document.querySelector('.fd-pagination').textContent,/Page 2 of 2/);
+ assert.equal(w.document.querySelector('tr[aria-selected="true"]').dataset.fdRowOpen,'booking-55');
+ assert.match(w.document.querySelector('.fd-selected-request h2').textContent,/Customer 55/);
 });

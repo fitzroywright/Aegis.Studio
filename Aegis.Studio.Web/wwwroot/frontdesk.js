@@ -92,16 +92,14 @@ function frontDeskCompareReceived(a,b,direction){
  if(Number.isNaN(at))return Number.isNaN(bt)?0:1;if(Number.isNaN(bt))return -1;
  return direction*(at-bt);
 }
-let frontDeskActionError='',frontDeskGridStatus='';
+let frontDeskActionError='',frontDeskGridStatus='',frontDeskLoadErrors=[];
 const frontDeskNextRow=entry=>frontDeskActionError||entry.systemMessage?null:window.StudioNextActions?.peek(entry.kind==='enquiry'?'enquiry':'job',entry.kind==='enquiry'?entry.id:entry.jobId);
 let frontDeskDashboardWorkspace='';
 let frontDeskRole = null;
 let frontDeskMetricView = '';
-let frontDeskColumnFilters = {type:'',status:'',source:''};
 let frontDeskSelectedEntry='';
 let frontDeskBookingDisclosure=null;
 let frontDeskAppointmentTab=null;
-let frontDeskSort = {column:'',direction:1};
 
 
 async function loadFrontDeskRole() {
@@ -121,7 +119,19 @@ async function loadFrontDeskRole() {
 async function showFrontDesk(options={}) {
     if(window.StudioQuotations?.isOpen())return;
     const loadRevision=++frontDeskLoadRevision;
-    if(options.queue){frontDeskMetricView=({inquiries:'enquiries',deposits:'deposits',confirmation:'confirmation'})[options.queue]||'';frontDeskTab='today';frontDeskColumnFilters={type:'',status:'',source:''};frontDeskGridStatus='';}
+    const bookingId=options.bookingId;
+    if(bookingId){
+        frontDeskTab='bookings';
+        frontDeskMetricView=frontDeskArrivalFilter=frontDeskGridStatus=frontDeskTerm=frontDeskSource='';
+        frontDeskReceived='any';
+        frontDeskReceivedFrom=frontDeskReceivedTo='';
+        frontDeskSelectedEntry='';
+        frontDeskPage=1;
+    }else if(options.queue){
+        frontDeskMetricView=({inquiries:'enquiries',deposits:'deposits',confirmation:'confirmation'})[options.queue]||'';
+        frontDeskTab='today';
+        frontDeskGridStatus='';
+    }
     frontDeskDashboardWorkspace=String(options.workspaceId||'');
     if (!frontDeskRole) await loadFrontDeskRole();
     const me = await json('/api/auth/me');
@@ -189,18 +199,10 @@ async function showFrontDesk(options={}) {
         frontDeskRequests=frontDeskRequests.filter(r=>String(r.request?.workspaceId)===id||ids.has(String(r.jobId)));
         frontDeskEnquiries=frontDeskEnquiries.filter(e=>String(e.workspaceId)===id);
     }
+    frontDeskLoadErrors=errors;
+    if(errors.length)console.warn('[Studio Front Desk] Partial API failures:',errors);
     try{
-        renderFrontDesk();
-
-        if(errors.length){
-            const notice=document.createElement('div');
-            notice.className='fd-load-warning';
-            notice.setAttribute('role','alert');
-            notice.innerHTML='<strong>Some Front Desk information could not be loaded.</strong> '+errors.map(esc).join(' · ')+' <button type="button" class="action">Retry</button>';
-            notice.querySelector('button').onclick=()=>showFrontDesk({workspaceId:frontDeskDashboardWorkspace});
-            genericView.querySelector('.fd-reception')?.prepend(notice);
-            console.warn('[Studio Front Desk] Partial API failures:',errors);
-        }
+        renderFrontDesk(bookingId);
     }catch(error){
         console.error('[Studio Front Desk] Render failure:',error);
         genericView.innerHTML=`<div class="fd-page"><h1>Front Desk</h1><p role="alert">Unable to render Front Desk: ${esc(error.message)}</p><button class="action" onclick="showFrontDesk()">Retry</button></div>`;
@@ -331,7 +333,7 @@ function frontDeskFilterHeader(label,statuses){
  if(label==='Client / enquiry')return `<div class="sj-job-header">${frontDeskSortHeader('name',label)}<input id="frontDeskSearch" data-sj-search type="search" aria-label="Find client, phone or booking" placeholder="Search name…" autocomplete="off" value="${esc(frontDeskTerm)}"></div>`;
  return label;
 }
-function renderFrontDesk(){
+function renderFrontDesk(bookingId){
  if(window.StudioQuotations?.isOpen())return;
  if(!['all','today','enquiries','bookings','jobs','sales','system'].includes(frontDeskTab))frontDeskTab='today';
  const search=genericView.querySelector('#frontDeskSearch'),focused=search===document.activeElement,range=search?[search.selectionStart,search.selectionEnd]:null;
@@ -359,14 +361,17 @@ function renderFrontDesk(){
   const result=sort.startsWith('received-')?frontDeskCompareReceived(a,b,sort==='received-new'?-1:1):frontDeskNameOrder.compare(a.name,b.name)*(sort==='name-desc'?-1:1);
   return result||String(a.id).localeCompare(String(b.id));
  });
+ const bookingIndex=bookingId?entries.findIndex(entry=>String(entry.request?.id)===String(bookingId)):-1;
+ if(bookingIndex>=0){
+  frontDeskSelectedEntry=entries[bookingIndex].id;
+  frontDeskPage=Math.floor(bookingIndex/frontDeskPageSize)+1;
+ }
  const total=entries.length,pages=Math.max(1,Math.ceil(total/frontDeskPageSize));frontDeskPage=Math.min(Math.max(1,frontDeskPage),pages);
  entries=entries.slice((frontDeskPage-1)*frontDeskPageSize,frontDeskPage*frontDeskPageSize);
  if(!entries.some(e=>String(e.id)===String(frontDeskSelectedEntry)))frontDeskSelectedEntry=(entries.find(e=>String(e.request?.id)===String(frontDeskSelectedEntry))||entries[0])?.id||'';
  const selected=entries.find(e=>String(e.id)===String(frontDeskSelectedEntry));
  if(frontDeskBookingDisclosure!==selected?.id)frontDeskBookingDisclosure=null;
  const detail=selected?frontDeskSelectedMarkup(selected):'<section class="fd-selected-request fd-empty"><h2>'+'No matching records'+'</h2><p>Choose another date or filter.</p></section>';
- const time=value=>value?new Date(value).toLocaleTimeString([],{timeZone:'America/Jamaica',hour:'2-digit',minute:'2-digit'}):'—';
- const compact=false;
  const headers=['Client / enquiry','Type','Source','Status','Date Received','Date Due'];
  const rows=entries.map(e=>{
   const status=frontDeskGridStatusOf(e);
@@ -376,9 +381,12 @@ function renderFrontDesk(){
   return `<tr class="fd-appointment-row studio-speedbump-row" data-fd-row-open="${esc(e.id)}" tabindex="0" aria-selected="${e.id===frontDeskSelectedEntry}">${cells.map((cell,i)=>`<td class="${headers[i]==='Type'?'fd-type':headers[i]==='Source'?'fd-source':headers[i]==='Date Received'?'fd-received':headers[i]==='Client / enquiry'?'fd-appointment-copy':''}">${cell}</td>`).join('')}</tr>`;
  }).join('');
  const heading=frontDeskTab==='all'?'Jobs and enquiries':frontDeskTab==='bookings'?'Bookings':frontDeskTab==='jobs'?'Jobs':frontDeskTab==='enquiries'?'Open inquiries':frontDeskTab==='sales'?'Sales & payments':frontDeskMetricView==='deposits'?'Deposits needed':frontDeskMetricView==='confirmation'?'Needs confirmation':frontDeskDate===frontDeskDateKey(new Date())?"Today's appointments":'Appointments';
- genericView.innerHTML=`<section class="fd-reception fd-unified-work" aria-label="Front Desk">${!frontDeskReceptionAvailable?'<p class="fd-warning" role="status">Arrival status is unavailable. Booking and customer details remain accessible.</p>':''}${frontDeskActionError?`<p class="fd-warning" role="alert">${esc(frontDeskActionError)} <button type="button" data-fd-next-retry>Retry</button></p>`:''}<div class="fd-service-desk"><section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions"><div class="fd-create-split"><button type="button" class="primary" data-fd-financial-action="NewSale">＋ New Walk-in Sale</button><button type="button" class="primary" data-fd-create-menu aria-label="More creation actions" aria-haspopup="menu" aria-expanded="false" aria-controls="fdCreateMenu">▾</button></div><div id="fdCreateMenu" popover class="fd-create-menu" role="menu" aria-label="Create at Front Desk"><button type="button" role="menuitem" tabindex="-1" data-fd-new-enquiry><span aria-hidden="true">✉</span> New Enquiry</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-booking><span aria-hidden="true">▦</span> New Booking</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-client hidden><span aria-hidden="true">♙</span> New Client</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-quote hidden><span aria-hidden="true">▤</span> New Quote</button></div><button type="button" class="action" data-fd-financial-action="TakePayment">Receive Payment</button><button type="button" class="action" data-fd-quotations hidden>Quotations</button><button type="button" class="action" data-fd-galleries>Client Galleries${frontDeskGalleryRequests.length?` (${frontDeskGalleryRequests.length})`:``}</button></div><div class="fd-grid-date-tools"><label class="fd-date" ${frontDeskTab==='today'?'':'hidden'}><span class="sr-only">Appointment date</span><span aria-hidden="true">◷ ${esc(new Date(frontDeskDate+'T12:00:00-05:00').toLocaleDateString([],{timeZone:'America/Jamaica',weekday:'long',month:'long',day:'numeric'}))}</span><input class="fd-calendar-native" type="date" data-fd-date aria-label="Appointment date" value="${esc(frontDeskDate)}"></label>${frontDeskReceivedCalendarMarkup()}</div></header><div class="fd-warning" data-fd-intake-status role="status" hidden><span></span> <button type="button" class="action" hidden>Retry</button></div><div class="fd-appointment-scroll"><table class="fd-next-table ${compact?'fd-compact-table':''}"><colgroup><col class="fd-col-client"><col class="fd-col-type"><col class="fd-col-source"><col class="fd-col-status"><col class="fd-col-received"><col class="fd-col-due"></colgroup><thead><tr>${headers.map(label=>`<th ${label==='Date Received'?`aria-sort="${frontDeskSortDirection('received')}"`:label==='Client / enquiry'?`aria-sort="${frontDeskSortDirection('name')}"`:''}>${frontDeskFilterHeader(label,statuses)}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${headers.length}">No matching records.</td></tr>`}</tbody></table></div><div class="fd-pagination" aria-label="Front Desk pages"><span>${total?((frontDeskPage-1)*frontDeskPageSize+1)+'–'+Math.min(frontDeskPage*frontDeskPageSize,total):'0'} of ${total} records</span><button type="button" data-fd-page="${frontDeskPage-1}" ${frontDeskPage<=1?'disabled':''}>Previous</button><span>Page ${frontDeskPage} of ${pages}</span><button type="button" data-fd-page="${frontDeskPage+1}" ${frontDeskPage>=pages?'disabled':''}>Next</button></div></section>${detail}</div></section>`;
+ const loadWarning=frontDeskLoadErrors.length?`<div class="fd-load-warning" role="alert"><strong>Some Front Desk information could not be loaded.</strong> ${frontDeskLoadErrors.map(esc).join(' · ')} <button type="button" data-fd-load-retry class="action">Retry</button></div>`:'';
+ const bookingWarning=bookingId&&bookingIndex<0?'<p class="fd-warning" role="status">This booking is unavailable in the Front Desk queue.</p>':'';
+ genericView.innerHTML=`<section class="fd-reception fd-unified-work fd-front-desk" aria-label="Front Desk">${loadWarning}${bookingWarning}${!frontDeskReceptionAvailable?'<p class="fd-warning" role="status">Arrival status is unavailable. Booking and customer details remain accessible.</p>':''}${frontDeskActionError?`<p class="fd-warning" role="alert">${esc(frontDeskActionError)} <button type="button" data-fd-next-retry>Retry</button></p>`:''}<div class="fd-service-desk"><section class="fd-appointment-list"><header class="fd-grid-toolbar"><div class="fd-new-actions"><div class="fd-create-split"><button type="button" class="primary" data-fd-financial-action="NewSale">＋ New Walk-in Sale</button><button type="button" class="primary" data-fd-create-menu aria-label="More creation actions" aria-haspopup="menu" aria-expanded="false" aria-controls="fdCreateMenu">▾</button></div><div id="fdCreateMenu" popover class="fd-create-menu" role="menu" aria-label="Create at Front Desk"><button type="button" role="menuitem" tabindex="-1" data-fd-new-enquiry><span aria-hidden="true">✉</span> New Enquiry</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-booking><span aria-hidden="true">▦</span> New Booking</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-client hidden><span aria-hidden="true">♙</span> New Client</button><button type="button" role="menuitem" tabindex="-1" data-fd-new-quote hidden><span aria-hidden="true">▤</span> New Quote</button></div><button type="button" class="action" data-fd-financial-action="TakePayment">Receive Payment</button><button type="button" class="action" data-fd-quotations hidden>Quotations</button><button type="button" class="action" data-fd-galleries>Client Galleries${frontDeskGalleryRequests.length?` (${frontDeskGalleryRequests.length})`:``}</button></div><div class="fd-grid-date-tools"><label class="fd-date" ${frontDeskTab==='today'?'':'hidden'}><span class="sr-only">Appointment date</span><span aria-hidden="true">◷ ${esc(new Date(frontDeskDate+'T12:00:00-05:00').toLocaleDateString([],{timeZone:'America/Jamaica',weekday:'long',month:'long',day:'numeric'}))}</span><input class="fd-calendar-native" type="date" data-fd-date aria-label="Appointment date" value="${esc(frontDeskDate)}"></label>${frontDeskReceivedCalendarMarkup()}</div></header><div class="fd-warning" data-fd-intake-status role="status" hidden><span></span> <button type="button" class="action" hidden>Retry</button></div><div class="fd-appointment-scroll"><table class="fd-next-table"><colgroup><col class="fd-col-client"><col class="fd-col-type"><col class="fd-col-source"><col class="fd-col-status"><col class="fd-col-received"><col class="fd-col-due"></colgroup><thead><tr>${headers.map(label=>`<th ${label==='Date Received'?`aria-sort="${frontDeskSortDirection('received')}"`:label==='Client / enquiry'?`aria-sort="${frontDeskSortDirection('name')}"`:''}>${frontDeskFilterHeader(label,statuses)}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${headers.length}">No matching records.</td></tr>`}</tbody></table></div><div class="fd-pagination" aria-label="Front Desk pages"><span>${total?((frontDeskPage-1)*frontDeskPageSize+1)+'–'+Math.min(frontDeskPage*frontDeskPageSize,total):'0'} of ${total} records</span><button type="button" data-fd-page="${frontDeskPage-1}" ${frontDeskPage<=1?'disabled':''}>Previous</button><span>Page ${frontDeskPage} of ${pages}</span><button type="button" data-fd-page="${frontDeskPage+1}" ${frontDeskPage>=pages?'disabled':''}>Next</button></div></section>${detail}</div></section>`;
  if(search){genericView.querySelector('#frontDeskSearch').replaceWith(search);if(focused){search.focus({preventScroll:true});if(range[0]!==null)search.setSelectionRange(...range);}}
  genericView.querySelector('#frontDeskSearch').oninput=e=>{frontDeskTerm=e.target.value;frontDeskPage=1;renderFrontDesk();};
+ genericView.querySelector('[data-fd-load-retry]')?.addEventListener('click',()=>showFrontDesk({workspaceId:frontDeskDashboardWorkspace}));
  genericView.querySelector('[data-fd-next-retry]')?.addEventListener('click',()=>showFrontDesk({workspaceId:frontDeskDashboardWorkspace}));
  genericView.querySelector('[data-fd-date]').onchange=e=>{if(!e.target.value)return;frontDeskDate=e.target.value;frontDeskSelectedEntry='';frontDeskDetails.clear();showFrontDesk({workspaceId:frontDeskDashboardWorkspace}).catch(error=>alert(error.message));};
  updateFrontDeskIntakeStatus();

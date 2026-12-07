@@ -376,7 +376,7 @@
         'work-order-templates':()=>window.StudioWorkOrderTemplates.render(),
         'workflow-automation':()=>window.StudioWorkflowAutomation.render(),
         media:()=>showMediaReview(),
-        frontdesk:()=>showFrontDesk({queue:window.history.state?.studioDashboardQueue,workspaceId:window.history.state?.studioWorkspaceId}),
+        frontdesk:({bookingId}={})=>showFrontDesk({bookingId,queue:window.history.state?.studioDashboardQueue,workspaceId:window.history.state?.studioWorkspaceId}),
         'session-plan':()=>StudioWorkflowViews.showSessionPlan(window.history.state?.studioJobId),
         'session-plan-import':()=>StudioWorkflowViews.showSessionPlan(window.history.state?.studioJobId),
         delivery:()=>StudioWorkflowViews.showDelivery({workspaceId:window.history.state?.studioWorkspaceId}),
@@ -464,7 +464,7 @@
                 if((me?.user||me)?.isAdministrator!==true){window.StudioAccess.page({title:navigationLabels[view]});window.StudioShell?.sync(view);return;}
             }
             if(view==='workspaces'&&context.studioJobId)await window.openWorkspaceJob(context.studioJobId,{navigationRecorded:true,history:false});
-            else await route();
+            else await route(options);
             if(revision===navigationRevision){
                 setActive(view);
                 if(view!=='dashboard'&&typeof renderWorkspaceMenu==='function')renderWorkspaceMenu();
