@@ -54,9 +54,9 @@ test('enquiry popup keeps a failed reply draft and focuses its existing composer
  assert.equal(w.document.activeElement,dialog.querySelector('textarea'));
  const link=dialog.querySelector('.studio-enquiry-history a');assert.equal(link.textContent,'Event details');assert.equal(link.getAttribute('href'),'https://example.test/event?code=1');
  const form=dialog.querySelector('.studio-enquiry-reply');form.elements.body.value='Your reply draft';await form.onsubmit({preventDefault(){}});assert.equal(form.elements.body.value,'Your reply draft');assert.match(form.textContent,/Delivery failed/);
- dialog.querySelector('[data-next-activate]').click();assert.equal(w.document.activeElement,form.elements.body);assert.equal(w.document.querySelectorAll('dialog').length,1);
+ assert.equal(w.document.querySelectorAll('dialog').length,1);
 });
-test('Open Conversation groups message history and reply alongside enquiry details',async t=>{
+test('Open Conversation keeps Association History and footer actions without the Enquiry Details panel',async t=>{
  const {w,set}=setup(t);
  set(row({kind:'enquiry',entityId:'c',jobId:null,canAttach:true}));
  w.eval(read('inquiry-association.js'));
@@ -79,8 +79,7 @@ test('Open Conversation groups message history and reply alongside enquiry detai
  assert.equal(thread.querySelector('details').open,true);
  assert.match(thread.querySelector('.studio-enquiry-message-internal').textContent,/Internal note.*Check photographer availability/s);
  assert.ok(thread.querySelector('textarea'));
- const details=dialog.querySelector('[data-enquiry-details]');
- assert.equal(details.open,false);
+ assert.equal(dialog.querySelector('[data-enquiry-details]'),null);
  assert.ok(dialog.querySelector('footer [name=files]'));
  const footer=dialog.querySelector('footer');
  assert.ok(footer.querySelector('[data-enquiry-prepare]'));
@@ -92,7 +91,6 @@ test('Open Conversation groups message history and reply alongside enquiry detai
  assert.equal(addContact.type,'button');
  addContact.click();
  assert.equal(w.document.querySelectorAll('dialog')[1].querySelector('h2').textContent,'Add alternate contact');
- assert.match(dialog.querySelector('.studio-enquiry-details').textContent,/After this: Assign photographer/);
 });
 test('conversation split Send preserves the selected mode and keeps note attachments internal',async t=>{
  const {w,set}=setup(t);

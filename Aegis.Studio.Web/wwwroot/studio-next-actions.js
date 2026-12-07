@@ -136,16 +136,7 @@
        <p role="alert"></p>
       </div>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
      </section>
-     <aside class="studio-enquiry-rail" aria-label="Enquiry information">
-      <details class="studio-enquiry-disclosure" data-enquiry-details>
-       <summary>Enquiry details</summary>
-       <div class="studio-enquiry-details">
-        <dl><dt>Channel</dt><dd>${esc(conversation.channel||'Not recorded')}</dd></dl>
-        <div data-enquiry-next></div>
-        <div data-enquiry-association></div>
-       </div>
-      </details>
-     </aside>
+     <aside class="studio-enquiry-rail" aria-label="Client association"></aside>
     </div>
     <footer class="studio-enquiry-footer">
      <div class="studio-enquiry-workflow-actions" role="group" aria-label="Enquiry actions">
@@ -168,9 +159,6 @@
      </div>`:''}
     </footer>
     </${contentTag}>`;
-   mount(host.querySelector('[data-enquiry-next]'),row);
-   // Focusing the composer here prevents opening a second enquiry popup from its own action.
-   host.querySelector('[data-next-activate]')?.addEventListener('click',event=>{if(row?.action.route==='reply'){event.stopImmediatePropagation();host.querySelector('textarea[name=body]')?.focus();}},true);
    host.querySelector('[data-enquiry-prepare]').onclick=async()=>{
     try{
      await openPendingBookingForm({...conversation,id},row?.clientId?{id:row.clientId,displayName:conversation.contactName,email:conversation.contactAddress}:undefined);
@@ -178,7 +166,10 @@
     }catch(error){studioShowError(error);}
    };
    if(root.StudioInquiryAssociation){
-    const association=await StudioInquiryAssociation.mount(host.querySelector('[data-enquiry-association]'),id,conversation,async()=>{dialog.close();changed();await openEnquiry(id);});
+    const associationHost=document.createElement('div');
+    associationHost.hidden=true;
+    host.append(associationHost);
+    const association=await StudioInquiryAssociation.mount(associationHost,id,conversation,async()=>{dialog.close();changed();await openEnquiry(id);});
     if(!dialog.isConnected)return dialog;
     const history=association?.querySelector('details');
     if(history){
@@ -192,6 +183,7 @@
      actions.querySelectorAll('button').forEach(button=>button.classList.add('studio-enquiry-button'));
      host.querySelector('.studio-enquiry-workflow-actions').append(actions);
     }
+    associationHost.remove();
    }
    const form=host.querySelector('form.studio-enquiry-reply');
    if(form){
