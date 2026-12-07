@@ -60,8 +60,8 @@ window.StudioClientGalleries = (() => {
             </dl>
             ${g.blockedReason?`<p class="muted">${esc(g.blockedReason)}</p>`:''}
             <div class="client-gallery-actions fd-gallery-actions">
-              ${actions(g,compact).map(([action,label])=>`<button type="button" class="${compact?'fd-text-action':'action'}" data-gallery-action="${action}" data-gallery-id="${esc(g.id)}">${label}</button>`).join('')}
-              ${!jobId&&g.jobId?`<button type="button" class="${compact?'fd-text-action':'action'}" data-job="${esc(g.jobId)}">Open Associated Job</button>`:''}
+              ${actions(g,compact).map(([action,label])=>`<button type="button" class="action${action==='prepare'?' primary':''}" data-gallery-action="${action}" data-gallery-id="${esc(g.id)}">${label}</button>`).join('')}
+              ${!jobId&&g.jobId?`<button type="button" class="action" data-job="${esc(g.jobId)}">Open Associated Job</button>`:''}
             </div>
           </div></article>`;
     }

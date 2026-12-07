@@ -52,7 +52,11 @@ test('Receive Payment opens over Front Desk and begins with one payment for the 
     await settle();
     assert.ok(dialog.matches('dialog.studio-payment-dialog[open]'));
     assert.match(dialog.textContent,/Receive Payment.*Morgan.*Portrait.*Q-0123/s);
-    assert.match(dialog.textContent,/Discounts.*2,000.*GCT.*2,700.*Balance Due.*10,700/s);
+    const breakdown=dialog.querySelector('[data-billing]').closest('details');
+    assert.equal(breakdown.open,false);
+    assert.match(breakdown.textContent,/Discounts.*2,000.*GCT.*2,700.*Balance Due.*10,700/s);
+    assert.match(dialog.querySelector('[data-current-balance]').textContent,/10,700\.00/);
+    assert.equal(dialog.querySelector('[data-payment-remaining-label]').textContent,'Balance after payment');
     assert.equal(dialog.querySelector('[data-amount]').value,'10700.00');
     assert.equal(dialog.querySelector('[data-kind]').value,'Cash');
     assert.equal(dialog.querySelector('[data-cash] input').value,'10700.00');
@@ -77,6 +81,7 @@ test('Cash change, partial payment, multiple methods and removal update allocati
     assert.equal(form.querySelector('[type=submit]').disabled,true);
     first.querySelector('[data-exact-cash]').click();
     assert.equal(first.querySelector('[data-cash] input').value,'5000');
+    assert.match(form.querySelector('[data-current-balance]').textContent,/10,700\.00/);
     assert.match(form.querySelector('[data-payment-remaining]').textContent,/5,700\.00/);
     assert.equal(form.querySelector('[type=submit]').disabled,false);
     form.querySelector('[data-split]').click();
@@ -347,6 +352,7 @@ test('Front Desk Receive Payment selects deposits and balances inside one dialog
     assert.ok(dialog.matches('.studio-payment-dialog[open]'));
     assert.equal(form.querySelector('[type=submit]').disabled,true);
     assert.match(form.querySelector('form > [role=status]').textContent,/Choose a job/);
+    assert.equal(form.querySelector('.studio-payment-account').hidden,true);
     assert.deepEqual([...picker.options].map(option=>option.value),['','job-1','counter-job']);
     assert.equal(calls.length,0);
 

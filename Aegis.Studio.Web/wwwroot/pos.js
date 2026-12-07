@@ -11,7 +11,7 @@ function paymentWrite(url,body,launch){
 }
 
 function openPosBalancePayment(jobId,launch=null,jobs=null){
-    const picker=jobId&&!jobs?'':`<label class="studio-payment-job">Job / Client<select data-job-picker name="jobId" required autofocus>
+    const picker=jobId&&!jobs?'':`<label class="studio-payment-job">Job or client<select data-job-picker name="jobId" required autofocus>
         <option value="">Choose a job…</option>${StudioSubjectPicker.jobOptions(jobs||[],jobId)}</select></label>`;
     return openPaymentCollection({
         title:'Receive Payment',action:'Complete Payment',selection:jobId,picker,
@@ -64,27 +64,47 @@ function openPaymentCollection({title,action,selection,picker='',load}){
     const existing=document.querySelector('.studio-payment-dialog[open]');
     if(existing)return existing;
     const dialog=studioDialog(title,`<form class="studio-compact-form studio-payment-form">
-        <div data-payment-context class="studio-payment-context" hidden></div>
-        <fieldset>${picker}<div data-billing></div><div data-payment-entry hidden></div>
-        <fieldset data-deposit-options hidden disabled><details class="studio-payment-tax-details"><summary>Deposit date and notes</summary>
-            <label>Deposit date<input name="depositDate" type="date" required></label>
-            <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label>
-        </details></fieldset></fieldset>
+        <fieldset class="studio-payment-fields">${picker}
+            <section class="studio-payment-account" aria-label="Payment account" hidden>
+                <div class="studio-payment-account-header">
+                    <div data-payment-context class="studio-payment-context"></div>
+                    <dl class="studio-payment-balance"><dt>Outstanding balance</dt><dd data-current-balance></dd></dl>
+                </div>
+                <details class="studio-payment-disclosure">
+                    <summary>Charges, tax and discounts</summary>
+                    <div data-billing></div>
+                </details>
+            </section>
+            <div data-payment-entry hidden></div>
+            <fieldset data-deposit-options hidden disabled><details class="studio-payment-disclosure">
+                <summary>Deposit date and notes</summary>
+                <label>Deposit date<input name="depositDate" type="date" required></label>
+                <label>Notes<textarea name="notes" rows="2" maxlength="4000"></textarea></label>
+            </details></fieldset>
+        </fieldset>
         <p role="status"></p><div role="alert"></div>
-        <footer class="dialog-actions"><small class="studio-payment-register"></small>
-        <a class="action" href="/?studio=register" target="_blank" rel="noopener" data-open-payment-register hidden>Open Register</a>
-        <button type="button" class="action" data-check-payment-register hidden>Check Register</button>
-        <button type="button" data-cancel>Cancel</button><button type="submit" class="primary" disabled>${esc(action)}</button></footer>
+        <footer class="dialog-actions">
+            <div class="studio-payment-register-line" hidden>
+                <small class="studio-payment-register"></small>
+                <a class="action" href="/?studio=register" target="_blank" rel="noopener" data-open-payment-register hidden>Open Register</a>
+                <button type="button" class="action" data-check-payment-register hidden>Check Register</button>
+            </div>
+            <button type="button" data-cancel>Cancel</button>
+            <button type="submit" class="primary" disabled>${esc(action)}</button>
+        </footer>
     </form>`);
     dialog.classList.add('studio-payment-dialog');
     const form=dialog.querySelector('form'),fields=form.querySelector('fieldset');
-    const contextHost=form.querySelector('[data-payment-context]'),billing=form.querySelector('[data-billing]');
+    const account=form.querySelector('.studio-payment-account'),contextHost=account.querySelector('[data-payment-context]');
+    const currentBalance=account.querySelector('[data-current-balance]'),billing=account.querySelector('[data-billing]');
     const entryHost=form.querySelector('[data-payment-entry]'),register=form.querySelector('.studio-payment-register');
+    const registerLine=register.parentElement;
     const pickerControl=form.elements.jobId||form.elements.bookingId;
     const depositOptions=form.querySelector('[data-deposit-options]');
     const openRegister=form.querySelector('[data-open-payment-register]'),checkRegister=form.querySelector('[data-check-payment-register]');
     function showRegister(){
         register.textContent=StudioPayment.registerLabel(context);
+        registerLine.hidden=!register.textContent;
         openRegister.hidden=checkRegister.hidden=!context?.managementEnabled||!!context.session;
     }
     checkRegister.onclick=async()=>{
@@ -107,7 +127,8 @@ function openPaymentCollection({title,action,selection,picker='',load}){
     const paint=()=>{button.disabled=busy||rejected||!entry?.ready();};
     function showSummary(value,suggested,reset=false){
         summary=value;
-        billing.innerHTML=StudioCommercialUI.priceSummary(summary.pricing,summary)+
+        currentBalance.textContent=summary.balance==null?'Unavailable':StudioPayment.format(summary.balance,summary.currency);
+        billing.innerHTML=StudioCommercialUI.priceSummary(summary.pricing,summary,{asTable:true})+
             (payment.showDeposit&&summary.requiredDeposit>0?StudioCommercialUI.moneyRows([['Required deposit',summary.requiredDeposit],
                 ['Deposit paid',summary.depositPaid],['Remaining required deposit',summary.depositOutstanding,true]],summary.currency):'');
         entry.setTotal(summary.balance,{suggested:suggested??summary.balance,currency:summary.currency,reset});
@@ -142,12 +163,12 @@ function openPaymentCollection({title,action,selection,picker='',load}){
         depositOptions.querySelector('details').open=false;
         form.elements.notes.value='';
         alert.textContent='';
-        billing.innerHTML='';
-        entryHost.hidden=contextHost.hidden=true;
-        register.textContent='';
-        openRegister.hidden=checkRegister.hidden=true;
+        billing.replaceChildren();
+        billing.closest('details').open=false;
+        entryHost.hidden=account.hidden=registerLine.hidden=true;
         paint();
-        status.textContent=id?'Loading payment details…':pickerControl?.name==='jobId'?'Choose a job to see its balance.':'';
+        const selectionLabel=pickerControl?.name==='bookingId'?'booking':'job';
+        status.textContent=id?'Loading payment details…':pickerControl?`Choose a ${selectionLabel} to see its balance.`:'';
         if(!id)return;
         try{
             const value=loaded??await load(id);
@@ -159,11 +180,11 @@ function openPaymentCollection({title,action,selection,picker='',load}){
                 form.elements.depositDate.value=frontDeskDateKey(new Date());
             }
             rejected=Boolean(value.rejection);
-            contextHost.hidden=false;
+            account.hidden=false;
             contextHost.innerHTML=`<strong>${esc(summary.customer)}</strong><span>${esc(summary.description)}</span>
                 ${summary.reference?`<small>${esc(summary.reference)}</small>`:''}`;
             showRegister();
-            entry=StudioPayment.entry(entryHost,paint);
+            entry=StudioPayment.entry(entryHost,paint,{remainingLabel:'Balance after payment'});
             entry.setContext(context);
             showSummary(summary,value.suggested,true);
             watch(version);

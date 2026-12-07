@@ -61,7 +61,36 @@
 .client-gallery-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 10px;
+    gap: 6px;
+}
+
+.client-gallery-actions > button {
+    min-height: 32px;
+    max-width: 100%;
+    padding: 4px 8px;
+    border: 1px solid var(--theme-border, #bec9d3);
+    border-radius: 5px;
+    background: var(--theme-surface, #fff);
+    color: var(--theme-text, #233e57);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.client-gallery-actions > button:enabled:hover {
+    background: var(--theme-surface-2, #edf3f8);
+    border-color: var(--theme-accent, #4d7295);
+}
+.client-gallery-actions > button.primary {
+    background: var(--theme-info-surface, #e3effc);
+    border-color: var(--theme-info, #2c5c8b);
+    color: var(--theme-info, #2c5c8b);
+}
+.client-gallery-actions > button.primary:enabled:hover {
+    background: color-mix(in srgb, var(--theme-info-surface, #e3effc) 85%, var(--theme-info, #2c5c8b));
+}
+.client-gallery-actions > button:focus-visible {
+    outline: 2px solid var(--theme-info, #2c5c8b);
+    outline-offset: 2px;
 }
 
 .client-gallery-list [data-gallery-feedback]:empty {

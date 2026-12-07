@@ -5,7 +5,7 @@ window.StudioPayment = (() => {
     const labels = {Cash:'Cash', Card:'Card · External terminal', BankTransfer:'Bank transfer', Cheque:'Cheque', Other:'Other'};
     const references = {Card:'Terminal transaction reference', BankTransfer:'Bank transaction reference', Cheque:'Cheque reference', Other:'Payment reference'};
 
-    function entry(host, changed = () => {}) {
+    function entry(host, changed = () => {}, {remainingLabel='Balance Due'} = {}) {
         host.classList.add('studio-payment-entry');
         host.innerHTML = `<div data-method-rows></div>
             <div class="studio-payment-split"><label><input type="checkbox" data-split> Split payment</label>
@@ -13,8 +13,9 @@ window.StudioPayment = (() => {
             <dl class="studio-payment-summary" aria-live="polite">
                 <div><dt data-payment-total-label>Total payment</dt><dd data-payment-total></dd></div>
                 <div data-unallocated hidden><dt>Remaining to allocate</dt><dd></dd></div>
-                <div><dt>Balance Due</dt><dd data-payment-remaining></dd></div>
+                <div><dt data-payment-remaining-label></dt><dd data-payment-remaining></dd></div>
             </dl><small class="studio-payment-validation" data-allocation-error role="status" hidden></small>`;
+        host.querySelector('[data-payment-remaining-label]').textContent=remainingLabel;
         const rows=host.querySelector('[data-method-rows]');
         const split=host.querySelector('[data-split]');
         const add=host.querySelector('[data-add-method]');

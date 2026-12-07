@@ -6,7 +6,7 @@ test('client sidebar polls gallery status, shows all accessible jobs, and separa
  const scheduled=[];
  const setTimeout=w.setTimeout.bind(w);
  w.setTimeout=(callback,delay)=>[5000,15000].includes(delay)?(scheduled.push(callback),scheduled.length):setTimeout(callback,delay);
- const first={id:'g1',title:'Portrait collection',jobTitle:'Earlier portrait session',photoCount:5,status:'Preparing'};
+ const first={id:'g1',title:'Portrait collection',jobTitle:'Earlier portrait session',photoCount:5,status:'Preparing',jobId:'expected',canPrepare:true};
  const second={id:'g2',title:'Graduation portraits',jobTitle:'Graduation session',photoCount:10,status:'Awaiting Approval'};
  const preview='https://web.bryanstudiosltd.com/staff-gallery/g1/#grant=staff-only';
  const publicLink='https://web.bryanstudiosltd.com/?gallery=g1#galleries';
@@ -29,9 +29,10 @@ test('client sidebar polls gallery status, shows all accessible jobs, and separa
  assert.equal(fixture.calls.filter(call=>call.url.endsWith('/galleries')).length,1);
  const sidebar=()=>w.document.querySelector('.fd-selected-request .fd-client-galleries');
  assert.match(sidebar().textContent,/Portrait collection.*Preparing.*Earlier portrait session.*5 photographs/s);
- assert.equal(sidebar().querySelector('[data-gallery-action]'),null);
+ assert.match(sidebar().querySelector('button.primary[data-gallery-action="prepare"]').textContent,/Prepare Gallery/);
+ assert.match(sidebar().querySelector('button.action[data-job="expected"]').textContent,/Open Associated Job/);
  assert.equal(sidebar().querySelector('[data-fd-view-galleries]').hidden,false);
- Object.assign(first,{status:'Published / Live',isLive:true,canOpen:true,canCopy:true,canSend:true,canWhatsApp:true,publishedAtUtc:'2026-10-28T20:00:00Z'});
+ Object.assign(first,{status:'Published / Live',canPrepare:false,isLive:true,canOpen:true,canCopy:true,canSend:true,canWhatsApp:true,publishedAtUtc:'2026-10-28T20:00:00Z'});
  await scheduled.at(-1)();
  assert.match(sidebar().textContent,/Published \/ Live.*28 Oct 2026/s);
  assert.equal(sidebar().querySelectorAll('[data-gallery-action]').length,5);
