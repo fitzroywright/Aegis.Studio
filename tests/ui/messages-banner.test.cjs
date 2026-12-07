@@ -15,15 +15,27 @@ async function environment(t,config={}){
  for(const f of ['studio-dialog.js','studio-email-body.js','studio-message-card.js','studio-page.js','messages.js'])w.eval(fs.readFileSync(path.join(root,f),'utf8'));
  await w.showStudioMessages();return {w,calls};
 }
-test('Messages puts controls above both panes and keeps only context and attention on the rail',async t=>{
+test('Unified Inbox puts search and filters above both panes and conversation controls in the reader',async t=>{
  const {w}=await environment(t),d=w.document,content=d.querySelector('.st-content'),banner=content.querySelector(':scope > .studio-inbox-toolbar'),inbox=content.querySelector(':scope > .st-inbox');
- assert.ok(banner);assert.equal(banner.nextElementSibling,inbox);assert.equal(d.querySelector('.st-board > .st-toolbar'),null);
+ const filters=content.querySelector(':scope > .studio-inbox-filters');
+ assert.equal(banner.nextElementSibling,filters);assert.equal(filters.nextElementSibling,inbox);assert.equal(d.querySelector('.st-board > .st-toolbar'),null);
  assert.equal(d.querySelector('.smc-card'),null);assert.equal(d.querySelector('.st-right'),null);assert.ok(d.querySelector('#studioMessageContext').closest('details'));assert.ok(d.querySelector('#studioMessageAttention'));
- for(const id of ['studioInboxJobSelect','studioInboxSearch','studioInboxRefresh','studioAddressBook','newDirectMessage'])assert.ok(banner.querySelector('#'+id),id);
+ for(const id of ['studioInboxJobSelect','studioInboxSearch','studioInboxReadFilter','studioInboxRefresh'])assert.ok(filters.querySelector('#'+id),id);
+ const tools=banner.querySelector('details');
+ assert.ok(tools.querySelector('#studioAddressBook'));assert.ok(tools.querySelector('#studioEmailReview'));assert.equal(tools.open,false);
  assert.equal(d.getElementById('newDirectMessage').textContent,'New Message');
  assert.ok(inbox.querySelector(':scope > .studio-inbox-center'));assert.ok(inbox.querySelector(':scope > #messageConversationPane'));
+ assert.ok(inbox.querySelector('#messageConversationPane #studioInboxShowCollapsed'));assert.ok(inbox.querySelector('#messageConversationPane #studioMessageContext'));
  // Default shared pages retain their title without a duplicate message card.
  const template=d.createElement('template');template.innerHTML=w.StudioPage.html({title:'Another page'});assert.ok(template.content.querySelector('.st-toolbar h1'));assert.equal(template.content.querySelector('.smc-card'),null);
+});
+test('Segmented inbox read filter sends unreadOnly only when Unread is selected',async t=>{
+ const {w,calls}=await environment(t),filter=w.document.getElementById('studioInboxReadFilter');
+ const latestInbox=()=>calls.filter(c=>c.url.startsWith('/api/messages/inbox?')).at(-1).url;
+ filter.querySelector('[value="unread"]').click();
+ assert.match(latestInbox(),/[?&]unreadOnly=true/);
+ filter.querySelector('[value="all"]').click();
+ assert.doesNotMatch(latestInbox(),/unreadOnly/);
 });
 test('Selecting a message still renders history, reply controls and conversation context',async t=>{
  const {w,calls}=await environment(t),d=w.document;await d.querySelector('[data-inbox-message]').onclick();

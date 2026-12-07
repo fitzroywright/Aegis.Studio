@@ -43,7 +43,13 @@
     const deliveryLabel = value => ({ProviderAccepted:'Accepted by provider',Attention:'Needs attention',Pending:'Queued',Retry:'Retry scheduled',Sending:'Sending',Delivered:'Delivered',Excluded:'Router copy excluded'})[value]||value;
     const subtypeLabel = value => ({DeliveryFailure:'Delivery failure',AutomaticReply:'Automatic reply',Verification:'Verification',SecurityAlert:'Security alert',Notification:'System notification'})[value]||value;
     const systemTag = '<small class="studio-system-message-tag">System Message</small>';
-    const inboxDate = value => value ? new Date(value).toLocaleString() : '—';
+    function inboxDate(value) {
+        if (!value) return '—';
+        const date = new Date(value);
+        return date.toDateString() === new Date().toDateString()
+            ? date.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})
+            : date.toLocaleDateString([], {month:'short',day:'numeric',year:'numeric'});
+    }
     const inboxSubject = message => String(message.subject || message.title || String(message.body || '').split('\n')[0] || '(No subject)').slice(0,110);
     const inboxJob = thread => thread.scopeType === 'Job' ? (thread.title || thread.scopeId || 'Job') : '—';
     const inboxRecipient = (message,thread) => (message.recipientAddresses?.length ? message.recipientAddresses.join(', ') : '') || message.recipientUserName || message.recipient || (thread.scopeType === 'Job' ? 'Job team' : thread.scopeType === 'Workspace' ? 'Workspace team' : thread.scopeType === 'Direct' ? thread.title : 'Conversation');
@@ -55,7 +61,7 @@
         const toggle = genericView.querySelector('#studioInboxShowCollapsed');
         if (!toggle) return;
         const expanded = toggle.getAttribute('aria-pressed') === 'true';
-        const disclosures = genericView.querySelectorAll('#messageConversationPane details, .studio-inbox-tools > .studio-context-details');
+        const disclosures = genericView.querySelectorAll('#messageConversationPane details');
         for (const details of disclosures) {
             if (expanded && !details.open) {
                 details.dataset.inboxExpanded = '';
@@ -73,17 +79,64 @@
         conversationView.classList.add('hidden');
         genericView.classList.remove('hidden');
         genericView.innerHTML = StudioPage.html({title:'Messages',className:'st-messages-content',showHeader:false,attention:'<div id="studioMessageAttention" aria-live="polite"><p>Checking your replies…</p></div>',content:`
-            <header class="studio-inbox-toolbar"><div><h2>Unified Inbox</h2><small id="studioInboxCount">Loading messages…</small></div><div class="studio-inbox-tools"><select data-job-picker id="studioInboxJobSelect" aria-label="Filter by job"><option value="">All jobs</option></select><select id="studioInboxReadFilter" aria-label="Filter by read status"><option value="">All messages</option><option value="unread">Unread</option></select><input id="studioInboxSearch" type="search" placeholder="Search messages…" aria-label="Search messages"><button class="action" id="studioInboxRefresh">Refresh</button><button class="action studio-inbox-disclosure-toggle" id="studioInboxShowCollapsed" type="button" aria-pressed="false">Show collapsed content</button><button class="action" id="studioEmailReview">Email routing review</button><button class="action" id="studioAddressBook">Address Book</button><button class="primary" id="newDirectMessage">New Message</button><details class="studio-context-details"><summary>Conversation context</summary><div id="studioMessageContext"><p>Select a message to view its job, recipients and delivery context.</p></div></details></div></header>
+            <header class="studio-inbox-toolbar">
+                <div><h1>Unified Inbox</h1><small id="studioInboxCount" aria-live="polite">Loading messages…</small></div>
+                <div class="studio-inbox-tools">
+                    <details class="studio-inbox-tools-menu">
+                        <summary>Inbox tools</summary>
+                        <div class="studio-inbox-tool-list">
+                            <button class="action" id="studioEmailReview" type="button">Email routing review</button>
+                            <button class="action" id="studioAddressBook" type="button">Address Book</button>
+                        </div>
+                    </details>
+                    <button class="primary" id="newDirectMessage" type="button">New Message</button>
+                </div>
+            </header>
+            <div class="studio-inbox-filters" role="group" aria-label="Message filters">
+                <input id="studioInboxSearch" type="search" placeholder="Search messages…" aria-label="Search messages" value="${esc(inboxQuery)}">
+                <select data-job-picker id="studioInboxJobSelect" aria-label="Filter by job"><option value="">All jobs</option></select>
+                <div id="studioInboxReadFilter" class="studio-inbox-read-filter" role="group" aria-label="Filter by read status">
+                    <label><input id="studioInboxAll" name="studioInboxRead" type="radio" value="all" ${inboxUnreadOnly?'':'checked'}><span>All</span></label>
+                    <label><input name="studioInboxRead" type="radio" value="unread" ${inboxUnreadOnly?'checked':''}><span>Unread</span></label>
+                </div>
+                <button class="action" id="studioInboxRefresh" type="button" aria-label="Refresh messages" title="Refresh messages">↻</button>
+            </div>
             <div class="st-inbox">
                 <section class="studio-inbox-center">
-
-                    <div class="studio-inbox-table-wrap" id="studioInboxRows" role="list" aria-label="Messages"><div class="studio-inbox-loading">Loading messages…</div></div>
-                    <nav class="studio-inbox-pagination" aria-label="Message pages"><button id="studioInboxPrevious" class="action">Previous</button><span id="studioInboxPage"></span><button id="studioInboxNext" class="action">Next</button></nav>
+                    <header class="studio-inbox-list-heading"><h2>Messages</h2><span>Newest first</span></header>
+                    <div class="studio-inbox-table-wrap" id="studioInboxRows" role="region" aria-label="Messages"><div class="studio-inbox-loading">Loading messages…</div></div>
+                    <nav class="studio-inbox-pagination" aria-label="Message pages"><span id="studioInboxPage"></span><div><button id="studioInboxPrevious" class="action" type="button" aria-label="Previous page">‹</button><button id="studioInboxNext" class="action" type="button" aria-label="Next page">›</button></div></nav>
                 </section>
-                <section id="messageConversationPane" class="message-conversation-pane studio-inbox-reading"><div class="empty-state"><h2>Select a message</h2><p>Read the conversation and reply here.</p></div></section>
+                <section id="messageConversationPane" class="message-conversation-pane studio-inbox-reading" aria-labelledby="studioInboxConversationTitle">
+                    <header class="message-conversation-header">
+                        <h2 id="studioInboxConversationTitle">Select a message</h2>
+                        <p id="studioInboxConversationMeta">Read the conversation and reply here.</p>
+                        <div class="studio-inbox-reader-tools" hidden>
+                            <button class="action studio-inbox-disclosure-toggle" id="studioInboxShowCollapsed" type="button" aria-pressed="false">Show collapsed content</button>
+                            <details class="studio-context-details"><summary>Conversation context</summary><div id="studioMessageContext"></div></details>
+                        </div>
+                    </header>
+                </section>
             </div>`});
         StudioPage.bind(genericView,current);
-        void window.StudioAnnouncements?.attachComposer(genericView.querySelector('.studio-inbox-tools'),current);
+        const toolsMenu = genericView.querySelector('.studio-inbox-tools-menu');
+        const toolList = toolsMenu.querySelector('.studio-inbox-tool-list');
+        void window.StudioAnnouncements?.attachComposer(toolList,current);
+        toolList.addEventListener('click', event => {
+            if (event.target.closest('button')) {
+                toolsMenu.open = false;
+                if (toolList.contains(document.activeElement)) toolsMenu.querySelector('summary').focus();
+            }
+        });
+        toolsMenu.addEventListener('focusout', event => {
+            if (!toolsMenu.contains(event.relatedTarget)) toolsMenu.open = false;
+        });
+        toolsMenu.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && toolsMenu.open) {
+                toolsMenu.open = false;
+                toolsMenu.querySelector('summary').focus();
+            }
+        });
         document.getElementById('newDirectMessage').onclick = startDirect;
         document.getElementById('studioAddressBook').onclick = () => showAddressBook();
         document.getElementById('studioInboxPrevious').onclick=()=>{inboxOffset=Math.max(0,inboxOffset-100);void loadInbox(true);};
@@ -158,37 +211,64 @@
     }
     function renderInbox(selectionOnly=false){
         const body=document.getElementById('studioInboxRows');if(!body)return;
-        if(selectionOnly){body.querySelectorAll('[data-inbox-message]').forEach(row=>{const selected=row.dataset.inboxMessage===inboxSelection;row.classList.toggle('selected',selected);row.setAttribute('aria-selected',String(selected));});return;}
+        if(selectionOnly){body.querySelectorAll('[data-inbox-message]').forEach(row=>{const selected=row.dataset.inboxMessage===inboxSelection;row.classList.toggle('selected',selected);row.setAttribute('aria-current',String(selected));});return;}
         const rows=inboxRows;
         StudioPage.setCount(rows.length+' messages');
         document.getElementById('studioInboxCount').textContent=inboxTotal+' messages'+(inboxFilter?' in selected job':'');
         document.getElementById('studioInboxPage').textContent=rows.length?(inboxOffset+1)+'–'+(inboxOffset+rows.length)+' of '+inboxTotal:'No messages';
         document.getElementById('studioInboxPrevious').disabled=inboxOffset===0;
         document.getElementById('studioInboxNext').disabled=inboxOffset+rows.length>=inboxTotal;
-        const groups=[{title:'Messages',items:rows}];
-        const markup=groups.map(group=>'<section class="studio-inbox-group"><div class="studio-inbox-group-heading"><span>⌄</span> '+esc(group.title)+': '+group.items.length+' item(s)</div>'+group.items.map(({thread,message,isUnread,isSystemMessage})=>'<div role="listitem" tabindex="0" data-inbox-thread="'+esc(thread.id)+'" data-inbox-message="'+esc(message.id)+'" class="studio-inbox-message-row '+(isUnread?'is-unread ':'')+(inboxSelection===message.id?'selected':'')+'"><div class="studio-inbox-message-top"><strong class="studio-inbox-message-sender">'+esc(message.senderUserName||'Unknown')+'</strong><strong class="studio-inbox-message-subject">'+(isSystemMessage?systemTag+' ':'')+esc(inboxSubject(message))+'</strong><time>'+esc(inboxDate(message.createdAtUtc))+'</time></div><div class="studio-inbox-message-bottom"><span class="studio-inbox-message-job">'+esc(inboxJob(thread))+'</span><span class="studio-inbox-message-preview">'+esc(inboxMessagePreview(message))+'</span><span class="studio-inbox-message-recipient">To: '+esc(inboxRecipient(message,thread))+'</span></div></div>').join('')+'</section>').join('') || '<div class="studio-inbox-loading">No messages.</div>';
-        const group=body.querySelector('.studio-inbox-group');
-        if(group&&rows.length){
-            const top=body.scrollTop,left=body.scrollLeft,template=document.createElement('template');template.innerHTML=markup;
-            const next=template.content.querySelector('.studio-inbox-group');
-            group.firstElementChild.innerHTML=next.firstElementChild.innerHTML;
-            const existing=new Map([...group.querySelectorAll('[data-inbox-message]')].map(row=>[row.dataset.inboxMessage,row]));
-            let cursor=group.firstElementChild.nextSibling;
-            for(const value of [...next.querySelectorAll('[data-inbox-message]')]){
-                const row=existing.get(value.dataset.inboxMessage)||value;
-                row.className=value.className;row.dataset.inboxThread=value.dataset.inboxThread;
-                if(row.innerHTML!==value.innerHTML)row.innerHTML=value.innerHTML;
-                if(row!==cursor)group.insertBefore(row,cursor);cursor=row.nextSibling;
+        const markup = rows.map(({thread,message,isUnread,isSystemMessage}) => {
+            const sender = message.senderUserName || 'Unknown';
+            const initials = sender.trim().split(/[\s@._-]+/).slice(0,2).map(part=>[...part][0]||'').join('').toUpperCase();
+            const selected = inboxSelection === message.id;
+            const job = inboxJob(thread);
+            const recipient = inboxRecipient(message,thread);
+            return `<button type="button" data-inbox-thread="${esc(thread.id)}" data-inbox-message="${esc(message.id)}"
+                class="studio-inbox-message-row${isUnread?' is-unread':''}${selected?' selected':''}" aria-current="${selected}">
+                <span class="studio-inbox-message-initials" aria-hidden="true">${esc(initials)}</span>
+                <span class="studio-inbox-message-content">
+                    <span class="studio-inbox-message-top">
+                        <strong class="studio-inbox-message-sender" title="${esc(sender)}">${esc(sender)}</strong>
+                        <time title="${esc(message.createdAtUtc ? new Date(message.createdAtUtc).toLocaleString() : '')}">${esc(inboxDate(message.createdAtUtc))}</time>
+                        ${isUnread?'<span class="studio-inbox-unread-dot" role="img" aria-label="Unread"></span>':''}
+                    </span>
+                    <span class="studio-inbox-message-subject" title="${esc(inboxSubject(message))}">${isSystemMessage?systemTag+' ':''}${esc(inboxSubject(message))}</span>
+                    <span class="studio-inbox-message-preview">${esc(inboxMessagePreview(message))}</span>
+                    <span class="studio-inbox-message-recipient" title="${esc(job==='—'?'To: '+recipient:job+' · To: '+recipient)}">${job==='—'?'':esc(job)+' · '}To: ${esc(recipient)}</span>
+                </span>
+            </button>`;
+        }).join('');
+        if (rows.length) {
+            const top = body.scrollTop;
+            const template = document.createElement('template');
+            template.innerHTML = markup;
+            const existing = new Map([...body.querySelectorAll('[data-inbox-message]')].map(row=>[row.dataset.inboxMessage,row]));
+            let cursor = body.firstChild;
+            for (const value of [...template.content.children]) {
+                const row = existing.get(value.dataset.inboxMessage) || value;
+                row.className = value.className;
+                row.dataset.inboxThread = value.dataset.inboxThread;
+                row.setAttribute('aria-current', value.getAttribute('aria-current'));
+                if (row.innerHTML !== value.innerHTML) row.innerHTML = value.innerHTML;
+                if (row !== cursor) body.insertBefore(row,cursor);
+                cursor = row.nextSibling;
             }
-            while(cursor){const old=cursor;cursor=cursor.nextSibling;old.remove();}
-            body.scrollTop=top;body.scrollLeft=left;
-        }else body.innerHTML=rows.length?markup:'<div class="studio-inbox-loading">No messages match the selected filters.</div>';
+            while (cursor) {
+                const old = cursor;
+                cursor = cursor.nextSibling;
+                old.remove();
+            }
+            body.scrollTop = top;
+        } else {
+            body.innerHTML = '<div class="studio-inbox-loading">No messages match the selected filters.</div>';
+        }
         body.querySelectorAll('[data-inbox-message]').forEach(row=>{
             const open=async()=>{
                 const selected=inboxRows.find(item=>item.message.id===row.dataset.inboxMessage);
                 if(selected)await selectInboxMessage(selected.thread.id,selected.message.id,selected.isSystemMessage?'SystemMessage':selected.thread.kind);
             };
-            row.onclick=open;row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();void open();}};
+            row.onclick=open;
         });
     }
 
@@ -235,9 +315,8 @@
         if(!pane||pane!==document.getElementById('messageConversationPane')||revision!==threadRevision)return;
         const {summary,message,headers,files,canManage}=original;
         setConversationContext('System Message','Email',message.senderUserName,'');
-        pane.innerHTML=`<div class="message-conversation-header"><div><h2>System Message</h2><p>${esc(subtypeLabel(summary.classification.subtype))}</p></div></div>
-            <div class="studio-message-history">${renderMessage({...message,originalHeaders:headers,canClassify:canManage},files.map(file=>({...file,messageId:id})))}</div>`;
-        syncInboxDisclosures();
+        renderInboxReader(pane, 'System Message', subtypeLabel(summary.classification.subtype),
+            `<div class="studio-message-history">${renderMessage({...message,originalHeaders:headers,canClassify:canManage},files.map(file=>({...file,messageId:id})))}</div>`);
         bindEmailClassification(pane,async()=>{
             await loadInbox(false);
             if(!pane.isConnected||revision!==threadRevision)return;
@@ -262,7 +341,7 @@
         }catch(error){
             if(inboxSelection!==messageId) return;
             const pane=document.getElementById('messageConversationPane');
-            if(pane)pane.innerHTML='<p role="alert">'+esc(error.message)+'</p>';
+            if(pane)renderInboxReader(pane, 'Unable to open message', '', '<p class="studio-inbox-loading" role="alert">'+esc(error.message)+'</p>', false);
         }
         if(inboxSelection!==messageId)return;
         const row=[...document.querySelectorAll('#studioInboxRows [data-inbox-message]')]
@@ -485,6 +564,16 @@
         };
     }
 
+    function renderInboxReader(pane, title, metadata, content, hasConversation = true) {
+        const header = pane.firstElementChild;
+        header.querySelector('h2').textContent = title;
+        header.querySelector('p').textContent = metadata;
+        header.querySelector('.studio-inbox-reader-tools').hidden = !hasConversation;
+        while (header.nextSibling) header.nextSibling.remove();
+        pane.insertAdjacentHTML('beforeend', content);
+        if (hasConversation) syncInboxDisclosures();
+    }
+
     function setConversationContext(title, scope, sender, recipients, outcomes = []) {
         const panel=document.getElementById('studioMessageContext');
         if(!panel)return;
@@ -500,14 +589,16 @@
         const senders=(identities?.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
         const replyChoices=senders.length?senders:[{type:'Workspace',label:'Reply'}];
         const defaultSender=senders.find(identity=>identity.type===identities?.defaultIdentity)?.type||senders.find(identity=>identity.isDefault)?.type||senders[0]?.type||'Workspace';
-        pane.innerHTML=`<div class="message-conversation-header"><div><h2>${esc(conversation.subject)}</h2><p>${esc(conversation.contactName)} · ${esc(conversation.contactAddress)}</p></div></div><div class="studio-message-history">${conversation.messages.map(m=>renderMessage({id:m.id,senderUserName:m.author,body:m.body,externalMessageId:m.externalMessageId,createdAtUtc:m.createdAt},[])).join('')}${files.length?`<div class="studio-message-files">${files.map(f=>`<a href="/api/attachments/${encodeURIComponent(f.id)}" data-studio-attachment-name="${esc(f.fileName)}" target="_blank" rel="noopener">${esc(f.fileName)}<small data-intake-file="${esc(f.fileName)}"></small></a>`).join('')}</div>`:''}</div>
-            <form id="legacyMessageComposer" class="studio-message-composer"><div><textarea name="body" maxlength="10000" placeholder="Write a reply…" required></textarea><p id="legacySendFeedback" role="status"></p></div><div class="studio-compose-actions"><span class="studio-send-split" role="group" aria-label="Send reply or add internal note"><button class="primary" type="submit">Send</button><select name="replyMode" aria-label="Reply sender or internal note">${replyChoices.map(identity=>`<option value="${esc(identity.type)}" ${identity.type===defaultSender?'selected':''}>${esc(identity.label)}</option>`).join('')}<option value="Internal">Internal note</option></select></span></div></form>`;
-        syncInboxDisclosures();
+        renderInboxReader(pane, conversation.subject, [conversation.contactName, conversation.contactAddress, conversation.channel].filter(Boolean).join(' · '),
+            `<div class="studio-message-history">${conversation.messages.map(m=>renderMessage({id:m.id,senderUserName:m.author,body:m.body,externalMessageId:m.externalMessageId,createdAtUtc:m.createdAt},[])).join('')}${files.length?`<div class="studio-message-files">${files.map(f=>`<a href="/api/attachments/${encodeURIComponent(f.id)}" data-studio-attachment-name="${esc(f.fileName)}" target="_blank" rel="noopener">${esc(f.fileName)}<small data-intake-file="${esc(f.fileName)}"></small></a>`).join('')}</div>`:''}</div>
+            <form id="legacyMessageComposer" class="studio-message-composer"><div><label class="studio-inbox-reply-label" for="legacyMessageBody">Reply</label><textarea id="legacyMessageBody" name="body" maxlength="10000" placeholder="Write a reply…" required></textarea><p id="legacySendFeedback" role="status"></p></div><div class="studio-compose-actions"><span class="studio-send-split" role="group" aria-label="Send reply or add internal note"><button class="primary" type="submit">Send</button><select name="replyMode" aria-label="Reply sender or internal note">${replyChoices.map(identity=>`<option value="${esc(identity.type)}" ${identity.type===defaultSender?'selected':''}>${esc(identity.label)}</option>`).join('')}<option value="Internal">Internal note</option></select></span></div></form>`);
         StudioMessageCard.bindEditors(pane);
         bindEmailClassification(pane,()=>selectInboxMessage(id,inboxSelection||'', 'Conversation'));
-        await window.StudioInquiryAssociation?.mount(pane,id,conversation,()=>openLegacyConversation(id));
+        const history = pane.querySelector('.studio-message-history');
+        await window.StudioInquiryAssociation?.mount(history,id,conversation,()=>openLegacyConversation(id));
+        if (!history.isConnected || revision !== threadRevision) return false;
         syncInboxDisclosures();
-        const deliveryHost=document.createElement('div');deliveryHost.className='studio-delivery-details';pane.querySelector('.studio-message-history')?.append(deliveryHost);
+        const deliveryHost=document.createElement('div');deliveryHost.className='studio-delivery-details';history.append(deliveryHost);
         const refreshDeliveries=async()=>{if(!deliveryHost.isConnected)return;try{
             const state=await json(`/api/intake/${id}/status`);if(!deliveryHost.isConnected)return;
             const deliveries=state.deliveries||[];
@@ -524,6 +615,7 @@
         const displayedIncoming=(conversation.messages||[]).filter(message=>message.externalMessageId
             &&pane.querySelector('.studio-chat-message[data-message-id="'+CSS.escape(message.id)+'"]'));
         await Promise.all(displayedIncoming.map(message=>json('/api/messages/conversations/'+id+'/messages/'+message.id+'/displayed',{method:'POST'}).catch(()=>null)));
+        if (!history.isConnected || revision !== threadRevision) return false;
         const replyForm=document.getElementById('legacyMessageComposer');
         const replyMode=replyForm.elements.replyMode;
         const sendButton=replyForm.querySelector('[type=submit]');
@@ -564,20 +656,21 @@
         selectedRecipients=recipients;sendRequestId=null;
         selectedSubject=[...messages].reverse().find(m=>m.subject&&!m.isSystemMessage)?.subject||thread?.title||'Studio message';
         setConversationContext(thread?.title||selectedSubject,thread?.scopeType,identity?.emailAddress||identity?.displayName,recipients.map(r=>r.displayName).join(', '),deliveries);
-        pane.innerHTML = `
-            <div class="message-conversation-header"><div><h2>${esc(thread?.title || 'Messages')}</h2><p>${esc(thread?.scopeType || '')} · From: ${esc(identity?.emailAddress||identity?.displayName||'Studio')} · To: ${esc(recipients.map(r=>r.displayName).join(', ')||'Internal team')}</p></div></div>
+        const conversationMeta = [thread?.scopeType, 'From: '+(identity?.emailAddress||identity?.displayName||'Studio'),
+            'To: '+(recipients.map(r=>r.displayName).join(', ')||'Internal team')].filter(Boolean).join(' · ');
+        renderInboxReader(pane, selectedSubject, conversationMeta, `
             <div id="studioMessageHistory" class="studio-message-history">
                 ${messages.map(message=>renderMessage(message,threadAttachments,deliveries)).join('') || '<div class="empty-state compact"><p>No messages yet. Start the conversation.</p></div>'}
             </div>
             <form id="studioMessageComposer" class="studio-message-composer">
                 <div class="message-composer-input-wrap">
+                    <label class="studio-inbox-reply-label" for="studioMessageBody">Reply</label>
                     <textarea id="studioMessageBody" maxlength="10000" placeholder="Write a message… Use @ to mention a Studio user." required></textarea>
                     <div id="mentionSuggestions" class="mention-suggestions" hidden></div><span id="studioSendFeedback" role="status"></span>
                 </div>
-                <div class="studio-compose-actions"><label class="action message-attachment-control">Attach document<input id="studioMessageFile" type="file" multiple hidden></label>
+                <div class="studio-compose-actions"><label class="action message-attachment-control">Attach files<input id="studioMessageFile" type="file" multiple></label>
                 <button class="action" id="studioWhatsAppSend" type="button" title="Send this message to the photographer via WhatsApp">WhatsApp</button><button class="primary" type="submit">Send</button></div>
-            </form>`;
-        syncInboxDisclosures();
+            </form>`);
         StudioMessageCard.bindEditors(pane);
         bindEmailClassification(pane,()=>openThread(id));
         document.getElementById('studioMessageComposer').onsubmit = sendMessage;
@@ -969,7 +1062,8 @@
         await window.studioNavigate('messages');
         if(jobId||kind==='SystemMessage') {
             inboxFilter=jobId||'';
-            if(kind==='SystemMessage'){inboxQuery='';document.getElementById('studioInboxSearch').value='';document.getElementById('studioInboxReadFilter').value='';}
+            if(kind==='SystemMessage'){inboxQuery='';document.getElementById('studioInboxSearch').value='';}
+            document.getElementById('studioInboxAll').checked=true;
             inboxUnreadOnly=false;
             inboxOffset=0;
             await loadInbox(true);

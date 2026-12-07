@@ -95,7 +95,8 @@ test('Unified Inbox temporarily expands its own disclosures and restores their p
   const select=()=>w.document.querySelector('[data-inbox-message]').onclick();
   const pane=()=>w.document.getElementById('messageConversationPane');
   const quoted=()=>pane().querySelector('.studio-email-signature');
-  const context=()=>w.document.querySelector('.studio-inbox-tools > details');
+  const context=()=>pane().querySelector('.studio-inbox-reader-tools > details');
+  const tools=w.document.querySelector('.studio-inbox-tools-menu');
   assert.equal(button().getAttribute('aria-pressed'),'false');
   await select();
   const delivery=pane().querySelector('.studio-delivery-details');
@@ -106,6 +107,7 @@ test('Unified Inbox temporarily expands its own disclosures and restores their p
   assert.equal(button().getAttribute('aria-pressed'),'true');
   assert.equal(quoted().open,true);
   assert.equal(context().open,true);
+  assert.equal(tools.open,false);
   assert.equal(w.conversationView.querySelector('details').open,false);
   assert.equal(composer.value,'Keep my draft');
   button().click();
@@ -181,7 +183,7 @@ test('System Message opens its complete original in the Unified Inbox reading pa
   await new Promise(resolve=>setImmediate(resolve));
   const pane=w.document.getElementById('messageConversationPane');
   assert.equal(pane.querySelector('.studio-chat-body').textContent,'  Verify 123456\n<original>\nVerification page  ');
-  const originalHeaders=pane.querySelector('details');
+  const originalHeaders=pane.querySelector('.studio-chat-message details');
   assert.match(originalHeaders.textContent,/X-Provider: <header>/);
   assert.equal(originalHeaders.open,false);
   w.document.getElementById('studioInboxShowCollapsed').click();

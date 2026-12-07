@@ -1,18 +1,243 @@
-/* The full-width inbox controls sit above the message list and reading pane. */
-.st-inbox{display:grid;grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr);gap:8px;flex:1;min-height:0;min-width:0}
-.studio-inbox-center{display:flex;flex-direction:column;overflow:hidden;min-width:0;min-height:0;border:1px solid var(--studio-grid-border);border-radius:4px;background:var(--studio-card-surface)}
-.studio-inbox-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;flex:none;padding:8px;background:var(--studio-grid-header-bg,var(--theme-header));color:var(--studio-grid-header-text,var(--studio-page-header-text));border-bottom:1px solid var(--studio-grid-border)}.studio-inbox-toolbar h2{margin:0;font-size:13px}.studio-inbox-toolbar small{font-size:11px}.studio-inbox-tools{display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:1 1 400px;min-width:0;margin-top:0}.studio-inbox-tools input,.studio-inbox-tools select{width:100%;min-width:0;flex:1 1 120px;font-size:12px;padding:5px}.studio-inbox-tools input{background:var(--studio-page-search-bg);color:var(--studio-page-header-text);border-color:var(--studio-page-search-border)}.studio-inbox-tools input::placeholder{color:var(--studio-page-header-text);opacity:.9}.studio-inbox-tools button{font-size:11px;padding:5px 7px}
-.studio-inbox-tools .studio-inbox-disclosure-toggle[aria-pressed=true]{border-color:var(--theme-info,#245e91);background:var(--theme-info-surface,#e8f1fc);color:var(--theme-info,#245e91);font-weight:600}
-.studio-inbox-table-wrap{overflow-x:hidden;overflow-y:auto;min-height:0;flex:1;overscroll-behavior:contain}.studio-inbox-group-heading{padding:5px 8px;background:var(--theme-surface-2);color:var(--theme-muted);font-size:11px;position:sticky;top:0;z-index:1}.studio-inbox-message-row{padding:9px 8px;border-bottom:1px solid var(--studio-grid-border);background:var(--studio-card-surface);color:var(--theme-text);cursor:pointer}.studio-inbox-message-row.selected{background:var(--theme-accent-soft);box-shadow:inset 3px 0 var(--theme-accent)}.studio-inbox-message-top{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;font-size:12px}.studio-inbox-message-top time{font-size:11px;color:var(--theme-muted)}.studio-inbox-message-sender,.studio-inbox-message-subject{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* Unified Inbox */
+.st-messages-content {
+  --studio-content-gap:12px;
+  --studio-content-padding:clamp(10px, 1.5vw, 24px);
+  --studio-content-overflow:auto;
+  --inbox-border:var(--studio-grid-border);
+  --inbox-surface:var(--studio-card-surface);
+  --inbox-tint:var(--theme-surface-2);
+  --inbox-info:var(--theme-info,#245e91);
+  --inbox-info-surface:var(--theme-info-surface,#e8f1fc);
+}
+.st-messages-content > .st-board > .st-content {background:var(--inbox-tint)}
+.studio-inbox-toolbar,.studio-inbox-tools,.studio-inbox-filters,.studio-inbox-reader-tools {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  flex:none;
+  gap:8px;
+}
+.studio-inbox-toolbar {justify-content:space-between}
+.studio-inbox-toolbar h1 {font-size:clamp(21px, 2.1vw, 30px);margin:0 0 3px}
+.studio-inbox-toolbar small {font-size:13px;color:var(--theme-muted)}
+.studio-inbox-filters {
+  padding:8px;
+  border:1px solid var(--inbox-border);
+  border-radius:8px;
+  background:var(--inbox-surface);
+}
+.studio-inbox-filters input[type=search],.studio-inbox-filters select {
+  min-width:0;
+  min-height:34px;
+  border:1px solid var(--inbox-border);
+  border-radius:6px;
+  padding:5px 9px;
+  color:var(--theme-text);
+}
+.studio-inbox-filters input[type=search] {flex:1 1 230px;background:var(--inbox-tint)}
+.studio-inbox-filters input[type=search]::placeholder {color:var(--theme-muted)}
+.studio-inbox-filters select {max-width:min(36%, 270px);background:var(--inbox-surface)}
+.studio-inbox-read-filter {display:flex;align-items:center;gap:2px}
+.studio-inbox-read-filter label,.st-inbox .message-attachment-control {position:relative;cursor:pointer}
+.studio-inbox-read-filter input,.st-inbox .message-attachment-control input {
+  position:absolute;
+  width:1px;
+  height:1px;
+  min-height:0;
+  opacity:0;
+}
+.studio-inbox-read-filter span {display:block;padding:7px 9px;border-radius:5px;color:var(--theme-muted)}
+.studio-inbox-read-filter input:checked + span {background:var(--inbox-info-surface);color:var(--inbox-info);font-weight:650}
+.studio-inbox-read-filter input:focus-visible + span,.st-inbox .message-attachment-control:focus-within {
+  outline:2px solid var(--inbox-info);
+  outline-offset:2px;
+}
+.st-messages-content .action,.studio-inbox-tools-menu > summary,.studio-inbox-reader-tools summary {
+  padding:6px 9px;
+  border:1px solid var(--studio-control-border);
+  border-radius:6px;
+  background:var(--inbox-surface);
+  color:var(--theme-text);
+  font-weight:650;
+}
+.st-messages-content :is(.action:enabled,summary,.message-attachment-control):hover {background:var(--inbox-tint)}
+.studio-inbox-tools-menu,.studio-inbox-reader-tools > details {position:relative;margin:0}
+.studio-inbox-tools-menu > summary,.studio-inbox-reader-tools summary {cursor:pointer;list-style:none}
+.studio-inbox-tools-menu > summary::after,.studio-inbox-reader-tools summary::after {
+  content:"";
+  display:inline-block;
+  width:.4em;
+  height:.4em;
+  margin:0 .2em .25em .55em;
+  border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg);
+}
+.studio-inbox-tool-list {
+  position:absolute;
+  z-index:5;
+  right:0;
+  top:calc(100% + 5px);
+  width:max-content;
+  max-width:calc(100vw - 30px);
+  display:grid;
+  gap:4px;
+  padding:5px;
+  border:1px solid var(--inbox-border);
+  border-radius:7px;
+  background:var(--inbox-surface);
+  box-shadow:0 5px 18px #0002;
+}
+.studio-inbox-tool-list button {text-align:left;white-space:normal}
+.studio-inbox-toolbar .primary,.st-inbox .studio-message-composer .primary {
+  --inbox-primary:#244f77;
+  padding:7px 11px;
+  background:var(--inbox-primary);
+  color:#fff;
+  border:1px solid var(--inbox-primary);
+  border-radius:6px;
+  font-weight:650;
+}
+.studio-inbox-toolbar .primary:hover,.st-inbox .studio-message-composer .primary:enabled:hover {background:#32638e}
+#studioInboxRefresh {min-width:34px;min-height:34px;font-size:17px;line-height:1}
+
+.st-inbox {display:grid;grid-template-columns:minmax(220px, 9fr) minmax(0, 16fr);gap:12px;flex:1;min-height:420px;min-width:0}
+.studio-inbox-center,.st-inbox > .studio-inbox-reading {
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  min-height:0;
+  overflow:hidden;
+  border:1px solid var(--inbox-border);
+  border-radius:8px;
+  background:var(--inbox-surface);
+}
+.studio-inbox-list-heading,.studio-inbox-pagination {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  flex:none;
+  padding:9px 12px;
+  color:var(--theme-muted);
+}
+.studio-inbox-list-heading {border-bottom:1px solid var(--inbox-border);font-weight:650}
+.studio-inbox-list-heading h2 {margin:0;font-size:13px}
+.studio-inbox-pagination {border-top:1px solid var(--inbox-border);background:var(--inbox-tint)}
+.studio-inbox-pagination > div {display:flex;gap:4px}
+.studio-inbox-pagination button.action {padding:2px 8px;font-size:15px;line-height:1}
+.studio-inbox-pagination button:disabled {opacity:.45}
+.studio-inbox-table-wrap {overflow:auto;min-height:0;flex:1;overscroll-behavior:contain}
+.studio-inbox-message-row {
+  display:flex;
+  align-items:flex-start;
+  width:100%;
+  gap:10px;
+  padding:9px 12px;
+  border:0;
+  border-bottom:1px solid var(--inbox-border);
+  border-radius:0;
+  background:var(--inbox-surface);
+  color:var(--theme-text);
+  text-align:left;
+  cursor:pointer;
+}
+.studio-inbox-message-row.selected {background:var(--inbox-info-surface);box-shadow:inset 3px 0 var(--inbox-info)}
+.studio-inbox-message-initials {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:30px;
+  height:30px;
+  border-radius:6px;
+  background:var(--inbox-tint);
+  color:var(--inbox-info);
+  font-size:11px;
+  font-weight:700;
+}
+.studio-inbox-message-content {display:grid;gap:2px;min-width:0;flex:1}
+.studio-inbox-message-top {display:flex;align-items:center;min-width:0;gap:6px}
+.studio-inbox-message-sender {flex:1;font-size:13px}
+.studio-inbox-message-top time {flex:none;font-size:11px;color:var(--theme-muted);white-space:nowrap}
+.studio-inbox-unread-dot {flex:none;width:7px;height:7px;border-radius:50%;background:var(--inbox-info)}
+.studio-inbox-message-row.is-unread .studio-inbox-message-subject {font-weight:700}
+.studio-inbox-message-sender,.studio-inbox-message-subject,.studio-inbox-message-preview,.studio-inbox-message-recipient {
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.studio-inbox-message-preview,.studio-inbox-message-recipient {color:var(--theme-muted)}
+.studio-inbox-message-recipient {font-size:11px}
+.studio-inbox-loading {padding:14px}
 .studio-system-message-tag{display:inline-block;padding:2px 6px;border-radius:6px;background:var(--theme-accent-soft);color:var(--theme-text);font-weight:600;white-space:nowrap}
-.studio-inbox-message-bottom{display:grid;gap:3px;font-size:11px;color:var(--theme-muted);margin-top:5px}.studio-inbox-message-job{color:var(--theme-accent)}.studio-inbox-message-preview{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.studio-inbox-message-recipient{overflow-wrap:anywhere}.studio-inbox-loading{padding:12px;font-size:12px}.studio-inbox-pagination{display:flex;justify-content:space-between;gap:5px;padding:6px;border-top:1px solid var(--studio-grid-border);flex:none;font-size:11px}.studio-inbox-pagination button{padding:4px;font-size:11px}
-.st-inbox>.studio-inbox-reading{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--studio-card-surface);border:1px solid var(--studio-grid-border);border-radius:4px;color:var(--theme-text)}.st-inbox .studio-message-history{min-height:0;flex:1;overflow:auto}.st-inbox .studio-message-composer{flex:none}.st-inbox .studio-message-composer textarea{min-height:100px;max-height:180px;resize:vertical}.st-inbox .message-conversation-header{padding:9px;flex:none;overflow-wrap:anywhere}.st-inbox .message-conversation-header h2{font-size:14px;margin:0}.st-inbox .message-conversation-header p{font-size:11px;color:var(--theme-muted);margin:3px 0}.studio-context-details{margin:0;font-size:12px}.studio-context-details dt{font-size:11px;color:var(--theme-muted);margin-top:8px}.studio-context-details dt:first-child{margin-top:0}.studio-context-details dd{margin:2px 0 0;overflow-wrap:anywhere}
-@media(max-width:1100px){.st-inbox{grid-template-columns:minmax(180px,.8fr) minmax(0,1.2fr)}.st-inbox .studio-compose-actions{flex-wrap:wrap}}
-@media(max-width:800px){.st-inbox{grid-template-columns:1fr;grid-template-rows:minmax(150px,.8fr) minmax(220px,1.2fr)}.st-inbox .studio-message-composer textarea{min-height:70px}}
 
-.st-messages-content .action{background:var(--theme-surface-2);color:var(--theme-text);border-color:var(--studio-control-border)}
-.st-messages-content .message-attachment-control{padding:5px 7px;border-radius:4px;background:var(--theme-surface-2);color:var(--theme-text)}
-
+.st-inbox .message-conversation-header {
+  display:block;
+  flex:none;
+  max-height:50%;
+  overflow:auto;
+  padding:13px 16px 11px;
+  overflow-wrap:anywhere;
+}
+.st-inbox .message-conversation-header h2 {font-size:clamp(16px, 1.6vw, 23px);margin:0}
+.st-inbox .message-conversation-header p {font-size:12px;color:var(--theme-muted);margin:4px 0 0}
+.studio-inbox-reader-tools {align-items:flex-start;margin-top:9px}
+.studio-inbox-reader-tools[hidden] {display:none}
+.studio-inbox-reader-tools > details {max-width:100%}
+.studio-inbox-reader-tools > details[open] {flex-basis:100%}
+.studio-inbox-reader-tools .studio-inbox-disclosure-toggle[aria-pressed=true] {
+  border-color:var(--inbox-info);
+  background:var(--inbox-info-surface);
+  color:var(--inbox-info);
+}
+.studio-inbox-reader-tools summary {width:fit-content}
+#studioMessageContext {
+  margin-top:5px;
+  padding:8px 10px;
+  border:1px solid var(--inbox-border);
+  border-radius:6px;
+  background:var(--inbox-tint);
+}
+.studio-context-details {margin:0}
+.studio-context-details dt {font-size:11px;color:var(--theme-muted);margin-top:5px}
+.studio-context-details dt:first-child {margin-top:0}
+.studio-context-details dd {margin:2px 0 0;overflow-wrap:anywhere}
+.st-inbox .studio-message-history {
+  min-height:0;
+  padding:13px 16px;
+  background:var(--inbox-tint);
+  overscroll-behavior:contain;
+}
+.st-inbox .studio-chat-message {max-width:none;padding:11px 12px;margin-bottom:8px;border-radius:7px}
+.st-inbox .studio-chat-meta {flex-wrap:wrap;gap:2px 12px}
+.st-inbox .studio-chat-body {font-size:13px}
+.st-inbox .studio-message-composer {grid-template-columns:minmax(0,1fr);flex:none;padding:11px 16px}
+.studio-inbox-reply-label {display:block;margin-bottom:6px;font-weight:700}
+.st-inbox .studio-message-composer textarea {
+  height:62px;
+  min-height:55px;
+  max-height:115px;
+  overflow:auto;
+  padding:8px 10px;
+  resize:vertical;
+  border:1px solid var(--inbox-border);
+  border-radius:6px;
+  background:var(--inbox-tint);
+  color:var(--theme-text);
+  font-size:13px;
+}
+.st-inbox .studio-compose-actions {max-width:none}
+.st-inbox .message-attachment-control {margin-right:auto;text-align:center}
+.st-inbox .studio-send-split > button {border-radius:6px 0 0 6px}
+.st-inbox .studio-message-composer [role=status]:empty {display:none}
+@media(max-width:720px) {
+  .st-inbox {grid-template-columns:minmax(0,1fr);grid-template-rows:clamp(180px, 32vh, 290px) minmax(395px, 1fr);min-height:0;flex:1 0 auto}
+  .st-inbox .message-conversation-header,.st-inbox .studio-message-history,.st-inbox .studio-message-composer {padding-inline:10px}
+}
+@media(max-width:440px) {
+  .studio-inbox-filters input[type=search] {flex-basis:100%}
+  .studio-inbox-tools-menu .studio-inbox-tool-list {left:0;right:auto}
+}
 
 /* Reply identity and Internal note live in the arrow segment of Send. */
 .studio-send-split{display:inline-flex;align-items:stretch;max-width:100%;flex:none}
