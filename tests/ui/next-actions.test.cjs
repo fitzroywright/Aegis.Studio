@@ -56,6 +56,29 @@ test('enquiry popup keeps a failed reply draft and focuses its existing composer
  const form=dialog.querySelector('.studio-enquiry-reply');form.elements.body.value='Your reply draft';await form.onsubmit({preventDefault(){}});assert.equal(form.elements.body.value,'Your reply draft');assert.match(form.textContent,/Delivery failed/);
  dialog.querySelector('[data-next-activate]').click();assert.equal(w.document.activeElement,form.elements.body);assert.equal(w.document.querySelectorAll('dialog').length,1);
 });
+test('Open Conversation groups message history and reply alongside enquiry details',async t=>{
+ const {w,set}=setup(t);
+ set(row({kind:'enquiry',entityId:'c',jobId:null,canAttach:true}));
+ const api=w.json;
+ w.json=async(url,options)=>{
+  if(url==='/api/conversations/c')return {id:'c',subject:'Graduation portraits',contactName:'School',
+   contactAddress:'school@example.com',channel:'Email',messages:[
+    {author:'School',visibility:'External',body:'Can we book June?',createdAt:'2026-10-30T14:00:00Z'},
+    {author:'Lisa',visibility:'Internal',body:'Check photographer availability',createdAt:'2026-10-30T15:00:00Z'}
+   ]};
+  if(url.endsWith('/sending-identities'))return {identities:[{type:'Workspace',label:'Graduations'}]};
+  return api(url,options);
+ };
+ const dialog=await w.StudioNextActions.openEnquiry('c');
+ assert.equal(dialog.querySelector('h2').textContent,'Conversation');
+ assert.match(dialog.querySelector('.studio-enquiry-recipient').textContent,/Graduation portraits.*school@example.com/s);
+ const thread=dialog.querySelector('.studio-enquiry-thread');
+ assert.equal(thread.querySelector('details').open,true);
+ assert.match(thread.querySelector('.studio-enquiry-message-internal').textContent,/Internal note.*Check photographer availability/s);
+ assert.ok(thread.querySelector('form [name=files]'));
+ assert.ok(dialog.querySelector('.studio-enquiry-layout > details [data-enquiry-prepare]'));
+ assert.match(dialog.querySelector('.studio-enquiry-details').textContent,/After this: Assign photographer/);
+});
 test('an enquiry converted by another user opens its linked job without offering another booking',async t=>{
  const {w,actions}=setup(t),api=w.json;w.json=async(url,options)=>url==='/api/conversations/c'?{id:'c',jobId:'linked'}:url.endsWith('/sending-identities')?{identities:[]}:api(url,options);
  const dialog=await w.StudioNextActions.openEnquiry('c');assert.equal(dialog.querySelector('form'),null);dialog.querySelector('[data-linked-job]').click();assert.equal(actions[0][1].jobId,'linked');

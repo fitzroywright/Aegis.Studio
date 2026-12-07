@@ -93,43 +93,60 @@
   return dialog;
  }
  async function openEnquiry(id,{focusReply=false}={}){
-  const dialog=studioDialog(focusReply?'Reply to client':'Enquiry','<section class="studio-enquiry"><p role="status">Loading enquiry…</p></section>',{size:'form'});dialog.classList.add('studio-enquiry-dialog');
+  const dialog=studioDialog(focusReply?'Reply to client':'Conversation','<section class="studio-enquiry"><p role="status">Loading enquiry…</p></section>',{size:'form'});
+  dialog.classList.add('studio-enquiry-dialog');
+  if(focusReply)dialog.classList.add('studio-enquiry-reply-mode');
   const host=dialog.querySelector('.studio-enquiry');
   try{
    const [conversation,row,identities]=await Promise.all([json('/api/conversations/'+id),get('enquiry',id),json('/api/conversations/'+id+'/sending-identities')]);
    if(!dialog.isConnected)return dialog;
-   if(conversation.jobId){host.innerHTML='<p>This enquiry is now linked to a job.</p><button type="button" data-linked-job>Open job →</button>';host.querySelector('button').onclick=()=>{dialog.close();root.studioNavigate('workspaces',{jobId:conversation.jobId});};return dialog;}
+   if(conversation.jobId){host.innerHTML='<p>This enquiry is now linked to a job.</p><button type="button" class="action studio-enquiry-button" data-linked-job>Open job →</button>';host.querySelector('button').onclick=()=>{dialog.close();root.studioNavigate('workspaces',{jobId:conversation.jobId});};return dialog;}
    const messages=conversation.messages||[],canReply=Boolean(row?.canManage);
+   const contact=[conversation.contactName,conversation.contactAddress].filter(Boolean).join(' · ');
+   const messageTime=new Intl.DateTimeFormat('en-JM',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Jamaica'});
    host.innerHTML=`
-    <div class="studio-dialog-context studio-enquiry-recipient">
-     <strong>${esc(conversation.subject)}</strong>
-     <small>To ${esc([conversation.contactName,conversation.contactAddress].filter(Boolean).join(' · ')||'Contact not supplied')}</small>
-    </div>
-    <details class="studio-enquiry-disclosure" ${focusReply&&canReply?'':'open'}>
-     <summary>Conversation <small>${messages.length}</small></summary>
-     <div class="studio-enquiry-history">${messages.map(message=>`<article>
-      <header><strong>${esc(message.author)}</strong><time>${esc(new Date(message.createdAt||message.createdAtUtc).toLocaleString('en-JM',{timeZone:'America/Jamaica'}))}</time>${message.visibility==='Internal'?'<small>Internal note</small>':''}</header>
-      ${StudioEmailBody.render({...message,channel:conversation.channel})}
-     </article>`).join('')||'<p>No messages recorded.</p>'}</div>
-    </details>
-    ${canReply?`<form class="studio-compact-form studio-enquiry-reply">
-     <label class="studio-enquiry-sender">Send as<select name="identity">${(identities.identities||[]).map(identity=>`<option value="${esc(identity.type)}">${esc(identity.label)}</option>`).join('')||'<option value="Workspace">Workspace</option>'}</select></label>
-     <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="10000" placeholder="Write your reply…"></textarea></label>
-     <p role="alert"></p>
-     <div class="studio-enquiry-reply-actions">
-      ${row.canAttach?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
-      <button type="submit" class="primary">Send reply</button>
-     </div>
-    </form>`:'<p>You do not have permission to reply to this enquiry.</p>'}
-    <details class="studio-enquiry-disclosure" ${focusReply?'':'open'}>
-     <summary>Enquiry details</summary>
-     <div class="studio-enquiry-details">
-      <div data-enquiry-next></div>
-      <dl><dt>Channel</dt><dd>${esc(conversation.channel||'Not recorded')}</dd></dl>
-      <div data-enquiry-association></div>
-      <button type="button" class="studio-next-link" data-enquiry-prepare>Prepare booking →</button>
-     </div>
-    </details>`;
+    <header class="studio-enquiry-recipient">
+     <h3>${esc(conversation.subject)}</h3>
+     <p>${esc(contact||'Contact not supplied')}</p>
+    </header>
+    <div class="studio-enquiry-layout">
+     <section class="studio-enquiry-thread" aria-label="Messages and reply">
+      <details class="studio-enquiry-disclosure" ${focusReply&&canReply?'':'open'}>
+       <summary>Message history <small>${messages.length}</small></summary>
+       <div class="studio-enquiry-history" role="region" aria-label="Message history" tabindex="0">${messages.map(message=>{
+        const timestamp=new Date(message.createdAt||message.createdAtUtc);
+        const internal=message.visibility==='Internal';
+        return `<article class="studio-enquiry-message${internal?' studio-enquiry-message-internal':''}">
+         <header><strong>${esc(message.author)}</strong>${internal?'<small>Internal note</small>':''}
+          ${Number.isFinite(+timestamp)?`<time datetime="${timestamp.toISOString()}">${esc(messageTime.format(timestamp))}</time>`:''}
+         </header>
+         ${StudioEmailBody.render({...message,channel:conversation.channel})}
+        </article>`;
+       }).join('')||'<p>No messages recorded.</p>'}</div>
+      </details>
+      ${canReply?`<form class="studio-compact-form studio-enquiry-reply" aria-label="Reply to client">
+       <div class="studio-enquiry-compose-heading">
+        <h3>Reply</h3>
+        <label class="studio-enquiry-sender">Send as<select name="identity">${(identities.identities||[]).map(identity=>`<option value="${esc(identity.type)}">${esc(identity.label)}</option>`).join('')||'<option value="Workspace">Workspace</option>'}</select></label>
+       </div>
+       <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="10000" placeholder="Write your reply…"></textarea></label>
+       <p role="alert"></p>
+       <div class="studio-enquiry-reply-actions">
+        ${row.canAttach?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
+        <button type="submit" class="primary studio-enquiry-button">Send reply</button>
+       </div>
+      </form>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
+     </section>
+     <details class="studio-enquiry-disclosure" ${focusReply?'':'open'}>
+      <summary>Enquiry details</summary>
+      <div class="studio-enquiry-details">
+       <dl><dt>Channel</dt><dd>${esc(conversation.channel||'Not recorded')}</dd></dl>
+       <div data-enquiry-next></div>
+       <div data-enquiry-association></div>
+       <button type="button" class="action studio-enquiry-button" data-enquiry-prepare>Prepare booking</button>
+      </div>
+     </details>
+    </div>`;
    mount(host.querySelector('[data-enquiry-next]'),row);
    // Focusing the composer here prevents opening a second enquiry popup from its own action.
    host.querySelector('[data-next-activate]')?.addEventListener('click',event=>{if(row?.action.route==='reply'){event.stopImmediatePropagation();host.querySelector('textarea[name=body]')?.focus();}},true);
