@@ -661,7 +661,7 @@ function frontDeskSelectedMarkup(entry){
  const arrival=frontDeskArrival(entry),stageIndex=frontDeskArrivalStages.findIndex(([key])=>key===arrival.key);
  const visitDate=frontDeskVisitDate(entry);
  const financial=detail?.financial||null;
- const total=financial?.totalCharges,paid=financial?.paid,balance=financial?.balance;
+ const paid=financial?.paid,balance=financial?.balance;
  const snapshot=detail?.view?.data||{},sessions=snapshot.sessions||[],crew=[...new Set(sessions.flatMap(s=>(s.crew||[]).map(c=>c.display_name||c.user_name)).filter(Boolean))];
 
  const jobCount=client?frontDeskJobs.filter(j=>j.clientId===client.id).length:0;
@@ -695,7 +695,6 @@ function frontDeskSelectedMarkup(entry){
  const payment=`<section class="fd-payment-card" aria-label="Payment information">
   <div class="fd-payment-card-body">
    ${financial?StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid to Date'},{asTable:true}):`<p>${detail?.loading?'Loading payment summary…':'Payment summary unavailable.'}</p>`}
-   ${total>0?`<progress class="fd-payment-progress" max="${total}" value="${Math.max(0,Math.min(paid,total))}" aria-label="Payment progress"></progress>`:''}
    ${showDeposit?`<section class="fd-payment-deposit" aria-label="Deposit"><h3>Deposit</h3>
     ${StudioCommercialUI.moneyRows([['Required deposit',depositRequired],['Deposit paid',financial.depositPaid],
        ['Deposit outstanding',depositOutstanding,true]],financial.currency,{asTable:true,label:'Deposit'})}
