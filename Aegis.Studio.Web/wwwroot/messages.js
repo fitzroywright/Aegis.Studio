@@ -51,13 +51,29 @@
     const inboundBody = message => StudioEmailBody.parts(message);
     const inboxMessagePreview = message => (inboundBody(message).body || (inboundBody(message).collapsed ? 'No new reply text' : '')).replace(/\s+/g,' ').trim().slice(0,220);
 
+    function syncInboxDisclosures() {
+        const toggle = genericView.querySelector('#studioInboxShowCollapsed');
+        if (!toggle) return;
+        const expanded = toggle.getAttribute('aria-pressed') === 'true';
+        const disclosures = genericView.querySelectorAll('#messageConversationPane details, .studio-inbox-tools > .studio-context-details');
+        for (const details of disclosures) {
+            if (expanded && !details.open) {
+                details.dataset.inboxExpanded = '';
+                details.open = true;
+            } else if (!expanded && details.hasAttribute('data-inbox-expanded')) {
+                delete details.dataset.inboxExpanded;
+                details.open = false;
+            }
+        }
+    }
+
     async function showMessages() {
         const current=StudioPage.begin('messages');
         ++inboxRevision;selectedThread=null;selectedRecipients=[];sendRequestId=null;
         conversationView.classList.add('hidden');
         genericView.classList.remove('hidden');
         genericView.innerHTML = StudioPage.html({title:'Messages',className:'st-messages-content',showHeader:false,attention:'<div id="studioMessageAttention" aria-live="polite"><p>Checking your replies…</p></div>',content:`
-            <header class="studio-inbox-toolbar"><div><h2>Unified Inbox</h2><small id="studioInboxCount">Loading messages…</small></div><div class="studio-inbox-tools"><select data-job-picker id="studioInboxJobSelect" aria-label="Filter by job"><option value="">All jobs</option></select><select id="studioInboxReadFilter" aria-label="Filter by read status"><option value="">All messages</option><option value="unread">Unread</option></select><input id="studioInboxSearch" type="search" placeholder="Search messages…" aria-label="Search messages"><button class="action" id="studioInboxRefresh">Refresh</button><button class="action" id="studioEmailReview">Email routing review</button><button class="action" id="studioAddressBook">Address Book</button><button class="primary" id="newDirectMessage">New Message</button><details class="studio-context-details"><summary>Conversation context</summary><div id="studioMessageContext"><p>Select a message to view its job, recipients and delivery context.</p></div></details></div></header>
+            <header class="studio-inbox-toolbar"><div><h2>Unified Inbox</h2><small id="studioInboxCount">Loading messages…</small></div><div class="studio-inbox-tools"><select data-job-picker id="studioInboxJobSelect" aria-label="Filter by job"><option value="">All jobs</option></select><select id="studioInboxReadFilter" aria-label="Filter by read status"><option value="">All messages</option><option value="unread">Unread</option></select><input id="studioInboxSearch" type="search" placeholder="Search messages…" aria-label="Search messages"><button class="action" id="studioInboxRefresh">Refresh</button><button class="action studio-inbox-disclosure-toggle" id="studioInboxShowCollapsed" type="button" aria-pressed="false">Show collapsed content</button><button class="action" id="studioEmailReview">Email routing review</button><button class="action" id="studioAddressBook">Address Book</button><button class="primary" id="newDirectMessage">New Message</button><details class="studio-context-details"><summary>Conversation context</summary><div id="studioMessageContext"><p>Select a message to view its job, recipients and delivery context.</p></div></details></div></header>
             <div class="st-inbox">
                 <section class="studio-inbox-center">
 
@@ -74,6 +90,11 @@
         document.getElementById('studioInboxNext').onclick=()=>{inboxOffset+=100;void loadInbox(true);};
         document.getElementById('studioEmailReview').onclick=()=>window.StudioInquiryAssociation.review();
         document.getElementById('studioInboxRefresh').onclick = () => loadInbox(true);
+        document.getElementById('studioInboxShowCollapsed').onclick = event => {
+            const toggle = event.currentTarget;
+            toggle.setAttribute('aria-pressed', String(toggle.getAttribute('aria-pressed') !== 'true'));
+            syncInboxDisclosures();
+        };
         document.getElementById('studioInboxSearch').oninput = event => { inboxQuery = event.target.value;inboxOffset=0;clearTimeout(inboxSearchTimer);inboxSearchTimer=setTimeout(()=>loadInbox(true),250); };
         document.getElementById('studioInboxJobSelect').onchange = event => { inboxFilter=event.target.value;inboxOffset=0;void loadInbox(true); };
         document.getElementById('studioInboxReadFilter').onchange = event => { inboxUnreadOnly=event.target.value==='unread';inboxOffset=0;void loadInbox(true); };
@@ -216,6 +237,7 @@
         setConversationContext('System Message','Email',message.senderUserName,'');
         pane.innerHTML=`<div class="message-conversation-header"><div><h2>System Message</h2><p>${esc(subtypeLabel(summary.classification.subtype))}</p></div></div>
             <div class="studio-message-history">${renderMessage({...message,originalHeaders:headers,canClassify:canManage},files.map(file=>({...file,messageId:id})))}</div>`;
+        syncInboxDisclosures();
         bindEmailClassification(pane,async()=>{
             await loadInbox(false);
             if(!pane.isConnected||revision!==threadRevision)return;
@@ -480,9 +502,11 @@
         const defaultSender=senders.find(identity=>identity.type===identities?.defaultIdentity)?.type||senders.find(identity=>identity.isDefault)?.type||senders[0]?.type||'Workspace';
         pane.innerHTML=`<div class="message-conversation-header"><div><h2>${esc(conversation.subject)}</h2><p>${esc(conversation.contactName)} · ${esc(conversation.contactAddress)}</p></div></div><div class="studio-message-history">${conversation.messages.map(m=>renderMessage({id:m.id,senderUserName:m.author,body:m.body,externalMessageId:m.externalMessageId,createdAtUtc:m.createdAt},[])).join('')}${files.length?`<div class="studio-message-files">${files.map(f=>`<a href="/api/attachments/${encodeURIComponent(f.id)}" data-studio-attachment-name="${esc(f.fileName)}" target="_blank" rel="noopener">${esc(f.fileName)}<small data-intake-file="${esc(f.fileName)}"></small></a>`).join('')}</div>`:''}</div>
             <form id="legacyMessageComposer" class="studio-message-composer"><div><textarea name="body" maxlength="10000" placeholder="Write a reply…" required></textarea><p id="legacySendFeedback" role="status"></p></div><div class="studio-compose-actions"><span class="studio-send-split" role="group" aria-label="Send reply or add internal note"><button class="primary" type="submit">Send</button><select name="replyMode" aria-label="Reply sender or internal note">${replyChoices.map(identity=>`<option value="${esc(identity.type)}" ${identity.type===defaultSender?'selected':''}>${esc(identity.label)}</option>`).join('')}<option value="Internal">Internal note</option></select></span></div></form>`;
+        syncInboxDisclosures();
         StudioMessageCard.bindEditors(pane);
         bindEmailClassification(pane,()=>selectInboxMessage(id,inboxSelection||'', 'Conversation'));
         await window.StudioInquiryAssociation?.mount(pane,id,conversation,()=>openLegacyConversation(id));
+        syncInboxDisclosures();
         const deliveryHost=document.createElement('div');deliveryHost.className='studio-delivery-details';pane.querySelector('.studio-message-history')?.append(deliveryHost);
         const refreshDeliveries=async()=>{if(!deliveryHost.isConnected)return;try{
             const state=await json(`/api/intake/${id}/status`);if(!deliveryHost.isConnected)return;
@@ -553,6 +577,7 @@
                 <div class="studio-compose-actions"><label class="action message-attachment-control">Attach document<input id="studioMessageFile" type="file" multiple hidden></label>
                 <button class="action" id="studioWhatsAppSend" type="button" title="Send this message to the photographer via WhatsApp">WhatsApp</button><button class="primary" type="submit">Send</button></div>
             </form>`;
+        syncInboxDisclosures();
         StudioMessageCard.bindEditors(pane);
         bindEmailClassification(pane,()=>openThread(id));
         document.getElementById('studioMessageComposer').onsubmit = sendMessage;
@@ -828,6 +853,7 @@
         const history = document.getElementById('studioMessageHistory');
         if (history && history===targetHistory && currentThread===selectedThread && revision===threadRevision) {
             history.innerHTML = messages.map(message=>renderMessage(message,threadAttachments,deliveries)).join('');
+            syncInboxDisclosures();
             bindEmailClassification(history,()=>openThread(currentThread));
             history.querySelectorAll('[data-retry-routing]').forEach(button=>button.onclick=()=>retryRouting(button.dataset.retryRouting));
             history.querySelectorAll('[data-retry-delivery]').forEach(button=>button.onclick=()=>retryDelivery(button.dataset.retryDelivery,button.dataset.uncertain==='true'));

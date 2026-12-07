@@ -82,6 +82,46 @@ test('Inbound history renders the reply with recoverable collapsed original',asy
 });
 
 
+test('Unified Inbox temporarily expands its own disclosures and restores their previous state',async()=>{
+ const {dom,w}=fixture();try{
+  const base=w.json;
+  w.json=async(url,...args)=>url==='/api/messages/threads/thread-1'
+   ?[{id:'message-1',senderUserName:'Client',body:'A new reply  On Wed, Oct 21, 2026, 08:53 Weddings <weddings@studio.test> wrote: Previous reply',
+      externalMessageId:'provider-id',createdAtUtc:'2026-10-21T13:00:00Z'}]
+   :base(url,...args);
+  w.conversationView.innerHTML='<details><summary>Another view</summary>Outside the inbox</details>';
+  await w.showStudioMessages();
+  const button=()=>w.document.getElementById('studioInboxShowCollapsed');
+  const select=()=>w.document.querySelector('[data-inbox-message]').onclick();
+  const pane=()=>w.document.getElementById('messageConversationPane');
+  const quoted=()=>pane().querySelector('.studio-email-signature');
+  const context=()=>w.document.querySelector('.studio-inbox-tools > details');
+  assert.equal(button().getAttribute('aria-pressed'),'false');
+  await select();
+  const delivery=pane().querySelector('.studio-delivery-details');
+  delivery.open=true;
+  const composer=pane().querySelector('textarea');
+  composer.value='Keep my draft';
+  button().click();
+  assert.equal(button().getAttribute('aria-pressed'),'true');
+  assert.equal(quoted().open,true);
+  assert.equal(context().open,true);
+  assert.equal(w.conversationView.querySelector('details').open,false);
+  assert.equal(composer.value,'Keep my draft');
+  button().click();
+  assert.equal(quoted().open,false);
+  assert.equal(context().open,false);
+  assert.equal(delivery.open,true);
+  button().click();
+  await select();
+  assert.equal(quoted().open,true);
+  await w.showStudioMessages();
+  assert.equal(button().getAttribute('aria-pressed'),'false');
+  await select();
+  assert.equal(quoted().open,false);
+ }finally{dom.window.close();}
+});
+
 test('scrolled inbox selection and the following read refresh preserve the seventh message row',async()=>{
  const {dom,w}=fixture();try{
  const base=w.json;
@@ -141,7 +181,11 @@ test('System Message opens its complete original in the Unified Inbox reading pa
   await new Promise(resolve=>setImmediate(resolve));
   const pane=w.document.getElementById('messageConversationPane');
   assert.equal(pane.querySelector('.studio-chat-body').textContent,'  Verify 123456\n<original>\nVerification page  ');
-  assert.match(pane.querySelector('details').textContent,/X-Provider: <header>/);
+  const originalHeaders=pane.querySelector('details');
+  assert.match(originalHeaders.textContent,/X-Provider: <header>/);
+  assert.equal(originalHeaders.open,false);
+  w.document.getElementById('studioInboxShowCollapsed').click();
+  assert.equal(originalHeaders.open,true);
   assert.equal(pane.querySelector('.studio-chat-body a').getAttribute('href'),'https://example.test/check?code=123456');
   assert.equal(pane.querySelector('[data-studio-attachment-name]').getAttribute('href'),'/api/message-attachments/original');
   assert.equal(pane.querySelector('[data-studio-attachment-name]').dataset.studioAttachmentName,'original-message.eml');
