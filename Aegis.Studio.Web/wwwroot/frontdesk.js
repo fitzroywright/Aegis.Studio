@@ -1181,39 +1181,75 @@ async function openPendingBookingForm(enquiry,client){
     const workspaceChoices=workspaces.filter(w=>!enquiry||(needsRouting?!w.isUnassigned:w===currentWorkspace));
     const workspaceOptions=workspaceChoices.map(w=>`<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
     const sources=frontDeskSources.map(source=>`<option ${source==='Staff Entry'?'selected':''}>${esc(source)}</option>`).join('');
-    const dialog=frontDeskDialog('Pending booking request',`
-        <p>Front Desk reviews and confirms the job after it is created.</p>
-        <div class="studio-dialog-pair">
-            <label>Workspace<select name="workspace" required>${needsRouting?'<option value="">Choose a workspace…</option>':''}${workspaceOptions}</select></label>
-            ${enquiry?'':`<label>Source<select name="source">${sources}</select></label>`}
-        </div>
-        <label>Job template<select name="jobTemplate"><option value="">Custom Job</option>${jobTemplates.map(t=>`<option value="${t.id}">${esc(t.definition.name)}</option>`).join('')}</select></label>
-        <div class="studio-dialog-tools frontdesk-template-tools"><button type="button" class="action" data-template-preview disabled>Preview job template</button><div data-template-services aria-live="polite"></div></div>
-        <div class="studio-dialog-pair">
-            <label>Wedding / session title<input name="title" required maxlength="200" value="${esc(enquiry?.subject||'')}"></label>
-            <label>Client<input name="client" required maxlength="200" value="${esc(enquiry?.contactName||client?.displayName||'')}"></label>
-        </div>
-        <div class="studio-dialog-pair">
-            <label>Event date<input name="date" type="date" required></label>
-            <label>Required deposit (JMD)<input name="deposit" type="number" min="0" max="999999999" step="0.01" value="0"></label>
-        </div>
-        <div class="studio-dialog-pair">
-            <label>Email<input name="email" type="email" required maxlength="320" value="${esc(['Email','Website'].includes(enquiry?.channel)?enquiry.contactAddress:(client?.email||''))}"></label>
-            <label>Phone (international format)<input name="phone" maxlength="80" value="${esc(client?.phone||'')}"></label>
-        </div>
-        <label>Special instructions<textarea name="notes" rows="2" maxlength="4000" placeholder="Photography requirements, accessibility needs or preferences"></textarea></label>
+    const dialog=frontDeskDialog(enquiry?'Prepare Booking':'New Booking',`
+        <p class="fd-prepare-booking-intro">Create a pending job for Front Desk to review and confirm.</p>
+        <fieldset class="fd-prepare-booking-section">
+            <legend>Booking details</legend>
+            <div class="studio-dialog-pair">
+                <label>Session title<input name="title" required maxlength="200" value="${esc(enquiry?.subject||'')}"></label>
+                <label>Event date<input name="date" type="date" required></label>
+            </div>
+            <div class="studio-dialog-pair">
+                <label>Workspace<select name="workspace" required>${needsRouting?'<option value="">Choose a workspace…</option>':''}${workspaceOptions}</select></label>
+                ${enquiry?'':`<label>Source<select name="source">${sources}</select></label>`}
+            </div>
+        </fieldset>
+        <fieldset class="fd-prepare-booking-section">
+            <legend>Customer</legend>
+            <div class="fd-prepare-booking-contact">
+                <label>Client name<input name="client" required maxlength="200" value="${esc(enquiry?.contactName||client?.displayName||'')}"></label>
+                <label>Email<input name="email" type="email" required maxlength="320" value="${esc(['Email','Website'].includes(enquiry?.channel)?enquiry.contactAddress:(client?.email||''))}"></label>
+                <label>Phone (international format)<input name="phone" type="tel" maxlength="80" value="${esc(client?.phone||'')}"></label>
+            </div>
+        </fieldset>
+        <fieldset class="fd-prepare-booking-section">
+            <legend>Services and deposit</legend>
+            <div class="studio-dialog-pair">
+                <label>Job template<select name="jobTemplate"><option value="">Custom Job</option>${jobTemplates.map(t=>`<option value="${t.id}">${esc(t.definition.name)}</option>`).join('')}</select></label>
+                <label>Required deposit (JMD)<input name="deposit" type="number" min="0" max="999999999" step="0.01" value="0"></label>
+            </div>
+            <div class="studio-dialog-tools fd-prepare-booking-template" hidden>
+                <button type="button" class="action" data-template-preview disabled>Preview job template</button>
+                <div class="fd-prepare-booking-services" data-template-services aria-live="polite" hidden></div>
+            </div>
+        </fieldset>
+        <details class="studio-dialog-disclosure fd-prepare-booking-notes">
+            <summary>Special instructions</summary>
+            <label><span class="sr-only">Special instructions</span><textarea name="notes" rows="2" maxlength="4000" placeholder="Photography requirements, accessibility needs or preferences"></textarea></label>
+        </details>
     `,'Create Pending Job');
+    dialog.classList.add('fd-prepare-booking');
     const form=dialog.querySelector('form');
     form.elements.workspace.disabled=(!!enquiry&&!needsRouting)||workspaceChoices.length===0;
     if(workspaceChoices.length===0){
         form.querySelector('[type=submit]').disabled=true;
         form.querySelector('[role=alert]').textContent=enquiry&&!needsRouting?'The enquiry’s workspace is unavailable.':'No workspaces are available for this booking.';
     }
-    if(enquiry?.id&&typeof window.openIntakeRoster==='function'){const tools=document.createElement('div');for(const [text,fn] of [['Subjects / roster',openIntakeRoster]]){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=()=>fn(enquiry.id);tools.append(b);}form.querySelector('.dialog-actions').before(tools);}
+    if(enquiry?.id&&typeof window.openIntakeRoster==='function'){
+        const roster=document.createElement('button');
+        roster.type='button';
+        roster.className='action';
+        roster.dataset.bookingRoster='';
+        roster.textContent='Subjects / roster';
+        roster.onclick=()=>window.openIntakeRoster(enquiry.id);
+        form.querySelector('.dialog-actions').prepend(roster);
+    }
 
     let selectedServices=null;
-    form.elements.jobTemplate.onchange=()=>{const t=jobTemplates.find(t=>t.id===form.elements.jobTemplate.value);selectedServices=t?(t.definition.products||[]).map(p=>p.catalogItemId):null;form.querySelector('[data-template-preview]').disabled=!t;form.querySelector('[data-template-services]').innerHTML=t?products.filter(p=>p.isActive).map(p=>`<label><input data-service="${p.id}" type="checkbox" ${selectedServices.includes(p.id)?'checked':''}>${esc(p.name)}</label>`).join(''):'';form.querySelectorAll('[data-service]').forEach(el=>el.onchange=()=>selectedServices=[...form.querySelectorAll('[data-service]:checked')].map(x=>x.dataset.service));};
-    form.querySelector('[data-template-preview]').onclick=()=>StudioGraphTemplates.preview(jobTemplates.find(t=>t.id===form.elements.jobTemplate.value).definition,products,selectedServices);
+    const templateTools=form.querySelector('.fd-prepare-booking-template');
+    const preview=templateTools.querySelector('[data-template-preview]');
+    const services=templateTools.querySelector('[data-template-services]');
+    const selectedTemplate=()=>jobTemplates.find(template=>template.id===form.elements.jobTemplate.value);
+    form.elements.jobTemplate.onchange=()=>{
+        const template=selectedTemplate();
+        selectedServices=template?(template.definition.products||[]).map(product=>product.catalogItemId):null;
+        const activeProducts=template?products.filter(product=>product.isActive):[];
+        templateTools.hidden=preview.disabled=!template;
+        services.hidden=!activeProducts.length;
+        services.innerHTML=activeProducts.map(product=>`<label><input data-service="${esc(product.id)}" type="checkbox" ${selectedServices.includes(product.id)?'checked':''}>${esc(product.name)}</label>`).join('');
+    };
+    services.onchange=()=>selectedServices=[...services.querySelectorAll('[data-service]:checked')].map(service=>service.dataset.service);
+    preview.onclick=()=>StudioGraphTemplates.preview(selectedTemplate().definition,products,selectedServices);
     form.onsubmit=async e=>{
         e.preventDefault();
         if(!form.elements.workspace.value)return;

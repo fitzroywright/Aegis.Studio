@@ -97,6 +97,19 @@
 .studio-quotation-screen .quotation-status-heading .sj-column-filter{flex:1}
 .studio-quotation-pdf { width: 100%; height: min(68vh, 760px); border: 1px solid var(--fd-border); }
 
+/* Prepare Booking and New Booking share the same form. */
+.studio-work-dialog.fd-prepare-booking[data-dialog-size=form]{--studio-dialog-width:690px}
+.fd-prepare-booking-intro{color:var(--theme-muted,#526579)}
+.fd-prepare-booking-section{display:grid;gap:8px;min-width:0;margin:0;padding:8px 10px 10px;border:1px solid var(--theme-border,#dce3eb);border-radius:6px}
+.fd-prepare-booking-section legend{padding-inline:4px;font-weight:700}
+.fd-prepare-booking-contact{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.fd-prepare-booking-template{display:grid;gap:8px;min-width:0}
+.fd-prepare-booking-template>button{justify-self:start}
+.fd-prepare-booking-services{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:6px;max-height:150px;overflow:auto;padding:7px;border:1px solid var(--theme-border,#dce3eb);border-radius:5px;background:var(--theme-surface-2,#f5f6f8);overflow-wrap:anywhere}
+.fd-prepare-booking [data-booking-roster]{margin-inline-end:auto}
+.fd-prepare-booking :is([role=alert],[role=status]){overflow-wrap:anywhere}
+@media(max-width:540px){.fd-prepare-booking-contact{grid-template-columns:minmax(0,1fr)}}
+
 /* Quotation detail and actions. */
 .quotation-detail{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere;font-size:13px}
 .quotation-detail :is(h2,h3,p,dl){margin:0}
