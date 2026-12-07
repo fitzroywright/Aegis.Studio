@@ -68,7 +68,7 @@ test('Open Conversation keeps footer actions and opens Association History in th
     {author:'Lisa',visibility:'Internal',body:'Check photographer availability',createdAt:'2026-10-30T15:00:00Z'}
    ]};
   if(url.endsWith('/sending-identities'))return {identities:[{type:'Workspace',label:'Graduations'}]};
-  if(url.endsWith('/association'))return {clientId:'client',clientName:'School',reference:'G-100',canEdit:true,canCreateJob:true,
+  if(url.endsWith('/association'))return {clientId:null,clientName:null,reference:'G-100',canEdit:true,canCreateJob:true,
    history:[{action:'Assigned client',actor:'Lisa',at:'2026-10-30T15:00:00Z',previous:'Unassigned',next:'School'}]};
   return api(url,options);
  };
@@ -82,7 +82,7 @@ test('Open Conversation keeps footer actions and opens Association History in th
  assert.equal(dialog.querySelector('[data-enquiry-details]'),null);
  assert.ok(dialog.querySelector('footer [name=files]'));
  const footer=dialog.querySelector('footer');
- assert.ok(footer.querySelector('[data-enquiry-prepare]'));
+ assert.equal(footer.querySelector('[data-enquiry-prepare],[data-assign-client],[data-create],[data-job]'),null);
  assert.ok(footer.querySelector('[type=submit]'));
  assert.doesNotMatch(dialog.textContent,/Association history|Assigned client/);
  const addContact=footer.querySelector('[data-contact]');
@@ -92,6 +92,7 @@ test('Open Conversation keeps footer actions and opens Association History in th
  set(row({kind:'enquiry',entityId:'c',jobId:null,action:{key:'association',route:'association',title:'Client association'}}));
  const association=await w.StudioNextActions.activate(row({kind:'enquiry',entityId:'c'}));
  assert.match(association.querySelector('details').textContent,/Association history.*Assigned client.*Lisa.*School/s);
+ for(const selector of ['[data-assign-client]','[data-create]','[data-job]'])assert.ok(association.querySelector(selector));
 });
 test('conversation split Send preserves the selected mode and keeps note attachments internal',async t=>{
  const {w,set}=setup(t);

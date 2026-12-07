@@ -136,9 +136,7 @@
      </div>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
     </section>
     <footer class="studio-enquiry-footer">
-     <div class="studio-enquiry-workflow-actions" role="group" aria-label="Enquiry actions">
-      <button type="button" class="action studio-enquiry-button" data-enquiry-prepare>Prepare booking</button>
-     </div>
+     <div class="studio-enquiry-workflow-actions" role="group" aria-label="Enquiry actions"></div>
      ${canReply?`<div class="studio-enquiry-reply-actions">
         ${row.canAttach?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
         <div class="studio-enquiry-send" role="group" aria-label="Send message">
@@ -156,12 +154,6 @@
      </div>`:''}
     </footer>
     </${contentTag}>`;
-   host.querySelector('[data-enquiry-prepare]').onclick=async()=>{
-    try{
-     await openPendingBookingForm({...conversation,id},row?.clientId?{id:row.clientId,displayName:conversation.contactName,email:conversation.contactAddress}:undefined);
-     dialog.close();
-    }catch(error){studioShowError(error);}
-   };
    if(root.StudioInquiryAssociation){
     const associationHost=document.createElement('div');
     associationHost.hidden=true;
@@ -170,6 +162,7 @@
     if(!dialog.isConnected)return dialog;
     const actions=association?.querySelector('.inquiry-association-actions');
     if(actions){
+     actions.querySelectorAll('[data-assign-client],[data-create],[data-job]').forEach(button=>button.remove());
      actions.querySelectorAll('button').forEach(button=>button.classList.add('studio-enquiry-button'));
      host.querySelector('.studio-enquiry-workflow-actions').append(actions);
     }
