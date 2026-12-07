@@ -3,6 +3,11 @@ const root=path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot');
 module.exports=function setup(t){
  const dom=new JSDOM('<body data-studio-view="frontdesk"><section id="conversationView"></section><main id="genericView"></main><span id="studioFooterRate"></span></body>',{url:'https://studio.test',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window;t.after(()=>w.close());
  const fixture={calls:[],actions:[],failReception:false,failDetail:false,role:true};
+ fixture.now='2026-10-29T13:30:00Z';
+ w.Date=class extends w.Date {
+  constructor(...args){super(...(args.length?args:[fixture.now]));}
+  static now(){return this.parse(fixture.now);}
+ };
  const keys=['expected','arrived','photographer','ready'];
  fixture.jobs=keys.map((key,i)=>({id:key,clientId:'client-'+key,clientName:['Alicia Campbell','Marcus Brown','Nicole Williams','Devon Reid'][i],title:'Portrait '+key,status:key==='expected'||key==='arrived'?'Scheduled':key==='photographer'?'Photography In Progress':'Awaiting Upload',eventDate:'2026-10-29',workspaceId:'w',financialEvents:[{kind:'Deposit',amount:2000}]}));
  fixture.clients=fixture.jobs.map(j=>({id:j.clientId,displayName:j.clientName,email:j.id+'@example.com',phone:'8765550000'}));

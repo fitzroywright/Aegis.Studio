@@ -59,7 +59,7 @@ test('an unauthorized account cannot request reception or job data', async t => 
 
 test('the appointment grid keeps type and source separate and the enquiry sidebar omits arrival and finance', async t => {
     const {w, fixture, render} = setup(t);
-    fixture.enquiries[0].body = 'Please quote for our wedding. [Venue](https://example.test/wedding?ref=studio)';
+    fixture.enquiries[0].body = 'Please quote for our wedding.\r\n \t\r\n\r\n[Venue](https://example.test/wedding?ref=studio)\r\nSaturday afternoon\n\nThank you.';
     fixture.enquiries[0].canDismiss = true;
     await render();
     const headers = () => [...w.document.querySelectorAll('thead th')];
@@ -77,6 +77,7 @@ test('the appointment grid keeps type and source separate and the enquiry sideba
     const next = w.document.querySelector('[data-fd-selected-next]');
     assert.ok(next.nextElementSibling.querySelector('[data-fd-prepare]'));
     const message = w.document.querySelector('.fd-message-box');
+    assert.equal(message.querySelector('p').textContent, 'Please quote for our wedding.\n\nVenue\nSaturday afternoon\n\nThank you.');
     assert.ok(w.document.querySelector('.fd-customer-heading [data-fd-open-conversation]'));
     assert.equal(w.document.querySelector('.fd-enquiry-panel [data-fd-conversation]'),null);
     assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
@@ -125,10 +126,44 @@ test('the appointment sidebar shows one deposit explanation and keeps distinct c
     assert.match(enquiry.querySelector('.studio-next-reason').textContent,/waiting for a reply/);
 });
 
-test('View Arrival Status opens the selected appointment day’s reception view', async t => {
+test('the future appointment countdown switches to the arrival flow at midnight in Jamaica', async t => {
     const {w, fixture, render, settle} = setup(t);
+    fixture.now = '2026-10-30T03:30:00Z'; // Still October 29 in Jamaica.
     fixture.requests[0].request.eventDate = '2026-10-30';
     fixture.requests[0].request.startsAtUtc = '2026-10-30T14:00:00Z';
+    fixture.reception[0].businessDate = '2026-10-30';
+    let rollover;
+    const setTimeout=w.setTimeout.bind(w);
+    w.setTimeout=(callback,delay,...args)=>{
+        if(delay===90*60*1000)rollover=callback;
+        return setTimeout(callback,delay,...args);
+    };
+    await render();
+    const type = w.document.querySelector('[data-fd-type]');
+    type.value = 'all';
+    type.dispatchEvent(new w.Event('change'));
+    w.document.querySelector('[data-fd-row-open="booking-expected"]').click();
+    await settle();
+    assert.equal(w.document.querySelector('[data-fd-appointment-countdown]').textContent, 'In 1 day');
+    assert.equal(w.document.querySelector('[data-fd-date]').value, '2026-10-29');
+    assert.equal(w.document.querySelector('[data-fd-arrival-status]').hidden, true);
+    assert.equal(w.document.querySelector('[data-fd-reception-action]'), null);
+    assert.equal(fixture.calls.filter(({url})=>url.startsWith('/api/frontdesk/reception?')).length, 1);
+    assert.ok(rollover);
+    fixture.now = '2026-10-30T05:00:00Z';
+    rollover();
+    await settle();
+    assert.equal(w.document.querySelector('[data-fd-appointment-countdown]').hidden, true);
+    assert.match(w.document.querySelector('.fd-arrival-progress [aria-current="step"]').textContent, /Expected/);
+    assert.ok(w.document.querySelector('[data-fd-reception-action="Arrive"]'));
+    assert.equal(w.document.querySelector('[data-fd-date]').value, '2026-10-29');
+});
+
+test('an appointment today with no start time offers check-in without changing the date filter', async t => {
+    const {w, fixture, render, settle} = setup(t);
+    fixture.now = '2026-10-30T12:00:00Z';
+    fixture.requests[0].request.eventDate = '2026-10-30';
+    delete fixture.requests[0].request.startsAtUtc;
     fixture.reception[0].businessDate = '2026-10-30';
     await render();
     const type = w.document.querySelector('[data-fd-type]');
@@ -136,13 +171,28 @@ test('View Arrival Status opens the selected appointment day’s reception view'
     type.dispatchEvent(new w.Event('change'));
     w.document.querySelector('[data-fd-row-open="booking-expected"]').click();
     await settle();
-    const button = w.document.querySelector('[data-fd-reception-date]');
-    assert.equal(button.textContent, 'View Arrival Status');
-    button.click();
-    await settle();
-    assert.equal(w.document.querySelector('[data-fd-type]').value, 'today');
-    assert.equal(w.document.querySelector('[data-fd-date]').value, '2026-10-30');
-    assert.equal(w.document.querySelector('[data-fd-row-open][aria-selected="true"]').dataset.fdRowOpen, 'booking-expected');
-    assert.ok(fixture.calls.some(({url})=>url.startsWith('/api/frontdesk/reception?from=2026-10-30T05%3A00%3A00.000Z')));
-    assert.ok(w.document.querySelector('.fd-arrival-progress'));
+    assert.equal(type.value, 'all');
+    assert.equal(w.document.querySelector('[data-fd-date]').value, '2026-10-29');
+    assert.match(w.document.querySelector('.fd-arrival-progress [aria-current="step"]').textContent, /Expected/);
+    assert.ok(w.document.querySelector('[data-fd-reception-action="Arrive"]'));
+    assert.match(w.document.querySelector('.fd-time-unavailable').textContent, /Time Not Set/);
+    assert.equal(w.document.querySelector('[data-fd-appointment-countdown]').hidden, true);
+    assert.equal(fixture.calls.filter(({url})=>url.startsWith('/api/frontdesk/reception?from=2026-10-30T05%3A00%3A00.000Z')).length, 1);
+});
+
+test('past appointments show the last recorded stage or that no arrival was recorded', async t => {
+    const {w, fixture, render, settle} = setup(t);
+    fixture.now = '2026-10-30T15:00:00Z';
+    await render();
+    const select = async id => {
+        w.document.querySelector(`[data-fd-row-open="booking-${id}"]`).click();
+        await settle();
+        return w.document.querySelector('[data-fd-arrival-detail]');
+    };
+    const past = await select('arrived');
+    assert.match(past.textContent, /Arrived/);
+    assert.equal(past.querySelector('time').dateTime, '2026-10-29T13:04:00Z');
+    assert.equal(w.document.querySelector('.fd-arrival-progress'), null);
+    assert.equal(w.document.querySelector('[data-fd-reception-action]'), null);
+    assert.equal((await select('expected')).textContent, 'No arrival recorded');
 });

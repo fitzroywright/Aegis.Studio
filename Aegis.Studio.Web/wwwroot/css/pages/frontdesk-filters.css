@@ -229,7 +229,7 @@
 .fd-enquiry-contact-topline{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px}
 .fd-context-panel .fd-enquiry-contact-topline h2{min-width:0;margin:0;overflow-wrap:anywhere}
 .fd-enquiry-contact-topline>.fd-context-actions{margin-inline-start:auto}
-.fd-context-panel .fd-context-section{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--fd-border);min-width:0}
+.fd-context-panel .fd-context-section:not([hidden]){display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--fd-border);min-width:0}
 .fd-context-panel h3{font-size:14px;margin:0;color:var(--fd-ink)}
 .fd-context-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .fd-client-galleries :is([data-fd-gallery-list],[data-fd-gallery-status],[data-fd-view-galleries]){font-size:.8rem}
@@ -241,6 +241,7 @@
 .fd-context-facts dd time{white-space:normal}
 .fd-appointment-datetime{display:inline-flex;flex-wrap:wrap;column-gap:6px}
 .fd-appointment-datetime>span{white-space:nowrap}
+.fd-appointment-countdown:not([hidden]){display:block;margin-top:2px;color:var(--theme-info,#245e91)}
 .fd-time-unavailable{color:var(--theme-danger,#a52d20)}
 .fd-context-panel .studio-next-action{margin:0;border-radius:6px}
 .fd-context-panel .fd-context-quick{display:flex;gap:8px;flex-wrap:wrap}
