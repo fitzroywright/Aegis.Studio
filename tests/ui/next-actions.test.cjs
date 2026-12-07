@@ -81,6 +81,48 @@ test('Open Conversation groups message history and reply alongside enquiry detai
  assert.ok(details.querySelector('[data-enquiry-prepare]'));
  assert.match(dialog.querySelector('.studio-enquiry-details').textContent,/After this: Assign photographer/);
 });
+test('conversation split Send preserves the selected mode and keeps note attachments internal',async t=>{
+ const {w,set}=setup(t);
+ set(row({kind:'enquiry',entityId:'c',jobId:null,canAttach:true}));
+ const api=w.json,writes=[],uploads=[];
+ w.json=async(url,options)=>{
+  if(url==='/api/conversations/c')return {subject:'Graduation',channel:'Email',messages:[]};
+  if(url.endsWith('/sending-identities'))return {defaultIdentity:'Workspace',identities:[{type:'Workspace',label:'Graduations'}]};
+  if(url.includes('/attachments?')){uploads.push(url);return {};}
+  if(url.endsWith('/messages')){
+   writes.push(JSON.parse(options.body));
+   if(writes.length<3)throw Error('Try again');
+   return {};
+  }
+  return api(url,options);
+ };
+ const dialog=await w.StudioNextActions.openEnquiry('c');
+ const form=dialog.querySelector('form'),send=form.querySelector('button[type=submit]');
+ const choose=mode=>form.querySelector('.studio-enquiry-send-choices button[value="'+mode+'"]').click();
+ assert.equal(send.textContent,'Send');
+ assert.equal(form.querySelector('select[name=identity]'),null);
+ assert.equal(form.querySelector('button[value=Self]'),null);
+ form.elements.body.value='Client reply';
+ choose('Workspace');
+ assert.equal(send.textContent,'Send as Workspace');
+ assert.equal(writes.length,0);
+ await form.onsubmit({preventDefault(){}});
+ assert.deepEqual(writes[0],{body:'Client reply',isInternal:false,sendingIdentity:'Workspace'});
+ form.elements.body.value='Private staff note';
+ Object.defineProperty(form.elements.files,'files',{value:[new w.File(['note'],'note.txt')]});
+ choose('Internal');
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(send.textContent,'Send as Internal Note');
+ assert.equal(form.elements.body.value,'Private staff note');
+ choose('');
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(writes.length,2);
+ assert.match(form.querySelector('[role=alert]').textContent,/different visibility/);
+ choose('Internal');
+ await form.onsubmit({preventDefault(){}});
+ assert.deepEqual(uploads,['/api/conversations/c/attachments?visibility=Internal']);
+ assert.deepEqual(writes.slice(1),Array(2).fill({body:'Private staff note',isInternal:true,sendingIdentity:'Workspace'}));
+});
 test('an enquiry converted by another user opens its linked job without offering another booking',async t=>{
  const {w,actions}=setup(t),api=w.json;w.json=async(url,options)=>url==='/api/conversations/c'?{id:'c',jobId:'linked'}:url.endsWith('/sending-identities')?{identities:[]}:api(url,options);
  const dialog=await w.StudioNextActions.openEnquiry('c');assert.equal(dialog.querySelector('form'),null);dialog.querySelector('[data-linked-job]').click();assert.equal(actions[0][1].jobId,'linked');

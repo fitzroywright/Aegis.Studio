@@ -102,6 +102,11 @@
    if(!dialog.isConnected)return dialog;
    if(conversation.jobId){host.innerHTML='<p>This enquiry is now linked to a job.</p><button type="button" class="action studio-enquiry-button" data-linked-job>Open job →</button>';host.querySelector('button').onclick=()=>{dialog.close();root.studioNavigate('workspaces',{jobId:conversation.jobId});};return dialog;}
    const messages=conversation.messages||[],canReply=Boolean(row?.canManage);
+   const senders=(identities.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
+   const defaultSender=senders.find(identity=>identity.type===identities.defaultIdentity)
+    ||senders.find(identity=>identity.isDefault)||senders[0];
+   const workspaceSender=senders.find(identity=>identity.type==='Workspace');
+   const selfSender=senders.find(identity=>identity.type==='Self');
    const contact=[conversation.contactName,conversation.contactAddress].filter(Boolean).join(' · ');
    const messageTime=new Intl.DateTimeFormat('en-JM',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Jamaica'});
    host.innerHTML=`
@@ -124,16 +129,24 @@
         </article>`;
        }).join('')||'<p>No messages recorded.</p>'}</div>
       </details>
-      ${canReply?`<form class="studio-compact-form studio-enquiry-reply" aria-label="Reply to client">
-       <div class="studio-enquiry-compose-heading">
-        <h3>Reply</h3>
-        <label class="studio-enquiry-sender">Send as<select name="identity">${(identities.identities||[]).map(identity=>`<option value="${esc(identity.type)}">${esc(identity.label)}</option>`).join('')||'<option value="Workspace">Workspace</option>'}</select></label>
-       </div>
+      ${canReply?`<form class="studio-compact-form studio-enquiry-reply" aria-label="Message composer">
+       <h3>Reply</h3>
        <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="10000" placeholder="Write your reply…"></textarea></label>
        <p role="alert"></p>
        <div class="studio-enquiry-reply-actions">
         ${row.canAttach?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
-        <button type="submit" class="primary studio-enquiry-button">Send reply</button>
+        <div class="studio-enquiry-send" role="group" aria-label="Send message">
+         <button type="submit" class="primary studio-enquiry-button"${defaultSender?` title="${esc(defaultSender.label)}"`:''}>Send</button>
+         <details class="studio-enquiry-send-options">
+          <summary class="studio-enquiry-button" aria-label="More send options" title="More send options"><span aria-hidden="true">▾</span></summary>
+          <div class="studio-enquiry-send-choices">
+           <button type="button" value=""${defaultSender?` title="${esc(defaultSender.label)}"`:''}>Send</button>
+           ${workspaceSender?`<button type="button" value="Workspace" title="${esc(workspaceSender.label)}">Send as Workspace</button>`:''}
+           ${selfSender?`<button type="button" value="Self" title="${esc(selfSender.label)}">Send as Myself</button>`:''}
+           <button type="button" value="Internal">Send as Internal Note</button>
+          </div>
+         </details>
+        </div>
        </div>
       </form>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
      </section>
@@ -158,17 +171,70 @@
    };
    if(root.StudioInquiryAssociation)await StudioInquiryAssociation.mount(host.querySelector('[data-enquiry-association]'),id,conversation,async()=>{dialog.close();changed();await openEnquiry(id);});
    const form=host.querySelector('form.studio-enquiry-reply');
-   const uploaded=new Set();
-   form?.elements.files?.addEventListener('change',()=>{
-    const count=form.elements.files.files.length;
-    form.querySelector('[data-reply-files]').textContent=count?`${count} file${count===1?'':'s'} selected`:'';
-   });
-   if(form)form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;studioReportError(form.querySelector('[role=alert]'),null);try{
-    for(const file of form.elements.files?.files||[]){if(uploaded.has(file))continue;const data=new FormData();data.append('file',file);await json('/api/conversations/'+id+'/attachments?visibility=External',{method:'POST',body:data});uploaded.add(file);}
-    await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body:form.elements.body.value,isInternal:false,sendingIdentity:form.elements.identity.value})});
-    form.elements.body.value='';if(form.elements.files)form.elements.files.value='';changed();dialog.close();await openEnquiry(id);
-   }catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
-   if(focusReply)form?.elements.body.focus();
+   if(form){
+    const options=form.querySelector('.studio-enquiry-send-options');
+    const toggle=options.querySelector('summary');
+    const send=form.querySelector('button[type=submit]');
+    const choices=[...options.querySelectorAll('button')];
+    const uploads=new Map();
+    const alert=form.querySelector('[role=alert]');
+    let mode='';
+    choices.forEach(choice=>{
+     choice.onclick=()=>{
+      mode=choice.value;
+      send.textContent=choice.textContent;
+      send.title=choice.title;
+      options.open=false;
+      send.focus();
+     };
+    });
+    form.elements.files?.addEventListener('change',()=>{
+     const count=form.elements.files.files.length;
+     form.querySelector('[data-reply-files]').textContent=count?`${count} file${count===1?'':'s'} selected`:'';
+    });
+    dialog.addEventListener('click',event=>{
+     if(!options.contains(event.target))options.open=false;
+    });
+    options.onkeydown=event=>{
+     if(event.key==='Escape'&&options.open){
+      event.preventDefault();event.stopPropagation();options.open=false;toggle.focus();
+     }
+    };
+    form.onsubmit=async event=>{
+     event.preventDefault();
+     if(send.disabled)return;
+     const isInternal=mode==='Internal';
+     const sendingIdentity=isInternal?'Workspace':mode||defaultSender?.type||'Workspace';
+     const visibility=isInternal?'Internal':'External';
+     const files=Array.from(form.elements.files?.files||[]);
+     studioReportError(alert,null);
+     if(files.some(file=>uploads.has(file)&&uploads.get(file).visibility!==visibility)){
+      studioReportError(alert,Error('These attachments were already submitted with a different visibility. Retry using the same send option or remove the attached files.'));
+      return;
+     }
+     send.disabled=true;
+     choices.forEach(choice=>{choice.disabled=true;});
+     options.open=false;
+     try{
+      for(const file of files){
+       if(uploads.get(file)?.complete)continue;
+       const upload={visibility,complete:false};
+       uploads.set(file,upload);
+       const data=new FormData();data.append('file',file);
+       await json('/api/conversations/'+id+'/attachments?visibility='+visibility,{method:'POST',body:data});
+       upload.complete=true;
+      }
+      await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body:form.elements.body.value,isInternal,sendingIdentity})});
+      form.elements.body.value='';if(form.elements.files)form.elements.files.value='';changed();dialog.close();await openEnquiry(id);
+     }catch(error){
+      studioReportError(alert,error);
+      send.disabled=false;
+      choices.forEach(choice=>{choice.disabled=false;});
+      send.focus();
+     }
+    };
+    if(focusReply)form.elements.body.focus();
+   }
   }catch(error){if(dialog.isConnected){host.replaceChildren();const p=document.createElement('p');p.setAttribute('role','alert');p.textContent='Unable to load enquiry: '+error.message;const retry=document.createElement('button');retry.type='button';retry.textContent='Retry';retry.onclick=()=>{dialog.close();openEnquiry(id,{focusReply});};host.append(p,retry);}}
   return dialog;
  }
