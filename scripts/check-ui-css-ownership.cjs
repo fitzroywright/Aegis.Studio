@@ -16,7 +16,7 @@ const touchedCss = new Set();
 function check() {
   if (!file || !added.length) { added = []; return; }
   const css = file.endsWith('.css');
-  if (css) touchedCss.add(file);
+  if (css) { touchedCss.add(file); addedImportant += added.join('\n').match(/!important\b/gi)?.length || 0; }
   if (css && file.endsWith('/studio-legacy.css')) failures.push(file + ': legacy stylesheet is frozen; migrate ownership instead of editing it.');
   if (css && added.some(line => /!important\b/i.test(line))) failures.push(file + ': new !important declarations are prohibited.');
   if (css && added.some(line => /(?:override|temporary fix|hotfix|css patch)/i.test(line))) failures.push(file + ': override patches are prohibited.');
@@ -26,7 +26,7 @@ function check() {
 for (const line of diff.split('\n')) {
   if (line.startsWith('diff --git ')) { check(); file = line.match(/^diff --git a\/.* b\/(.*)$/)?.[1] || ''; }
   else if (line.startsWith('+') && !line.startsWith('+++')) added.push(line.slice(1));
-  else if (line.startsWith('-') && !line.startsWith('---') && file.endsWith('.css')) removedImportant += (line.match(/!important\\b/gi) || []).length;
+  else if (line.startsWith('-') && !line.startsWith('---') && file.endsWith('.css')) removedImportant += (line.match(/!important\b/gi) || []).length;
 }
 check();
 if (addedImportant > removedImportant) failures.push('CSS introduces ' + (addedImportant - removedImportant) + ' net new !important declarations.');
