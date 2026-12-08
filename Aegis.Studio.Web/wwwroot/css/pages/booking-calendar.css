@@ -132,3 +132,68 @@
     .booking-calendar-page { --studio-content-padding: 12px; }
     .booking-cal-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Colourful booking calendar, scoped to this page; retain the application header. */
+.booking-calendar-page {
+    --booking-cal-accent: #7839d1;
+    --booking-cal-border: color-mix(in srgb, var(--booking-cal-surface) 83%, #9476ca);
+    --studio-content-gap: 16px;
+}
+.booking-calendar-page .booking-cal-toolbar {
+    padding: 14px 16px;
+    border: 1px solid var(--booking-cal-border);
+    border-radius: 12px;
+    background: linear-gradient(110deg, color-mix(in srgb, var(--booking-cal-surface) 83%, #a780ee), color-mix(in srgb, var(--booking-cal-surface) 88%, #f4a5ce), color-mix(in srgb, var(--booking-cal-surface) 88%, #f8d46b));
+}
+.booking-calendar-page .booking-cal-period h1 { font-size: 25px; }
+.booking-calendar-page .booking-cal-filters select, .booking-calendar-page .booking-cal-period button { border-radius: 8px; }
+.booking-calendar-page .booking-cal-layout { grid-template-columns: minmax(0, 1fr) minmax(250px, 30%); gap: 16px; }
+.booking-calendar-page .booking-cal-scroll, .booking-calendar-page .booking-cal-details {
+    border-radius: 14px;
+    box-shadow: 0 4px 14px #37216a0d;
+}
+.booking-calendar-page .booking-cal-week {
+    background: color-mix(in srgb, var(--booking-cal-surface) 85%, #a780ee);
+    color: var(--theme-text, #26313b);
+    text-align: center;
+}
+.booking-calendar-page .booking-cal-week span { padding: 11px 8px; }
+.booking-calendar-page .booking-cal-day { min-height: 112px; padding: 7px; }
+.booking-calendar-page .booking-cal-day:nth-child(7n), .booking-calendar-page .booking-cal-day:nth-child(7n+1) {
+    background: color-mix(in srgb, var(--booking-cal-surface) 94%, #eea1d0);
+}
+.booking-calendar-page .booking-cal-day.is-outside { opacity: .65; }
+.booking-calendar-page .booking-cal-day:has(.booking-cal-date[aria-pressed="true"]) {
+    background: color-mix(in srgb, var(--booking-cal-surface) 85%, #a780ee);
+    box-shadow: inset 0 0 0 2px var(--booking-cal-accent);
+}
+.booking-calendar-page .booking-cal-date { font-size: 13px; padding: 4px 6px; }
+.booking-calendar-page .booking-cal-date[aria-pressed="true"] {
+    background: var(--booking-cal-accent); color: white;
+}
+.booking-calendar-page .booking-cal-pin, .booking-calendar-page .booking-cal-pill, .booking-calendar-page .booking-cal-legend span { --pin-accent: #16866b; }
+.booking-calendar-page .booking-cal-pin.is-pending, .booking-calendar-page .booking-cal-pill.is-pending, .booking-calendar-page .booking-cal-legend span.is-pending { --pin-accent: #c17815; }
+.booking-calendar-page .booking-cal-pin {
+    background: color-mix(in srgb, var(--booking-cal-surface) 80%, var(--pin-accent));
+    border: 1px solid color-mix(in srgb, var(--booking-cal-surface) 66%, var(--pin-accent));
+    border-inline-start: 3px solid var(--pin-accent);
+    border-radius: 8px;
+    padding: 5px 6px;
+}
+.booking-calendar-page .booking-cal-pin:hover, .booking-calendar-page .booking-cal-pin[aria-pressed="true"] { border-color: var(--pin-accent); }
+.booking-calendar-page .booking-cal-pin[aria-pressed="true"] { outline: 2px solid var(--booking-cal-accent); outline-offset: -2px; }
+.booking-calendar-page .booking-cal-pin.is-compact { padding: 10px; margin-bottom: 7px; }
+.booking-calendar-page .booking-cal-details { padding: 16px; }
+.booking-calendar-page .booking-cal-detail-date {
+    padding: 12px; margin: 0 0 14px; border-radius: 9px;
+    background: linear-gradient(115deg, #6533b7, #963cc0);
+    color: white; font-weight: 700; font-size: 13px;
+}
+.booking-calendar-page .booking-cal-details .primary { border-radius: 8px; background: #6533b7; color: white; }
+.booking-calendar-page .booking-cal-details .primary:hover { background: #54259e; }
+.booking-calendar-page .booking-cal-legend { padding: 5px 2px; }
+.booking-calendar-page .booking-cal-date:focus-visible, .booking-calendar-page .booking-cal-pin:focus-visible, .booking-calendar-page .booking-cal-more:focus-visible { outline: 2px solid var(--booking-cal-accent); outline-offset: 2px; }
+@media (max-width: 850px) {
+    .booking-calendar-page .booking-cal-layout { grid-template-columns: minmax(0, 1fr); }
+    .booking-calendar-page .booking-cal-toolbar { padding: 10px; }
+}
