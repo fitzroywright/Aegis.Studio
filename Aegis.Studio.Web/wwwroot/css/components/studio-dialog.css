@@ -61,7 +61,7 @@
   line-height:1;
   cursor:pointer;
 }
-.studio-work-dialog :focus-visible { outline:2px solid #1677ff;outline-offset:2px; }
+.studio-work-dialog :focus-visible { outline:2px solid var(--theme-accent,#1677ff);outline-offset:2px; }
 .studio-work-dialog>.studio-dialog-body {
   display:var(--studio-dialog-body-display,block);
   flex:var(--studio-dialog-body-flex,0 1 auto);
@@ -178,7 +178,6 @@
 }
 @media(max-width:480px) {
   .studio-dialog-pair { grid-template-columns:minmax(0,1fr); }
-  .studio-compact-form :is(input:not([type=checkbox],[type=radio]),select,textarea,.dialog-actions button) { min-height:36px; }
 }
 
 [data-studio-error-kind]:not(:empty) {
@@ -191,3 +190,11 @@
 [data-studio-error-kind="system"] { --studio-error-accent:#8e385b; }
 [data-studio-error-kind] details { margin-block-start: 4px; }
 [data-studio-error-kind] summary { cursor:pointer; }
+
+@media(max-width:900px), (max-width:1200px) and (max-height:650px){
+ .studio-work-dialog[open]{max-height:min(var(--studio-dialog-max-height,900px),calc(100dvh - 20px))}
+ .studio-dialog-heading>.studio-dialog-close{width:44px;height:44px}
+ .studio-compact-form :is(input:not([type=checkbox],[type=radio],[type=hidden],[type=file]),select,textarea),.studio-compact-form :is(.dialog-actions,.studio-dialog-tools) button{min-height:44px}
+ .studio-work-dialog .dialog-actions{max-width:100%;box-sizing:border-box}
+ .studio-diagnostic dl{grid-template-columns:minmax(0,1fr)}
+}

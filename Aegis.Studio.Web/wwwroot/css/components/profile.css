@@ -20,5 +20,7 @@
 .profile-actions button { min-height:34px; padding:6px 12px; border-radius:4px; font-size:12px; }
 .profile-status { flex:1; min-width:80px; margin:0; font-size:12px; color:var(--theme-text,#213951); }
 .profile-field :is(input,select):focus-visible,.profile-options input:focus-visible,.profile-actions button:focus-visible { outline:2px solid #b58a45; outline-offset:2px; }
-@media(max-width:640px) { .profile-sections { grid-template-columns:minmax(0,1fr); } .profile-body { padding:10px; } .profile-actions { padding:10px; } }
+@media(max-width:800px) { .profile-sections { grid-template-columns:minmax(0,1fr); } .profile-body { padding:10px; } .profile-actions { padding:10px; } }
 @media(max-width:360px) { .profile-options,.profile-fields { grid-template-columns:minmax(0,1fr); } }
+
+@media(max-width:900px), (max-width:1200px) and (max-height:650px){.profile-actions button,.profile-fields :is(input:not([type=checkbox],[type=radio],[type=hidden]),select){min-height:44px;box-sizing:border-box}}

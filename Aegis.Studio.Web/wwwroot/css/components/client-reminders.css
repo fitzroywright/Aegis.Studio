@@ -54,3 +54,5 @@
   .client-reminders-dialog { --studio-dialog-body-padding:10px; }
   .reminder-form-grid { grid-template-columns:minmax(0,1fr); }
 }
+
+@media(max-width:900px), (max-width:1200px) and (max-height:650px){.reminder-history{min-width:0;max-width:100%;overflow-x:auto}.studio-work-dialog:has(.reminder-history) .dialog-actions button{min-height:44px}}
