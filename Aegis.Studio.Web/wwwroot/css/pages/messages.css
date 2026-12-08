@@ -230,7 +230,7 @@
 .st-inbox .message-attachment-control {margin-right:auto;text-align:center}
 .st-inbox .studio-send-split > button {border-radius:6px 0 0 6px}
 .st-inbox .studio-message-composer [role=status]:empty {display:none}
-@media(max-width:720px) {
+@media(max-width:850px) {
   .st-inbox {grid-template-columns:minmax(0,1fr);grid-template-rows:clamp(180px, 32vh, 290px) minmax(395px, 1fr);min-height:0;flex:1 0 auto}
   .st-inbox .message-conversation-header,.st-inbox .studio-message-history,.st-inbox .studio-message-composer {padding-inline:10px}
 }
@@ -252,3 +252,11 @@
 .studio-attention-item span,.studio-attention-item small{font-size:11px;line-height:1.4}
 .studio-attention-item b{font-size:11px;color:var(--theme-accent)}
 .studio-attention-item:focus-visible{outline:2px solid var(--theme-accent);outline-offset:-2px}
+
+@media(max-width:900px), (max-width:1200px) and (max-height:650px){
+ .studio-inbox-filters select{max-width:100%;flex:1 1 140px}
+ .studio-inbox-filters :is(input[type=search],select),.st-messages-content .action,.st-inbox .studio-message-composer .primary,.studio-inbox-tools-menu>summary,.studio-inbox-reader-tools summary{min-height:44px;box-sizing:border-box}
+ .studio-inbox-read-filter span{min-height:44px;display:flex;align-items:center;box-sizing:border-box}
+ .st-inbox .studio-send-split>select{min-width:44px;width:44px;max-width:44px}
+ .studio-inbox-pagination{flex-wrap:wrap}
+}

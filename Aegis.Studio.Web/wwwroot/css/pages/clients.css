@@ -452,7 +452,7 @@
 .crm-polished .crm-stream .crm-insight-title .client-text-link{text-decoration:none;color:var(--crm-warm-dark);font-weight:730}
 .crm-polished .crm-stream .crm-stream-tools{grid-template-columns:minmax(140px,1fr) auto auto auto;gap:7px}
 .crm-polished .crm-activity-list{background:transparent;border:0;padding:0}
-.crm-polished .crm-activity-entry{position:relative;grid-template-columns:36px minmax(0,1fr);gap:11px;padding:13px 8px!important}
+.crm-polished .crm-activity-entry{position:relative;grid-template-columns:36px minmax(0,1fr);gap:11px}
 .crm-polished .crm-activity-entry:before{content:'';position:absolute;top:43px;bottom:-16px;left:23px;width:2px;background:var(--crm-edge)}
 .crm-polished .crm-activity-entry:last-child:before{display:none}
 .crm-polished .crm-activity-marker{z-index:1;width:32px;height:32px;border-radius:50%;font-size:17px;background:#e1ebff;color:#2c68bc}
@@ -527,10 +527,10 @@
 .crm-jobs-parity .crm-pagination label{font-size:10px}
 .crm-jobs-parity .crm-pagination select{min-height:26px;padding:2px 5px;font-size:11px}
 .crm-jobs-parity :is(button,summary,input,select):focus-visible{outline:2px solid var(--theme-accent,#cf792a);outline-offset:2px}
-@media(max-width:900px){.crm-jobs-parity .crm-jobs-summary{flex-wrap:wrap}.crm-jobs-parity .crm-jobs-count{margin-left:auto}.crm-jobs-parity .crm-jobs-table{min-width:720px}.crm-jobs-parity .crm-jobs-head{overflow-x:auto}.crm-jobs-parity .crm-jobs-body{overflow-x:auto}}
+@media(max-width:900px){.crm-jobs-parity .crm-jobs-summary{flex-wrap:wrap}.crm-jobs-parity .crm-jobs-count{margin-left:auto}.crm-jobs-parity .crm-jobs-head{overflow-x:auto}.crm-jobs-parity .crm-jobs-body{overflow-x:auto}}
 
 /* Client Management dashboard and contextual preview */
-.crm-jobs-parity .crm-jobs-board{padding:12px;gap:8px;box-sizing:border-box;border-radius:8px}
+.crm-jobs-parity .crm-jobs-board{box-sizing:border-box;border-radius:8px}
 .crm-jobs-parity .crm-directory-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 2px}
 .crm-directory-heading h1{font-size:22px;line-height:1.2;margin:0;color:inherit}
 .crm-directory-heading p{margin:4px 0 0;font-size:12px;opacity:.75}
@@ -549,7 +549,7 @@
 .crm-jobs-parity .crm-bulk[hidden],.crm-directory-preview[hidden]{display:none!important}
 .crm-directory-layout{display:flex;align-items:stretch;gap:10px;flex:1;min-height:0;min-width:0}
 .crm-jobs-parity .crm-jobs-frame{border:1px solid var(--studio-control-border,#dce1e6);border-radius:7px;min-width:0}
-.crm-jobs-parity .crm-jobs-table{min-width:660px;table-layout:fixed}
+.crm-jobs-parity .crm-jobs-table{min-width:740px;table-layout:fixed}
 .crm-jobs-parity .crm-jobs-table col.crm-col-displayName{width:38%}.crm-jobs-parity .crm-jobs-table col.crm-col-totalJobs{width:64px}.crm-jobs-parity .crm-jobs-table col.crm-col-relationshipStatus{width:90px}
 .crm-jobs-parity .crm-jobs-table th{position:sticky;top:0;z-index:1;background:var(--studio-grid-header-bg,#506780);color:var(--studio-grid-header-text,#fff);padding:8px}
 .crm-jobs-parity .crm-jobs-table th:first-child,.crm-jobs-parity .crm-jobs-table td:first-child{width:40px;text-align:center;padding:4px}
@@ -591,4 +591,14 @@
 .crm-jobs-parity .crm-jobs-table col.crm-col-nextFollowUp{width:155px}
 .crm-jobs-parity .crm-jobs-table col.crm-col-clientType,.crm-jobs-parity .crm-jobs-table col.crm-col-primaryWorkspace{width:155px}
 .crm-jobs-parity .crm-jobs-table col.crm-col-displayName{width:32%}
-.crm-jobs-parity .crm-jobs-table{min-width:740px}
+
+@media(max-width:900px), (max-width:1200px) and (max-height:650px){
+ .crm-jobs-parity .crm-jobs-board{overflow:auto}
+ .crm-jobs-parity .crm-directory-layout{min-height:320px}
+ .crm-jobs-parity .crm-jobs-frame{min-height:260px}
+ .crm-jobs-parity .crm-jobs-commands,.crm-jobs-parity .crm-pagination,.crm-jobs-parity .crm-directory-heading{flex-wrap:wrap}
+ .crm-jobs-parity .crm-pagination :is(button,select),.crm-directory-heading .primary,.crm-preview-actions button,.crm-jobs-parity .crm-jobs-commands .crm-filter-drawer>summary{min-height:44px}
+ .crm-jobs-parity .crm-column-heading :is(input,select){height:auto;min-height:44px}
+ .crm-jobs-parity .crm-jobs-commands .crm-filters{max-width:calc(100vw - 32px)}
+ .crm-directory-preview [data-close-preview]{min-width:44px;min-height:44px}
+}
