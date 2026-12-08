@@ -208,8 +208,8 @@
 @media(max-width:760px) { .jd-photo-viewer { --studio-dialog-width:calc(100vw - 20px); --studio-dialog-height:calc(100dvh - 20px); --studio-dialog-max-height:calc(100dvh - 20px); } .job-detail-selected-content { flex-direction:column; } .jd-photo-inspector { flex:0 1 40%; border-inline-start:0; border-top:1px solid var(--theme-border,#d6dbe4); padding:14px; } .jd-preview-mode { white-space:normal; } .jd-popup-footer { padding:10px 16px; } .jd-gallery-browser { padding:0 12px 12px; } .jd-gallery-mosaic { columns:2 120px; } .jd-gallery-actions button,.jd-gallery-actions a { padding:6px 8px; } .jd-selected-preview { padding:10px; } }
 @media(max-width:1200px) { .jd-drop-hint { display:none; }  .jd-contact-sheet { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:1200px) { .job-detail-heading { grid-template-columns:repeat(3,minmax(0,1fr)); } .jd-workflow-track { grid-column:1/-1;grid-row:3; } }
-@media(max-width:900px) { #conversationView > .job-detail-page { grid-template-columns:minmax(0,1fr); } .jd-contact-sheet { grid-template-columns:repeat(2,minmax(0,1fr)); } .job-detail-title h1 { font-size:16px; } .jd-gallery-toolbar { gap:4px; } .jd-gallery-toolbar h2 { font-size:12px; } }
-@media(max-width:650px) { .jd-next-action { grid-column:1/-1; grid-row:2; } .jd-action-due > div:first-child { grid-column:1; grid-row:3; } .jd-action-due > div:last-child { grid-column:2; grid-row:3; } .jd-workflow-track { grid-column:1/-1; grid-row:4; } #conversationView > .job-detail-page { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); } .job-detail-heading { --jd-workflow-drawer-overlap:7px; grid-template-columns:repeat(2,minmax(0,1fr)); padding:7px; gap:8px 12px; } .jd-workflow-caption { font-size:9px; } .jd-gallery-toolbar select { max-width:110px; } .jd-contact-sheet { padding:6px; gap:6px; } .jd-gallery-workspace { flex-direction:column; } .jd-media-selection { gap:8px; } }
+@media(max-width:900px) { .job-detail-title h1 { font-size:16px; } .jd-gallery-toolbar { gap:4px; } .jd-gallery-toolbar h2 { font-size:12px; } }
+@media(max-width:650px) { .job-detail-heading { --jd-workflow-drawer-overlap:7px; padding:7px; } .jd-workflow-caption { font-size:9px; } .jd-gallery-toolbar select { max-width:110px; } .jd-contact-sheet { padding:6px; gap:6px; } .jd-gallery-workspace { flex-direction:column; } .jd-media-selection { gap:8px; } }
 
 /* Compact instructions and supporting files; editors open on demand. */
 .jd-job-brief{flex:0 0 auto;max-height:30vh;overflow:auto;border:1px solid var(--studio-control-border,#dce4ec);border-radius:6px;margin:0 0 6px;padding:4px 10px;background:var(--studio-card-surface,#fff)}
@@ -288,7 +288,7 @@
     .jd-workflow-track { grid-column: 1/-1; grid-row: 4; }
     .jd-job-stage-meta { justify-content: flex-start; margin: 0; }
     .jd-job-stage-meta > div, .jd-job-stage-meta dd { white-space: normal; overflow-wrap: anywhere; }
-    .jd-job-name-toggle { min-height: 40px; font-size: 16px; }
+    .jd-job-name-toggle { min-height: 44px; font-size: 16px; }
     .jd-job-name-text { white-space: normal; overflow-wrap: anywhere; }
     .jd-job-identity-menu { max-width: 100%; box-sizing: border-box; top: 45px; }
     .job-detail-center { flex: 1 0 auto; min-height: 340px; overflow: visible; }
@@ -297,10 +297,10 @@
     .jd-contact-sheet { min-height: 220px; max-height: 65dvh; }
     .jd-gallery-toolbar, .jd-gallery-filters, .jd-gallery-actions { flex-wrap: wrap; min-width: 0; }
     .jd-gallery-toolbar > .jd-gallery-actions { width: 100%; justify-content: flex-start; }
-    .jd-gallery-toolbar input, .jd-gallery-toolbar select { max-width: 100%; min-height: 40px; }
+    .jd-gallery-toolbar input, .jd-gallery-toolbar select { max-width: 100%; min-height: 44px; }
     .jd-gallery-actions button, .jd-gallery-actions a, .jd-gallery-actions [data-job-session-plan],
     .jd-tool-button, .jd-view-controls button, .jd-upload, .jd-gallery-footer button,
-    .jd-media-selection button, .jd-link, .jd-popup-footer button { min-height: 40px; box-sizing: border-box; }
+    .jd-media-selection button, .jd-link, .jd-popup-footer button { min-height: 44px; box-sizing: border-box; }
     .jd-gallery-footer, .jd-gallery-footer > div { flex-wrap: wrap; }
     .jd-brief-columns { grid-template-columns: minmax(0,1fr); }
     .jd-job-brief { max-height: none; }

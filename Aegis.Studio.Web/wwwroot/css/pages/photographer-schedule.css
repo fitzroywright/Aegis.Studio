@@ -1,6 +1,6 @@
 .ps-page .ps-board{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .ps-page .st-toolbar p{margin:5px 0 0;font-size:11px;opacity:.75}
-.pipeline-filters,.pp-filters{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.pipeline-filters{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .ps-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;justify-content:space-between;padding:8px 12px;min-width:0}
 .ps-filters{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0}
 .ps-filters label{display:flex;align-items:center;gap:4px;font-size:10px;white-space:nowrap;margin:0}
@@ -51,23 +51,23 @@
 .st-pipeline-content .pipeline-status-heading select:focus-visible{outline:2px solid #ffbc6d;outline-offset:1px}
 
 /* Pipeline and Production retain their separate filter headers. */
-.st-pipeline-content .pipeline-filters,.pp-page .pp-filters{flex:none;display:flex;align-items:center;flex-wrap:nowrap;gap:10px;min-width:0;padding:8px 11px;background:var(--studio-grid-header-bg,#536a80);color:var(--studio-grid-header-text,#f2f5f8);border-bottom:2px solid var(--theme-accent,#cf792a);box-sizing:border-box}
-.st-pipeline-content .pipeline-filters label,.pp-page .pp-filters label{display:flex;align-items:center;gap:7px;margin:0;font-size:11px;font-weight:700;min-width:0}
-.st-pipeline-content .ps-header-filter,.pp-page .ps-header-filter{flex:0 1 240px}
-.st-pipeline-content .ps-header-search,.pp-page .ps-header-search{flex:1 1 260px}
-.st-pipeline-content .pipeline-filters label>span,.pp-page .pp-filters label>span{white-space:nowrap;flex:none}
-.st-pipeline-content .pipeline-filters select,.st-pipeline-content .pipeline-filters input[type=search],.pp-page .pp-filters input[type=search],.pp-page .pp-filters select{flex:1;min-width:0;width:100%;max-width:none;height:28px;min-height:28px;margin:0;padding:3px 7px;border:1px solid #658bad;border-radius:5px;background:#2c537c;color:#fff;font-size:11px;font-weight:600;box-sizing:border-box}
-.st-pipeline-content .pipeline-filters input[type=search]::placeholder,.pp-page .pp-filters input[type=search]::placeholder{color:#e2ebf6;opacity:1}
-.st-pipeline-content .ps-header-inactive,.pp-page .ps-header-inactive{flex:none;font-weight:500;white-space:nowrap}
-.st-pipeline-content .pipeline-filters input[type=checkbox],.pp-page .pp-filters input[type=checkbox]{width:auto;min-height:0;margin:0}
+.st-pipeline-content .pipeline-filters{flex:none;display:flex;align-items:center;flex-wrap:nowrap;gap:10px;min-width:0;padding:8px 11px;background:var(--studio-grid-header-bg,#536a80);color:var(--studio-grid-header-text,#f2f5f8);border-bottom:2px solid var(--theme-accent,#cf792a);box-sizing:border-box}
+.st-pipeline-content .pipeline-filters label{display:flex;align-items:center;gap:7px;margin:0;font-size:11px;font-weight:700;min-width:0}
+.st-pipeline-content .ps-header-filter{flex:0 1 240px}
+.st-pipeline-content .ps-header-search{flex:1 1 260px}
+.st-pipeline-content .pipeline-filters label>span{white-space:nowrap;flex:none}
+.st-pipeline-content .pipeline-filters select,.st-pipeline-content .pipeline-filters input[type=search]{flex:1;min-width:0;width:100%;max-width:none;height:28px;min-height:28px;margin:0;padding:3px 7px;border:1px solid #658bad;border-radius:5px;background:#2c537c;color:#fff;font-size:11px;font-weight:600;box-sizing:border-box}
+.st-pipeline-content .pipeline-filters input[type=search]::placeholder{color:#e2ebf6;opacity:1}
+.st-pipeline-content .ps-header-inactive{flex:none;font-weight:500;white-space:nowrap}
+.st-pipeline-content .pipeline-filters input[type=checkbox]{width:auto;min-height:0;margin:0}
 .ps-page .ps-calendar-head,.ps-page .ps-calendar-head>div:first-child,.ps-page .ps-day-head>div:first-child,.ps-page .ps-day-head{background:var(--studio-grid-header-bg,#536a80);color:var(--studio-grid-header-text,#f2f5f8)}
-.st-pipeline-content .pipeline-filters input:focus-visible,.st-pipeline-content .pipeline-filters select:focus-visible,.pp-page .pp-filters input:focus-visible,.pp-page .pp-filters select:focus-visible{outline:2px solid #ffbc6d;outline-offset:1px}
+.st-pipeline-content .pipeline-filters input:focus-visible,.st-pipeline-content .pipeline-filters select:focus-visible{outline:2px solid #ffbc6d;outline-offset:1px}
 .st-pipeline-content .pipeline-filters{margin-inline:-8px}
 @media(max-width:1100px){.st-pipeline-content .pipeline-calendar-toolbar{flex-wrap:wrap}
 .st-pipeline-content .pipeline-toolbar-left{flex-wrap:wrap}
-.st-pipeline-content .pipeline-filters,.pp-page .pp-filters{flex-wrap:wrap;gap:8px}
-.st-pipeline-content .ps-header-filter,.pp-page .ps-header-filter{flex:1 1 200px}
-.st-pipeline-content .ps-header-search,.pp-page .ps-header-search{flex:1 1 260px}
+.st-pipeline-content .pipeline-filters{flex-wrap:wrap;gap:8px}
+.st-pipeline-content .ps-header-filter{flex:1 1 200px}
+.st-pipeline-content .ps-header-search{flex:1 1 260px}
 }
 
 .ps-role-icon{display:grid;place-items:center;width:27px;height:27px;border-radius:7px;color:var(--theme-panel-ink,#173b5b);font-size:17px;line-height:1}
@@ -86,3 +86,19 @@
 .ps-shoot[data-role="DELIVERY"] .ps-status-pill{background:var(--theme-teal,#c86a26)}
 
 
+
+/* Compact schedule: only the calendar grid scrolls horizontally. */
+@media(max-width:1100px), (max-width:1200px) and (max-height:650px){
+ .ps-toolbar,.ps-filters,.ps-calendar-tools{flex-wrap:wrap;white-space:normal}
+ .ps-filters{flex:1 1 100%}
+ .ps-filters .ps-header-filter,.ps-filters .ps-header-search{flex:1 1 150px}
+ .ps-calendar-tools{margin-left:0;justify-content:flex-start}
+ .ps-calendar-tools .mw-calendar-view-switch,.ps-calendar-tools .mw-day-nav{height:auto;min-height:44px}
+ .ps-calendar-tools .mw-calendar-view-switch button,.ps-calendar-tools .mw-day-nav button,.ps-calendar-tools .mw-calendar-trigger{height:44px;min-height:44px;min-width:44px}
+ .ps-filters :is(select,input[type=search]){height:44px;min-height:44px;font-size:12px}
+ .ps-filters input[type=checkbox]{width:20px;height:20px}
+ .ps-page .ps-board{overflow:auto}
+ .ps-calendar{flex:1 0 200px;min-width:0}
+ .ps-calendar-inner{--ps-role-column:150px}
+ .st-pipeline-content .pipeline-toolbar-left{flex-wrap:wrap}
+}
