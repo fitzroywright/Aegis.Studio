@@ -272,3 +272,46 @@
 }
 .jd-gallery-actions [data-job-session-plan] svg {width:15px;height:15px;flex:none;}
 @media(prefers-reduced-motion:reduce) {.jd-gallery-actions [data-job-session-plan]{transition:none;transform:none!important}}
+
+/* Small tablets: keep the job header and gallery reachable in either orientation.
+   Desktop retains its existing fixed-height workspace. */
+@media (max-width: 900px), (max-width: 1200px) and (max-height: 650px) {
+    #conversationView.has-open-job { overflow: auto; }
+    #conversationView > .job-detail-page {
+        display: flex; flex-direction: column; overflow: visible;
+        min-height: min-content; flex: 1 0 auto;
+    }
+    .job-detail-heading { flex: none; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 12px; }
+    .jd-next-action { grid-column: 1/-1; grid-row: 2; }
+    .jd-action-due > div:first-child { grid-column: 1; grid-row: 3; }
+    .jd-action-due > div:last-child { grid-column: 2; grid-row: 3; }
+    .jd-workflow-track { grid-column: 1/-1; grid-row: 4; }
+    .jd-job-stage-meta { justify-content: flex-start; margin: 0; }
+    .jd-job-stage-meta > div, .jd-job-stage-meta dd { white-space: normal; overflow-wrap: anywhere; }
+    .jd-job-name-toggle { min-height: 40px; font-size: 16px; }
+    .jd-job-name-text { white-space: normal; overflow-wrap: anywhere; }
+    .jd-job-identity-menu { max-width: 100%; box-sizing: border-box; top: 45px; }
+    .job-detail-center { flex: 1 0 auto; min-height: 340px; overflow: visible; }
+    .job-detail-center > .jd-panel { flex: 1 0 auto; }
+    .jd-gallery-workspace { min-height: 240px; }
+    .jd-contact-sheet { min-height: 220px; max-height: 65dvh; }
+    .jd-gallery-toolbar, .jd-gallery-filters, .jd-gallery-actions { flex-wrap: wrap; min-width: 0; }
+    .jd-gallery-toolbar > .jd-gallery-actions { width: 100%; justify-content: flex-start; }
+    .jd-gallery-toolbar input, .jd-gallery-toolbar select { max-width: 100%; min-height: 40px; }
+    .jd-gallery-actions button, .jd-gallery-actions a, .jd-gallery-actions [data-job-session-plan],
+    .jd-tool-button, .jd-view-controls button, .jd-upload, .jd-gallery-footer button,
+    .jd-media-selection button, .jd-link, .jd-popup-footer button { min-height: 40px; box-sizing: border-box; }
+    .jd-gallery-footer, .jd-gallery-footer > div { flex-wrap: wrap; }
+    .jd-brief-columns { grid-template-columns: minmax(0,1fr); }
+    .jd-job-brief { max-height: none; }
+    .jd-photo-viewer { --studio-dialog-width: calc(100vw - 20px); --studio-dialog-height: calc(100dvh - 20px); --studio-dialog-max-height: calc(100dvh - 20px); }
+    .jd-photo-inspector { flex-basis: 240px; padding: 12px; }
+    .jd-gallery-mosaic { columns: 2 140px; }
+    .jd-photo-arrow { width: 40px; height: 40px; }
+    .jd-selected-preview { grid-template-columns: 40px minmax(0,1fr) 40px; padding: 10px; }
+}
+@media (max-width: 760px) and (orientation: portrait) {
+    .jd-photo-inspector { flex: 0 1 40%; }
+    .jd-gallery-topline { padding-inline: 10px; }
+    .jd-popup-footer { gap: 8px; padding: 8px 10px; }
+}
