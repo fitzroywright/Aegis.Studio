@@ -33,9 +33,7 @@
  function bind(host,row,options={}){
   const fail=error=>{const node=host.querySelector('[data-next-error]');if(node)node.textContent=error.message||String(error);};
   host.querySelector('[data-next-activate]')?.addEventListener('click',event=>{event.stopPropagation();
-   if(row.action.route==='finished-work'&&options.inlineFinished){
-    if(!options.inlineFinished.hasChildNodes())
-     root.StudioJobDetails.mountFinishedWork(options.inlineFinished,{id:row.jobId},()=>options.inlineFinished.isConnected);
+   if(row.action.route==='finished-work'&&options.inlineFinished&&!options.inlineFinished.hidden){
     options.inlineFinished.querySelector('button')?.focus();
     return;
    }

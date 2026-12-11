@@ -84,8 +84,8 @@
 .job-detail-center > .jd-panel { flex:1; }
 .jd-card-heading { flex:none; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:9px 11px; border-bottom:1px solid var(--theme-border,#e3e0da); }
 .jd-card-heading h2 { font-size:13px; margin:0; line-height:1.1; }
-.job-detail-center > .jd-panel > div:last-child { flex:1; min-height:0; overflow:auto; padding:10px; }
-.job-detail-center > .job-media-section > .job-media-content { display:flex; flex-direction:column; padding:0; overflow:hidden; }
+.job-detail-center > .jd-panel:not(.job-media-section) > div:last-child { flex:1; min-height:0; overflow:auto; padding:10px; }
+.job-detail-center > .job-media-section > .job-media-content { display:flex; flex:1; flex-direction:column; min-height:0; overflow:hidden; }
 .jd-gallery-toolbar { display:flex; align-items:center; gap:6px; padding:7px 10px; flex:none; min-width:0; flex-wrap:wrap; overflow-x:hidden; border-bottom:1px solid var(--theme-border,#d4d9e0); background:var(--theme-surface-alt,#f5f6f8); }
 .jd-gallery-filters { display:flex;align-items:center;gap:8px;flex:1;flex-wrap:wrap;min-width:0; }
 .jd-gallery-toolbar > .jd-gallery-actions { display:flex;gap:6px;align-items:center;flex-wrap:wrap; }
@@ -109,10 +109,10 @@
 .jd-media-selection { display:flex; align-items:center; flex-wrap:wrap; flex:none; gap:12px; min-height:38px; padding:6px 12px; border-bottom:1px solid var(--theme-border,#e2e1dd); font-size:11px; }
 .jd-media-selection .jd-link { color:#184f88; font-weight:600; }
 .jd-media-selection button:disabled { opacity:.45; cursor:default; }
-.jd-contact-sheet { flex:1; min-height:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:min-content; align-content:start; gap:8px; padding:8px 10px; overflow:auto; }
+.jd-contact-sheet { flex:1; min-height:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,8.5rem),1fr)); grid-auto-rows:min-content; align-content:start; gap:8px; padding:8px 10px; overflow:auto; }
 .jd-photo { display:flex; flex-direction:column; min-width:0; text-align:left; border:0; padding:0 0 3px; background:transparent; color:var(--theme-text,#183050); border-radius:4px; }
-.jd-photo-image { display:flex; position:relative; width:100%; aspect-ratio:1.8; overflow:hidden; border-radius:4px; background:var(--theme-surface-alt,#ecebe6); }
-.jd-photo img { width:100%; height:100%; object-fit:cover; }
+.jd-photo-image { display:flex; position:relative; width:100%; aspect-ratio:4/3; overflow:hidden; border-radius:4px; background:var(--theme-surface-alt,#ecebe6); }
+.jd-photo img { width:100%; height:100%; object-fit:contain; }
 .jd-photo.selected .jd-photo-image { outline:2px solid #ed700d; outline-offset:-2px; }
 .jd-photo.selected .jd-photo-image::after { content:'✓'; position:absolute; top:5px; right:5px; padding:1px 5px; border-radius:3px; background:#ec6b08; color:#fff; }
 .jd-photo strong { font-size:10px; line-height:1.2; margin-top:4px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; max-width:100%; }
@@ -129,11 +129,12 @@
 .jd-empty { font-size:12px; padding:10px; grid-column:1/-1; color:var(--theme-muted,#7d8591); }
 .jd-preview-fallback:not([hidden]) { display:grid; place-items:center; width:100%; height:100%; text-align:center; font-size:10px; color:var(--theme-muted,#7d8591); }
 
-/* Finished-work review shows the exact submitted versions. */
-.jd-submitted-photos { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,8rem),1fr)); gap:12px; list-style:none; padding:0; }
-.jd-submitted-photos li { min-width:0; }
-.jd-submitted-photos img,.jd-submitted-photos .jd-preview-fallback { width:100%; height:auto; aspect-ratio:4/3; background:var(--theme-surface,#f3f2ef); border-radius:6px; }
-.jd-submitted-photos img:not([hidden]) { display:block; object-fit:contain; }
+.jd-job-workflow-actions { flex:none; min-width:0; padding:6px 10px; border:1px solid var(--theme-border,#dedbd4); border-radius:7px; background:var(--theme-surface,#fff); margin-bottom:6px; }
+.jd-job-workflow-actions > .studio-compact-form { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
+.jd-job-workflow-actions [data-publication-status] { margin:0; }
+.jd-job-workflow-actions [data-finished-actions] { justify-content:flex-start; margin:0; }
+.jd-job-workflow-actions [data-finished-form] { flex:1 0 100%; }
+.jd-job-workflow-actions [data-finished-content]:empty,.jd-job-workflow-actions [data-publication-error]:empty { display:none; }
 
 /* Job gallery and its full-image state share one popup and one styling owner. */
 .jd-photo-viewer { --studio-dialog-display:flex; --studio-dialog-width:min(1440px,calc(100vw - 40px)); --studio-dialog-height:calc(100dvh - 40px); --studio-dialog-max-height:calc(100dvh - 40px); --studio-dialog-body-display:flex; --studio-dialog-body-flex:1 1 auto; --studio-dialog-body-max-height:none; --studio-dialog-body-overflow:hidden; --studio-dialog-body-padding:0; --studio-dialog-heading-padding:8px 16px; --studio-dialog-heading-border:0; --studio-dialog-title-size:22px; --studio-dialog-title-weight:350; --studio-dialog-background:#fff; --studio-dialog-color:#252525; }
@@ -212,7 +213,7 @@
 .job-detail-workflow-dialog { width:min(1000px,95vw); max-height:85vh; overflow:auto; }
 .job-detail-workflow-dialog .workflow-panel { margin:0; overflow:visible; }
 @media(max-width:760px) { .jd-photo-viewer { --studio-dialog-width:calc(100vw - 20px); --studio-dialog-height:calc(100dvh - 20px); --studio-dialog-max-height:calc(100dvh - 20px); } .job-detail-selected-content { flex-direction:column; } .jd-photo-inspector { flex:0 1 40%; border-inline-start:0; border-top:1px solid var(--theme-border,#d6dbe4); padding:14px; } .jd-preview-mode { white-space:normal; } .jd-popup-footer { padding:10px 16px; } .jd-gallery-browser { padding:0 12px 12px; } .jd-gallery-mosaic { columns:2 120px; } .jd-gallery-actions button,.jd-gallery-actions a { padding:6px 8px; } .jd-selected-preview { padding:10px; } }
-@media(max-width:1200px) { .jd-drop-hint { display:none; }  .jd-contact-sheet { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:1200px) { .jd-drop-hint { display:none; } }
 @media(max-width:1200px) { .job-detail-heading { grid-template-columns:repeat(3,minmax(0,1fr)); } .jd-workflow-track { grid-column:1/-1;grid-row:3; } }
 @media(max-width:900px) { .job-detail-title h1 { font-size:16px; } .jd-gallery-toolbar { gap:4px; } .jd-gallery-toolbar h2 { font-size:12px; } }
 @media(max-width:650px) { .job-detail-heading { --jd-workflow-drawer-overlap:7px; padding:7px; } .jd-workflow-caption { font-size:9px; } .jd-gallery-toolbar select { max-width:110px; } .jd-contact-sheet { padding:6px; gap:6px; } .jd-gallery-workspace { flex-direction:column; } .jd-media-selection { gap:8px; } }

@@ -13,27 +13,55 @@ test('Job Details registers one workflow renderer before consumers load',()=>{
 });
 
 
-test('finished-work review shows the exact submitted versions and recovers an unavailable thumbnail',async t=>{
- const {JSDOM}=require('jsdom');
- const dom=new JSDOM('<section></section>',{url:'https://studio.test',runScripts:'outside-only'});
- const w=dom.window,host=w.document.querySelector('section');
- t.after(()=>w.close());
- w.json=async()=>({data:{stage:'Awaiting Approval'},finishedSubmission:Array.from({length:40},(_,i)=>({versionId:'v-'+(i+1)}))});
- w.eval(fs.readFileSync(path.join(root,'job-details.js'),'utf8'));
- t.after(w.StudioJobDetails.mountFinishedWork(host,{id:'carter-event'},()=>true));
- await new Promise(setImmediate);
- const photos=host.querySelectorAll('[data-finished-content] img');
- assert.equal(photos.length,40);
- assert.equal(photos[0].getAttribute('src'),'/api/jobs/carter-event/versions/by-id/v-1/preview?size=thumbnail');
- assert.equal(photos[0].closest('a').getAttribute('href'),'/api/jobs/carter-event/versions/by-id/v-1/preview');
- assert.equal(photos[39].alt,'Submitted photograph 40');
- assert.ok(photos[39].closest('details'));
- photos[0].dispatchEvent(new w.Event('error'));
- assert.match(photos[0].src,/v-1\/preview\/fallback$/);
- photos[0].dispatchEvent(new w.Event('error'));
- assert.equal(photos[0].hidden,true);
- assert.equal(photos[0].nextElementSibling.hidden,false);
- const original=photos[0].closest('li').querySelector('[data-submitted-original]');
- assert.equal(original.hidden,false);
- assert.match(original.href,/v-1\/content$/);
+const {environment}=require('./job-detail-fixture.cjs');
+const stages=['Pending','Needs Assignment','Needs Photographer Assignment','Photographer Assigned','Awaiting Scheduling','Scheduled','Photography In Progress','Shoot Complete','Awaiting Upload','Awaiting Production Review','Active Production','Awaiting Approval','Changes Requested','Ready for Delivery','Delivered','Completed','Cancelled'];
+const settle=()=>new Promise(resolve=>setTimeout(resolve,25));
+test('all stages retain the same Job Details media, instructions, actions and identity layout',async t=>{
+ const {w,fixture}=environment(t),doc=w.document;
+ for(const stage of stages){
+  fixture.jobs[0].status=stage;
+  await w.openWorkspaceJob('job');await settle();
+  const media=doc.querySelector('#jobDetail-media'),actions=doc.querySelector('[data-job-finished]');
+  assert.equal(media.hidden,false,stage);
+  assert.ok(media.querySelector('.jd-contact-sheet'),stage);
+  assert.ok(media.querySelector('[data-open-gallery]'),stage);
+  assert.match(doc.querySelector('.jd-job-brief').textContent,/Instructions & Files/,stage);
+  assert.match(doc.querySelector('.jd-job-name-toggle').textContent,/Wedding selects review/,stage);
+  assert.equal(actions.closest('.job-detail-heading'),null,stage);
+  assert.equal(actions.hidden,!['Active Production','Awaiting Approval'].includes(stage),stage);
+  assert.equal(actions.querySelector('img'),null,stage);
+  assert.equal(media.querySelector('h2').textContent,stage==='Awaiting Approval'?'Submitted photographs':'All Media',stage);
+ }
+});
+
+test('approval filters the contact sheet and photo viewer to the submitted versions',async t=>{
+ const {w,fixture}=environment(t),doc=w.document;
+ fixture.jobs[0].status='Awaiting Approval';
+ await w.openWorkspaceJob('job');await settle();
+ const actions=doc.querySelector('[data-job-finished]');
+ assert.match(actions.textContent,/Approve Finished Work/);
+ assert.match(actions.textContent,/Request Rework/);
+ const photo=doc.querySelector('#jobDetail-media .jd-photo');
+ assert.match(photo.querySelector('img').src,/submitted-image-0\/preview\?size=thumbnail$/);
+ photo.querySelector('img').dispatchEvent(new w.Event('error'));
+ assert.match(photo.querySelector('img').src,/preview\/fallback$/);
+ photo.click();
+ assert.equal(photo.getAttribute('aria-pressed'),'true');
+ photo.ondblclick();await settle();
+ const viewer=doc.querySelector('.jd-photo-viewer');
+ assert.match(viewer.querySelector('[data-photo-download]').href,/submitted-image-0\/content$/);
+ viewer.querySelector('[data-photo-next]').click();await settle();
+ assert.match(viewer.querySelector('[data-photo-download]').href,/submitted-image-10\/content$/);
+ assert.ok(fixture.calls.filter(c=>/\/media\?/.test(c.url)).every(c=>c.url.includes('submitted=true')));
+ fixture.jobs[0].status='Changes Requested';
+ w.dispatchEvent(new w.CustomEvent('studio-workflow-changed',{detail:{jobId:'job'}}));await settle();
+ assert.equal(actions.hidden,true);
+ assert.equal(doc.querySelector('#jobDetail-media h2').textContent,'All Media');
+});
+test('view-only staff can review previews without approval or rework controls',async t=>{
+ const {w,fixture}=environment(t),doc=w.document;
+ fixture.jobs[0].status='Awaiting Approval';fixture.canEdit=false;
+ await w.openWorkspaceJob('job');await settle();
+ assert.ok(doc.querySelector('#jobDetail-media .jd-photo img'));
+ assert.doesNotMatch(doc.querySelector('[data-job-finished]').textContent,/Approve Finished Work|Request Rework/);
 });
