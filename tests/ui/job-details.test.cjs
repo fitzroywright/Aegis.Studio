@@ -165,15 +165,30 @@ test('leaving Job Details while loading does not replace the destination page',a
  release();await opening;await settle();
  assert.equal(w.document.body.dataset.studioView,'today');assert.equal(w.document.querySelector('#hierarchyCompose'),null);
 });
-test('approved layout uses twelve photos, real collection counts and cursor paging',async t=>{
+test('media uses twenty-four photos by default and preserves selection when resizing thumbnails',async t=>{
  const {w,fixture}=environment(t);await w.openWorkspaceJob('job');await settle();
- assert.equal(w.document.querySelectorAll('.jd-photo').length,12);
- assert.match(w.document.querySelector('.jd-gallery-footer').textContent,/1–12 of 40/);
+ assert.equal(w.document.querySelectorAll('.jd-photo').length,24);
+ assert.match(w.document.querySelector('.jd-gallery-footer').textContent,/1–24 of 40/);
+ const grid=w.document.querySelector('.jd-contact-sheet'),thumbnail=w.document.querySelector('[data-thumbnail-size]');
+ grid.querySelector('.jd-photo').click();
+ assert.equal(thumbnail.value,'medium');
+ for(const size of ['small','large','medium']){
+  thumbnail.value=size;thumbnail.dispatchEvent(new w.Event('change'));
+  assert.equal(grid.dataset.thumbnailSize,size);
+  assert.equal(grid.querySelector('.jd-photo').getAttribute('aria-pressed'),'true');
+ }
  const first=w.document.querySelector('.jd-photo').dataset.jdAsset;
- await w.document.querySelector('[data-next]').onclick();assert.match(w.document.querySelector('.jd-gallery-footer').textContent,/13–24 of 40/);
+ await w.document.querySelector('[data-next]').onclick();assert.match(w.document.querySelector('.jd-gallery-footer').textContent,/25–40 of 40/);
  assert.notEqual(w.document.querySelector('.jd-photo').dataset.jdAsset,first);
  await w.document.querySelector('[data-previous]').onclick();assert.equal(w.document.querySelector('.jd-photo').dataset.jdAsset,first);
  assert.ok(fixture.calls.some(c=>c.url.includes('after=')));
+ const perPage=w.document.querySelector('[data-page-size]');
+ perPage.value='48';await perPage.onchange();
+ assert.equal(w.document.querySelectorAll('.jd-photo').length,40);
+ assert.match(w.document.querySelector('.jd-gallery-footer').textContent,/1–40 of 40/);
+ assert.equal(w.document.querySelector('[data-next]').disabled,true);
+ assert.ok(fixture.calls.some(c=>c.url.includes('limit=48')));
+
  w.document.querySelector('[data-collection]').value='Unclassified';await w.document.querySelector('[data-collection]').onchange({target:w.document.querySelector('[data-collection]')});assert.equal(w.document.querySelectorAll('.jd-photo').length,0);
  assert.match(w.document.querySelector('#studioFooterRate').textContent,/40 files/);
 });

@@ -105,11 +105,13 @@
 /* The embedded gallery owns photo actions; filters have a single toolbar owner. */
 .jd-gallery-workspace { display:flex; flex:1; min-width:0; min-height:0; overflow:hidden; }
 
-.jd-gallery-main { display:flex; flex:1; flex-direction:column; min-height:0; min-width:0; }
+.jd-gallery-main { container-type:inline-size; display:flex; flex:1; flex-direction:column; min-height:0; min-width:0; }
 .jd-media-selection { display:flex; align-items:center; flex-wrap:wrap; flex:none; gap:12px; min-height:38px; padding:6px 12px; border-bottom:1px solid var(--theme-border,#e2e1dd); font-size:11px; }
 .jd-media-selection .jd-link { color:#184f88; font-weight:600; }
 .jd-media-selection button:disabled { opacity:.45; cursor:default; }
-.jd-contact-sheet { flex:1; min-height:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,8.5rem),1fr)); grid-auto-rows:min-content; align-content:start; gap:8px; padding:8px 10px; overflow:auto; }
+.jd-contact-sheet { --jd-thumbnail-min:clamp(156px,34cqw,250px); flex:1; min-height:0; max-block-size:var(--jd-gallery-max-height,100dvh); display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--jd-thumbnail-min)),1fr)); grid-auto-rows:max-content; align-content:start; gap:10px; padding:8px 10px; overflow-y:auto; }
+.jd-contact-sheet[data-thumbnail-size="small"] { --jd-thumbnail-min:clamp(112px,24cqw,174px); }
+.jd-contact-sheet[data-thumbnail-size="large"] { --jd-thumbnail-min:clamp(185px,44cqw,340px); }
 .jd-photo { display:flex; flex-direction:column; min-width:0; text-align:left; border:0; padding:0 0 3px; background:transparent; color:var(--theme-text,#183050); border-radius:4px; }
 .jd-photo-image { display:flex; position:relative; width:100%; aspect-ratio:4/3; overflow:hidden; border-radius:4px; background:var(--theme-surface-alt,#ecebe6); }
 .jd-photo img { width:100%; height:100%; object-fit:contain; }
@@ -122,19 +124,18 @@
 .jd-contact-sheet.list .jd-photo-image { grid-row:1/3; }
 .jd-gallery-footer { flex:none; display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 10px 7px; color:var(--theme-muted,#6f7786); font-size:10px; }
 .jd-gallery-footer > div { display:flex; align-items:center; gap:7px; }
-.jd-gallery-footer button { padding:1px 7px; border:1px solid var(--theme-border,#dce0e6); background:var(--theme-surface-alt,#f6f7f9); color:var(--theme-text,#243d61); }
+.jd-gallery-footer button,.jd-gallery-footer select { padding:1px 7px; border:1px solid var(--theme-border,#dce0e6); background:var(--theme-surface-alt,#f6f7f9); color:var(--theme-text,#243d61); }
 .jd-media-result { flex:none; max-height:55px; overflow:auto; margin:0; padding:5px 10px; font-size:11px; }
 .jd-media-result:empty { display:none; }
 .jd-drag-over { outline:2px dashed #ed700d; outline-offset:-4px; }
 .jd-empty { font-size:12px; padding:10px; grid-column:1/-1; color:var(--theme-muted,#7d8591); }
 .jd-preview-fallback:not([hidden]) { display:grid; place-items:center; width:100%; height:100%; text-align:center; font-size:10px; color:var(--theme-muted,#7d8591); }
 
-.jd-job-workflow-actions { flex:none; min-width:0; padding:6px 10px; border:1px solid var(--theme-border,#dedbd4); border-radius:7px; background:var(--theme-surface,#fff); margin-bottom:6px; }
-.jd-job-workflow-actions > .studio-compact-form { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
-.jd-job-workflow-actions [data-publication-status] { margin:0; }
-.jd-job-workflow-actions [data-finished-actions] { justify-content:flex-start; margin:0; }
-.jd-job-workflow-actions [data-finished-form] { flex:1 0 100%; }
-.jd-job-workflow-actions [data-finished-content]:empty,.jd-job-workflow-actions [data-publication-error]:empty { display:none; }
+.jd-job-workflow-actions { flex:none; min-width:0; padding:4px 10px; border:1px solid var(--theme-border,#dedbd4); border-radius:7px; background:var(--theme-surface,#fff); margin-bottom:4px; }
+.jd-inline-workflow,.jd-inline-workflow-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; }
+.jd-inline-workflow [data-publication-status] { margin:0; }
+.jd-inline-workflow [data-finished-form] { flex:1 0 100%; }
+.jd-inline-workflow [data-finished-content]:empty,.jd-inline-workflow [data-publication-error]:empty { display:none; }
 
 /* Job gallery and its full-image state share one popup and one styling owner. */
 .jd-photo-viewer { --studio-dialog-display:flex; --studio-dialog-width:min(1440px,calc(100vw - 40px)); --studio-dialog-height:calc(100dvh - 40px); --studio-dialog-max-height:calc(100dvh - 40px); --studio-dialog-body-display:flex; --studio-dialog-body-flex:1 1 auto; --studio-dialog-body-max-height:none; --studio-dialog-body-overflow:hidden; --studio-dialog-body-padding:0; --studio-dialog-heading-padding:8px 16px; --studio-dialog-heading-border:0; --studio-dialog-title-size:22px; --studio-dialog-title-weight:350; --studio-dialog-background:#fff; --studio-dialog-color:#252525; }
@@ -301,12 +302,12 @@
     .job-detail-center { flex: 1 0 auto; min-height: 340px; overflow: visible; }
     .job-detail-center > .jd-panel { flex: 1 0 auto; }
     .jd-gallery-workspace { min-height: 240px; }
-    .jd-contact-sheet { min-height: 220px; max-height: 65dvh; }
+    .jd-contact-sheet { --jd-gallery-max-height:65dvh; min-block-size:220px; }
     .jd-gallery-toolbar, .jd-gallery-filters, .jd-gallery-actions { flex-wrap: wrap; min-width: 0; }
     .jd-gallery-toolbar > .jd-gallery-actions { width: 100%; justify-content: flex-start; }
     .jd-gallery-toolbar input, .jd-gallery-toolbar select { max-width: 100%; min-height: 44px; }
     .jd-gallery-actions button, .jd-gallery-actions a, .jd-gallery-actions [data-job-session-plan],
-    .jd-tool-button, .jd-view-controls button, .jd-upload, .jd-gallery-footer button,
+    .jd-tool-button, .jd-view-controls button, .jd-upload, .jd-gallery-footer button, .jd-gallery-footer select, .jd-inline-workflow-buttons button,
     .jd-media-selection button, .jd-link, .jd-popup-footer button { min-height: 44px; box-sizing: border-box; }
     .jd-gallery-footer, .jd-gallery-footer > div { flex-wrap: wrap; }
     .jd-brief-columns { grid-template-columns: minmax(0,1fr); }
