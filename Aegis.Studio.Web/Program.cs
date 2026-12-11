@@ -246,7 +246,14 @@ builder.Services.AddAntiforgery();
 builder.Services.AddSingleton<StudioEmailIntake>();
 builder.Services.AddSingleton<StudioSystemMessages>();
 builder.Services.AddHostedService<SystemMessageBackfillWorker>();
-builder.Services.AddHttpClient<StudioGraphOriginalMessage>();
+var originalMailClient = builder.Services.AddHttpClient<StudioGraphOriginalMessage>();
+if (externalIntegrationsIsolated && graphInboundEnabled)
+    originalMailClient.ConfigureAdditionalHttpMessageHandlers((handlers, _) =>
+    {
+        // Only the inbound worker needs Graph transport for original message attachments.
+        for (int index = handlers.Count - 1; index >= 0; index--)
+            if (handlers[index] is ExternalIntegrationIsolationHandler) handlers.RemoveAt(index);
+    });
 builder.Services.AddSingleton<StudioInquiryAssociations>();
 builder.Services.AddHttpClient<global::Common.Messaging.IEmailRecipientDirectory,global::Common.Messaging.Channels.MicrosoftGraph.MicrosoftGraphRecipientDirectory>();
 builder.Services.AddSingleton<StudioRecipientResolver>();
@@ -269,8 +276,8 @@ builder.Services.AddSingleton<OutboundEmailStore>();
 builder.Services.AddSingleton<UnroutedEmailStore>();
 builder.Services.AddSingleton<GraphEmailDeltaStateStore>();
 builder.Services.AddSingleton<IInboundEmailRouter, ConfiguredEmailRouter>();
-if (!externalIntegrationsIsolated) builder.Services.AddHostedService<InboundEmailWorker>();
-if (!externalIntegrationsIsolated) builder.Services.AddHostedService<OutboundEmailWorker>();
+if (graphInboundEnabled) builder.Services.AddHostedService<InboundEmailWorker>();
+if (!externalIntegrationsIsolated || graphEmailEnabled) builder.Services.AddHostedService<OutboundEmailWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.WebsiteIntakeWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.GalleryPushWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.GallerySelectionWorker>();
@@ -286,7 +293,7 @@ builder.Services.AddSingleton<IClientGalleryPublisher,ManifestClientGalleryPubli
 builder.Services.AddHostedService<Aegis.Studio.Web.Media.MediaDerivativeWorker>();
 builder.Services.AddSingleton<Aegis.Studio.Web.WorkDay.IWorkDaySchedulingService>(sp=>new Aegis.Studio.Web.WorkDay.WorkDaySchedulingService(sp.GetRequiredService<StudioDatabase>(),new PhotographerStore(sp.GetRequiredService<StudioDatabase>())));
 
-if (externalIntegrationsIsolated) ExternalIntegrationIsolation.PauseSharedDeliveryProcessor(builder.Services);
+if (externalIntegrationsIsolated && !graphEmailEnabled) ExternalIntegrationIsolation.PauseSharedDeliveryProcessor(builder.Services);
 WebApplication app = builder.Build();
 var forwardedHeadersOptions = new ForwardedHeadersOptions
 {
