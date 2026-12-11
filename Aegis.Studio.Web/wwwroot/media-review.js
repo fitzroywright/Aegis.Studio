@@ -303,13 +303,21 @@
    q('[data-pause]').disabled=!state.running&&!state.paused;q('[data-pause]').textContent=state.paused?'Resume':'Pause';
    q('[data-retry]').hidden=state.running||!batch.files.some(f=>['Failed','Unmatched'].includes(f.state));
    q('[data-cancel-upload]').hidden=state.running;
+   q('[data-cancel-upload]').textContent=batch.declarationMayExist?'Cancel remaining':'Clear failed upload';
    q('[data-retry]').textContent=batch.files.some(f=>f.state==='Unmatched')?'Review unmatched files':'Retry failed';showDestination();
   }
   async function upload(){
    const batch=state.batch;if(!batch||state.running)return;
    state.running=true;showDestination();transfer.notify?.();
    try{
-    await json('/api/jobs/'+encodeURIComponent(batch.jobId)+'/media/upload-batches',post('POST',batch.declaration));
+    const priorDeclarationMayExist=Boolean(batch.declarationMayExist);
+    batch.declarationMayExist=true;
+    try{
+     await json('/api/jobs/'+encodeURIComponent(batch.jobId)+'/media/upload-batches',post('POST',batch.declaration));
+    }catch(error){
+     if(error.status===400&&!priorDeclarationMayExist)batch.declarationMayExist=false;
+     throw error;
+    }
     for(const item of batch.files){
      if(state.paused)break;if(item.state==='Stored'||item.state==='Unmatched')continue;
      item.state='Uploading';delete item.error;transfer.notify?.();
@@ -326,7 +334,18 @@
    }
   }
   q('[data-pause]').onclick=()=>{if(state.running){state.paused=true;renderQueue(state.batch);}else if(state.paused){state.paused=false;void upload();}};
-  q('[data-cancel-upload]').onclick=run(async()=>{const batch=state.batch;if(!batch||state.running)return;const decision=await studioDialogDecision('Cancel remaining uploads','<p>Files already stored will be retained.</p><label>Reason<textarea name="reason" required rows="2" autofocus></textarea></label>','Cancel Uploads',{danger:true});const reason=decision?.reason.trim();if(!reason)return;await json('/api/jobs/'+encodeURIComponent(batch.jobId)+'/media/upload-batches/'+encodeURIComponent(batch.declaration.batchId)+'/cancel',post('POST',{reason}));clearPreviews();state.batch=null;state.paused=false;q('[data-queue]').replaceChildren();q('[data-progress]').textContent='Remaining files cancelled. Stored files retained.';q('[data-retry]').hidden=true;q('[data-cancel-upload]').hidden=true;q('[data-pause]').disabled=true;await loadJob(state.job,true);});
+  q('[data-cancel-upload]').onclick=run(async()=>{
+   const batch=state.batch;if(!batch||state.running)return;
+   if(batch.declarationMayExist){
+    const decision=await studioDialogDecision('Cancel remaining uploads','<p>Files already stored will be retained.</p><label>Reason<textarea name="reason" required rows="2" autofocus></textarea></label>','Cancel Uploads',{danger:true});
+    const reason=decision?.reason.trim();if(!reason||state.batch!==batch||state.running)return;
+    await json('/api/jobs/'+encodeURIComponent(batch.jobId)+'/media/upload-batches/'+encodeURIComponent(batch.declaration.batchId)+'/cancel',post('POST',{reason}));
+   }
+   clearPreviews();state.batch=null;state.paused=false;q('[data-queue]').replaceChildren();
+   q('[data-progress]').textContent=batch.declarationMayExist?'Remaining files cancelled. Stored files retained.':'Failed upload cleared.';
+   q('[data-retry]').hidden=true;q('[data-cancel-upload]').hidden=true;q('[data-pause]').disabled=true;
+   await loadJob(state.job,true);
+  });
   q('[data-retry]').onclick=run(async()=>{if(state.batch?.files.some(f=>f.state==='Unmatched')){await openWorkspaceJob(state.job);return;}state.paused=false;await upload();});
   transfer.notify=completed=>{if(!alive())return;if(state.batch)renderQueue(state.batch);else if(completed){q('[data-progress]').textContent=completed.files.length+' of '+completed.files.length+' uploaded';q('[data-queue]').replaceChildren();q('[data-pause]').disabled=true;q('[data-retry]').hidden=true;q('[data-cancel-upload]').hidden=true;void loadJob(state.job,true);}};
   const initial=transfer.batch?{jobId:transfer.batch.jobId,sessionId:transfer.batch.declaration.sessionId,collection:transfer.batch.declaration.collection,subjectId:transfer.batch.declaration.subjectId}:window.studioMediaFocus||window.studioMediaContext||{};

@@ -90,6 +90,39 @@ test('paused upload survives leaving Media and returning, with the captured job 
 test('failed batch can be explicitly cancelled without removing stored photos',async t=>{
  const f=fixture(t),read=f.w.json;f.w.json=async(url,o)=>{if(url.endsWith('/uploads'))throw Error('Offline');return read(url,o);};await f.w.showMediaReview();await f.chooseJob();await f.files(['fail.jpg']);await f.q('[data-cancel-upload]').onclick();const cancel=f.writes.find(x=>x.url.endsWith('/cancel'));assert.equal(cancel.body.reason,'Wrong batch');assert.equal(f.q('[data-job]').disabled,false);
 });
+test('a rejected declaration can be cleared without cancelling a server batch',async t=>{
+ const f=fixture(t),read=f.w.json;
+ f.w.json=async(url,o)=>{
+  if(o?.method==='POST'&&url.endsWith('/upload-batches'))throw Object.assign(Error('This job is closed for changes.'),{status:400});
+  return read(url,o);
+ };
+ await f.w.showMediaReview();await f.chooseJob();await f.files(['fail.jpg']);
+ const clear=f.q('[data-cancel-upload]');
+ assert.equal(clear.textContent,'Clear failed upload');
+ assert.equal(f.q('[data-job]').disabled,true);
+ await clear.onclick();
+ assert.equal(f.writes.length,0);
+ assert.equal(f.q('[data-job]').disabled,false);
+ assert.match(f.q('[data-progress]').textContent,/Failed upload cleared/);
+});
+test('an uncertain declaration remains eligible for server cancellation after a rejected retry',async t=>{
+ const f=fixture(t),read=f.w.json;
+ let attempts=0;
+ f.w.json=async(url,o)=>{
+  if(o?.method==='POST'&&url.endsWith('/upload-batches')){
+   if(++attempts===1)throw Error('Connection lost');
+   throw Object.assign(Error('Declaration rejected'),{status:400});
+  }
+  return read(url,o);
+ };
+ await f.w.showMediaReview();await f.chooseJob();await f.files(['fail.jpg']);
+ await f.q('[data-retry]').onclick();
+ const cancel=f.q('[data-cancel-upload]');
+ assert.equal(cancel.textContent,'Cancel remaining');
+ await cancel.onclick();
+ assert.ok(f.writes.some(x=>x.url.endsWith('/cancel')));
+ assert.equal(f.q('[data-job]').disabled,false);
+});
 test('out-of-order job loads cannot overwrite the current job or its destination',async t=>{
  const f=fixture(t),read=f.w.json;let finish;const held=new Promise(r=>finish=r);f.w.json=async(url,o)=>{if(url.startsWith('/api/jobs/j/media?'))await held;return read(url,o);};await f.w.showMediaReview();const first=f.chooseJob('j');await settle();await f.chooseJob('other');finish();await first;assert.equal(f.q('[data-job]').value,'other');assert.match(f.q('[data-destination-session]').textContent,/Wedding/);
 });
