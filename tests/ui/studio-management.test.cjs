@@ -33,7 +33,7 @@ test('Staff and Roles retains its administrator access check',async t=>{
 test('ordinary signed-in staff can open About without privileged controls or API reads',async t=>{
  const {w}=setup(t,false);await new Promise(resolve=>w.setTimeout(resolve,0));const read=w.json,calls=[];w.json=async(url,options)=>{calls.push(url);return read(url,options);};
  await w.studioNavigate('about');
- assert.match(w.document.querySelector('.studio-about').textContent,/it@thinkingmachines.ltd.*Bryan’s Photo Studios/s);
+ assert.match(w.document.querySelector('.studio-about').textContent,/it@thinkingmachines\.ltd.*Aegis\.Studio/s);
  assert.equal(w.document.querySelector('.st-page').getAttribute('aria-label'),'About');
  assert.equal(w.document.querySelector('[data-about-api-key],[data-api-key-generate],[data-service-audit],[data-service-status],#studioDemoLoader'),null);
  assert.equal(calls.some(url=>url.startsWith('/api/admin/')||url==='/api/security/roles'||url==='/api/workspace-access'),false);

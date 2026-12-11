@@ -374,6 +374,31 @@ test('public booking is durably saved without calling internal Studio and replay
  assert.equal(receipt.requiredDepositMinor,5000);assert.equal((await fetch(`${origin}/api/v1/booking/availability?from=2099-01-01&to=2099-01-01&locationCode=BK&sessionTypeId=portrait`)).status,200);
  const conflict=await fetch(`${origin}/api/bookings`,{...options,body:body.replace('Test Client','Other Client')});assert.equal(conflict.status,409);
 });
+test('API hostname advertises Aegis.Studio while the web hostname keeps its branding', async t => {
+  const origin = await fixture(t, {
+    PUBLIC_API_HOST: '127.0.0.1',
+    PUBLIC_WEB_HOST: 'localhost',
+    PUBLIC_ALLOWED_HOSTS: '127.0.0.1,localhost'
+  });
+  const api = await fetch(origin);
+  assert.equal(api.status, 200);
+  assert.deepEqual(await api.json(), { service: 'Aegis.Studio API', status: 'available' });
+
+  const health = await fetch(origin + '/health');
+  assert.equal(health.status, 200);
+  assert.equal(await health.text(), 'ok');
+
+  const openapi = await fetch(origin + '/api/v1/openapi.json');
+  assert.equal(openapi.status, 200);
+  const document = await openapi.json();
+  assert.equal(document.info.title, 'Aegis.Studio Public Site API');
+  assert.equal(document.servers[0].url, '/api/v1');
+
+  const site = await fetch(origin.replace('127.0.0.1', 'localhost'));
+  assert.equal(site.status, 200);
+  assert.match(await site.text(), /<title>Bryan’s Studios — More Than Photographs<\/title>/);
+});
+
 test('serves standalone client assets and an operational health endpoint', async t => {
   const origin = await fixture(t);
   assert.equal((await fetch(`${origin}/health`)).status, 200);

@@ -1,6 +1,6 @@
 # Aegis.Studio
 
-Aegis.Studio is the operations platform for Bryan's Studio.
+Aegis.Studio is an operations platform for photography studios. Set `Branding__CustomerName` on the Studio installation to brand outbound messages and text receipts. Quotation logos come from the configured quotation template.
 
 The core model is deliberately **not email-first**. External systems and channels are paths into Aegis. A request can arrive by email, phone, walk-in, chat, WhatsApp, portal, or another future channel. Aegis resolves the contact, routes the interaction to a workspace, creates or appends to a conversation, and lets staff decide whether that conversation should be linked to a job.
 

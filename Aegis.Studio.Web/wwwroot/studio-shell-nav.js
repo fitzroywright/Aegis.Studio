@@ -274,7 +274,7 @@
             footer = document.createElement('footer');
             footer.id = 'studioShellFooter';
             footer.className = 'studio-shell-footer';
-            footer.textContent = "Bryan's Photo Studios · Studio";
+            footer.textContent = "Aegis.Studio";
             shell.append(footer);
         }
         if (!footer.querySelector('#studioFooterRate')) {

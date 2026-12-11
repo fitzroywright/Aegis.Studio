@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.Mail;
 using System.Text.Json;
+using Aegis.Studio.Web.Configuration;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
@@ -34,7 +35,7 @@ internal sealed class TestGalleryPrintLab(TimeProvider time) : IGalleryPrintLab
             : new GalleryLabStatus(reference, "Shipped", "TRACK-" + reference[5..17].ToUpperInvariant()));
 }
 
-internal sealed class GalleryLabStore(StudioDatabase database)
+internal sealed class GalleryLabStore(StudioDatabase database, IConfiguration? configuration = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -102,7 +103,7 @@ internal sealed class GalleryLabStore(StudioDatabase database)
         rows.Close();
         foreach (var (order, reference, workspace, sender) in receipts)
         {
-            var subject = $"Bryan’s Studios gallery receipt {reference}";
+            var subject = $"{InstallationBranding.CustomerName(configuration)} gallery receipt {reference}";
             var body = $"Sandbox gallery purchase\nReceipt {reference}\n\n" +
                 string.Join("\n", order.Lines.Select(line => $"{line.Quantity} × {line.ProductName}")) +
                 $"\n\nSubtotal: {Money(order.Price.Net)}\nTax: {Money(order.Price.Tax)}\nTotal paid: {Money(order.Price.Total)}";

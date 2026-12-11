@@ -244,7 +244,7 @@ function showPaymentReceipt(receipt,currentDialog,{saleId,justCompleted=false}={
     const settlement=receipt.settlement;
     const markup = `
         <div class="receipt-sheet">
-            <div class="receipt-header"><h2>BRYAN'S STUDIO</h2><div>${esc(receipt.receiptNumber)}</div><div>${new Date(receipt.createdAtUtc).toLocaleString()}</div></div>
+            <div class="receipt-header"><h2>Aegis.Studio</h2><div>${esc(receipt.receiptNumber)}</div><div>${new Date(receipt.createdAtUtc).toLocaleString()}</div></div>
             <div class="receipt-meta">Client: ${esc(receipt.clientName)}${receipt.jobId?`<br>Job: ${esc(receipt.jobTitle)}`:''}</div>
             <table class="receipt-lines"><tbody>${receipt.lines.map(line => {
                 const detail=priced.get(line.saleLineId);

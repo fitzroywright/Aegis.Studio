@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign in - Aegis Studio</title>
+<title>Sign in - Aegis.Studio</title>
 <style>
 :root {font-family:Inter,"Segoe UI",Arial,sans-serif;color-scheme:light}
 * {box-sizing:border-box}
@@ -14,8 +14,7 @@ body {margin:0;min-height:100vh;background:#30251c;color:#101828}
 .login-side {min-width:0;display:grid;place-items:center;padding:clamp(16px,2.4vw,44px);background:transparent;isolation:isolate}
 .card {position:relative;width:min(100%,580px);padding:clamp(28px,3vw,52px);border:1px solid rgba(255,255,255,.55);border-radius:21px;background:rgba(255,255,255,.30);-webkit-backdrop-filter:blur(15px) saturate(115%);backdrop-filter:blur(15px) saturate(115%);box-shadow:0 16px 26px rgba(32,20,12,.17),0 38px 45px -25px rgba(24,15,8,.35),inset 0 1px 0 rgba(255,255,255,.55)}
 .card::after {content:"";position:absolute;z-index:-1;left:6%;right:6%;bottom:-22px;height:28px;border-radius:50%;background:rgba(29,18,11,.28);filter:blur(17px);pointer-events:none}
-.brand {display:flex;align-items:center;justify-content:center;margin-bottom:26px}
-.brand img {width:min(100%,225px);height:auto;max-height:110px;object-fit:contain}
+.brand {display:flex;align-items:center;justify-content:center;margin-bottom:26px;font-size:clamp(1.5rem,4vw,2.5rem);font-weight:750}
 h1 {font-size:clamp(29px,2.1vw,40px);letter-spacing:-.035em;line-height:1.2;margin:0;text-align:center}
 .intro {font-size:17px;color:#64748b;text-align:center;margin:10px 0 34px}
 .form-field {display:block;font-size:15px;font-weight:600;margin:0 0 23px}
@@ -39,7 +38,7 @@ input:focus {outline:2px solid #9dc1e8;outline-offset:1px}
 <section class="hero" aria-label="Studio artwork"><img src="/assets/studio-login-logo.png" alt="Studio"></section>
 <section class="login-side">
 <div class="card">
-<div class="brand"><img src="/assets/bryan-studios-logo.png" alt="Bryan Studios Ltd"></div>
+<div class="brand">Aegis.Studio</div>
 <h1>Welcome to Studio</h1>
 <p id="signInHelp" class="intro">Sign in to access your workspace.</p>
 <form id="loginForm">

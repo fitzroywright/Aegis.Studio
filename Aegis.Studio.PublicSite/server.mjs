@@ -128,7 +128,7 @@ export function createServer(env = process.env) {
       if(!host){json(res,421,{message:'Unrecognized website hostname.'});return;}
       if (req.method === 'GET' && url.pathname === '/health') { res.writeHead(200, { 'Cache-Control': 'no-store' }).end('ok'); return; }
       if (req.method === 'GET' && url.pathname === '/' && host===apiHostname) {
-        json(res,200,{service:'Bryan\'s Studio API',status:'available'});return;
+        json(res,200,{service:'Aegis.Studio API',status:'available'});return;
       }
       if (req.method === 'GET' && url.pathname === '/quotation/') {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });

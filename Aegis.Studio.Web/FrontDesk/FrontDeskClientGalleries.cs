@@ -3,6 +3,7 @@ using System.Text.Json;
 using Aegis.Studio.Web.Crm;
 using Aegis.Studio.Web.Intake;
 using Aegis.Studio.Web.Messaging;
+using Aegis.Studio.Web.Configuration;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Workflow;
@@ -202,7 +203,7 @@ internal static class FrontDeskClientGalleries
                 return Results.Ok(new { url });
             }
 
-            string subject = request.Action == "instructions" ? "Your gallery access instructions" : "Your Bryan’s Studios gallery";
+            string subject = request.Action == "instructions" ? "Your gallery access instructions" : $"Your {InstallationBranding.CustomerName(config)} gallery";
             string body = $"Open {website!.Title} and sign in with your verified client account.\n\n{url}";
             if (request.Action == "instructions")
                 body += "\n\nIf your account is not yet linked to your Studio Client ID, contact Front Desk to verify your identity and request a one-time linking code.";

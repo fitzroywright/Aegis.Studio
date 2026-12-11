@@ -32,7 +32,7 @@ public static class StudioOutboundMailboxEndpoints
             string hidden = $"<input type='hidden' name='{HtmlEncoder.Default.Encode(csrf.FormFieldName)}' value='{HtmlEncoder.Default.Encode(csrf.RequestToken ?? "")}' />";
             return Results.Content("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>Outbound mailbox</title>" +
                 "<style>body{font:16px system-ui;margin:0;background:#f6f3ed;color:#223}header{background:#153451;color:white;padding:20px;border-bottom:3px solid #dc852b}main{max-width:760px;margin:24px auto;padding:20px}button{background:#765338;color:white;padding:12px;border:0;border-radius:5px;cursor:pointer}form{display:inline-block;margin:12px 12px 12px 0}pre{white-space:pre-wrap}a{color:#765338}</style></head><body>" +
-                "<header>Brian’s · Outbound mailbox</header><main><h1>Connect outbound mailbox</h1><p>Sign in to Microsoft using the configured hub account. Studio never stores its password.</p><pre>" + HtmlEncoder.Default.Encode(status) + "</pre>" +
+                "<header>Aegis.Studio · Outbound mailbox</header><main><h1>Connect outbound mailbox</h1><p>Sign in to Microsoft using the configured hub account. Studio never stores its password.</p><pre>" + HtmlEncoder.Default.Encode(status) + "</pre>" +
                 $"<form method='post' action='{page}/connect'>{hidden}<button>Connect outbound mailbox</button></form>" +
                 $"<form method='post' action='{page}/disconnect'>{hidden}<button>Disconnect</button></form>" +
                 "<p>Disconnect stops Studio from using this connection. Previously sent messages are not sent again.</p><a href='/'>Return to Today</a></main></body></html>", "text/html; charset=utf-8");

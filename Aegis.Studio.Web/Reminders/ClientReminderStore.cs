@@ -233,7 +233,7 @@ public sealed class ClientReminderStore(StudioDatabase database,IConfiguration c
               insert into studio_client_reminders(id,job_id,kind,source_id,anchor_at_utc,scheduled_at_utc,channel,recipient,subject,body,created_by,automatic,subject_id,status,last_error)
               select gen_random_uuid(),s.job_id,'Collection',s.id,s.pickup_ready_at_utc,now(),$1,
                case when $1='Email' then s.contact_email else regexp_replace(s.contact_phone,'[+ ()\-]','','g') end,
-               'Ready for pickup: '||j.title,'Hello '||coalesce(nullif(s.contact_name,''),s.name)||', photographs for '||s.name||' are ready for pickup. Please contact Brian''s to arrange collection. Collection remains subject to payment and release checks.',
+               'Ready for pickup: '||j.title,'Hello '||coalesce(nullif(s.contact_name,''),s.name)||', photographs for '||s.name||' are ready for pickup. Please contact the studio to arrange collection. Collection remains subject to payment and release checks.',
                'Subject pickup preference',true,s.id,case when $2 then 'Scheduled' else 'Failed' end,case when $2 then null else $3 end
               from studio_job_subjects s join studio_jobs j on j.id=s.job_id where not s.is_system and s.production_status='Needs Delivery'
                and s.pickup_ready_at_utc is not null and s.pickup_notification=$1 and j.status not in ('Cancelled','Archived','Delivered','Completed')

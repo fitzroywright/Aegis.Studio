@@ -8265,38 +8265,10 @@ body .shell>main>#genericView {
 body[data-studio-view="today"] .shell>main>.studio-content-search {
   display: none;
 }
-body .topbar .studio-bryans-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 116px;
-  max-width: 165px;
-  flex: 0 0 auto;
-}
-body .topbar .studio-bryans-brand-image {
-  display: block;
-  width: 30px;
-  height: 30px;
-  object-fit: contain;
-}
-body .topbar .studio-bryans-brand-image[hidden] {
-  display: none;
-}
-body .topbar .studio-bryans-brand-text {
-  display: flex;
-  flex-direction: column;
-  color: #fff;
-  font-size: 15px;
-  font-weight: 850;
-  line-height: 1.03;
-  letter-spacing: .035em;
+body .topbar .studio-brand-name {
+  font-size: clamp(13px, 2vw, 18px);
+  font-weight: 750;
   white-space: nowrap;
-}
-body .topbar .studio-bryans-brand-text small {
-  font-size: 8px;
-  font-weight: 650;
-  letter-spacing: .13em;
-  margin-top: 3px;
 }
 body .topbar .user-menu-trigger {
   display: flex;
@@ -9265,13 +9237,7 @@ body .topbar .studio-today-brand-title {
   border: 0;
   color: #fff;
 }
-/* Single artwork for the Studio identity, with the page title directly beside it. */
-
-body .topbar .studio-script-brand { padding: 0; margin: 0 -18px 0 -30px; min-width: 0; max-width: none; gap: 0; flex: 0 0 auto; }
-body .topbar .studio-script-brand .studio-bryans-brand-image { display: block; width: 216px; height: var(--studio-banner-controls-height); object-fit: contain; }
 @media (max-width: 600px) {
-  body .topbar .studio-script-brand { margin: 0; flex-shrink: 1; }
-  body .topbar .studio-script-brand .studio-bryans-brand-image { width: clamp(76px,24vw,144px); max-width: 100%; }
   .studio-today-brand-title .mw-today-focus-icon { display: none; }
 }
 

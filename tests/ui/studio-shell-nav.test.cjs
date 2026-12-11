@@ -25,7 +25,7 @@ test('breadcrumbs return to Dashboard without leaving Studio',async t=>{
  await new Promise(r=>setTimeout(r,0));
  assert.deepEqual(calls,['workspaces','dashboard']);assert.equal(w.location.href,'https://studio.test/');
 });
-test('Studio logo returns every page to Dashboard through shared navigation',async t=>{
+test('Studio brand link returns every page to Dashboard through shared navigation',async t=>{
  const html=fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/index.html'),'utf8');
  const dom=new JSDOM(html,{url:'https://studio.test/',runScripts:'outside-only'});t.after(()=>dom.window.close());
  const w=dom.window,calls=[];
@@ -37,7 +37,7 @@ test('Studio logo returns every page to Dashboard through shared navigation',asy
  for(const view of ['jobs','workspaces','frontdesk','schedule','production','clients','media']){
   w.document.body.dataset.studioView=view;w.StudioShell.sync(view);
   const event=new w.MouseEvent('click',{bubbles:true,cancelable:true,button:0});
-  logo.querySelector('img').dispatchEvent(event);assert.equal(event.defaultPrevented,true);
+  logo.dispatchEvent(event);assert.equal(event.defaultPrevented,true);
  }
  assert.deepEqual(calls,Array(7).fill('dashboard'));
  const modified=new w.MouseEvent('click',{bubbles:true,cancelable:true,button:0,ctrlKey:true});

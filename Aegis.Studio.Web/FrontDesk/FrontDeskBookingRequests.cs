@@ -5,6 +5,7 @@ using Aegis.Studio.Domain.Bookings;
 using Aegis.Studio.Domain.Pricing;
 using System.Security.Claims;
 using System.Text.Json;
+using Aegis.Studio.Web.Configuration;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
@@ -201,7 +202,8 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         if(request.RequiredDeposit<=0)throw new ArgumentException("No deposit is required for this booking.");
         string recipient=channel=="Email"?request.ClientEmail:DepositDeliveryRules.Mobile(phone);
         Guid message=Guid.NewGuid();
-        string body=$"Hello {request.ClientName},\n\nPlease arrange the outstanding deposit of {request.Currency} {outstanding:0.00} for {request.Title}. Contact Bryan's to arrange payment and provide your receipt/reference.\n\nBooking reference: {id:D}\nThis is a deposit request, not confirmation of payment or booking.\n\nBryan's";
+        string customerName = InstallationBranding.CustomerName(configuration);
+        string body=$"Hello {request.ClientName},\n\nPlease arrange the outstanding deposit of {request.Currency} {outstanding:0.00} for {request.Title}. Contact {customerName} to arrange payment and provide your receipt/reference.\n\nBooking reference: {id:D}\nThis is a deposit request, not confirmation of payment or booking.\n\n{customerName}";
         var metadata=new Dictionary<string,string>();
         if(channel=="WhatsApp"&&!string.IsNullOrWhiteSpace(configuration?["Messaging:WhatsApp:DepositTemplateName"]))
         {
