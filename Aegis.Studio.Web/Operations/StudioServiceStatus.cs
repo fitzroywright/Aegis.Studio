@@ -12,6 +12,7 @@ public static class StudioServiceStatus
             var deployment = StudioDeploymentInfo.Read(configuration, environment.ContentRootPath);
             return Results.Ok(new {
                 deployedVersion = deployment.Version,
+                deployment.BuiltAtUtc,
                 deployment.DeployedAtUtc,
                 environment = environment.EnvironmentName,
                 isDemo = environment.IsEnvironment("Demo"),
