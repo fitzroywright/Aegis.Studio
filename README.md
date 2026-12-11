@@ -61,3 +61,7 @@ Send a test message to one configured workspace distribution list and confirm th
 This rebuild starts with the domain and conversation/job boundary. Microsoft 365 is an email transport and identity/integration provider, not the organizing model for the application. Common.Security will be integrated at the application boundary rather than duplicated here.
 
 Development branch: `rebuild/studio-operations-platform`.
+
+## Source and builds
+
+Submit source changes through GitHub. Hephaestus synchronizes the GitHub branches and release tags into Gitea for GoCD. Studio’s GoCD build runs on Eniac against its isolated PostgreSQL test database. A passing build produces an artifact that can be promoted to Atlas after release approval.
