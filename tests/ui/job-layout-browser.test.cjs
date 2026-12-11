@@ -62,9 +62,10 @@ test('Chromium renders the same Job Details shell at every stage, viewport and t
     const m=await evaluate(`(()=>{document.body.dataset.theme=${JSON.stringify(theme)};
       const grid=document.querySelector('.jd-contact-sheet'),tile=grid.querySelector('.jd-photo-image'),actions=document.querySelector('[data-job-finished]'),brief=document.querySelector('.jd-job-brief');
       const g=grid.getBoundingClientRect(), panel=document.querySelector('#jobDetail-media').getBoundingClientRect();
-      return {grid:g.width,height:g.height,panel:panel.width,page:document.documentElement.scrollWidth,tile:tile.getBoundingClientRect().width,rows:new Set([...grid.querySelectorAll('.jd-photo')].map(photo=>photo.offsetTop)).size,scrollable:grid.scrollHeight>grid.clientHeight,fit:getComputedStyle(tile.querySelector('img')).objectFit,columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,review:!actions.hidden,title:panel.width&&grid.closest('#jobDetail-media').querySelector('h2').textContent,brief:brief.getBoundingClientRect().height,actionPhotos:actions.querySelectorAll('img').length};})()`);
+      const conversation=document.querySelector('#conversationView');
+      return {grid:g.width,height:g.height,panel:panel.width,page:document.documentElement.scrollWidth,horizontalOverflow:conversation.scrollWidth-conversation.clientWidth,tile:tile.getBoundingClientRect().width,rows:new Set([...grid.querySelectorAll('.jd-photo')].map(photo=>photo.offsetTop)).size,scrollable:grid.scrollHeight>grid.clientHeight,fit:getComputedStyle(tile.querySelector('img')).objectFit,columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,review:!actions.hidden,title:panel.width&&grid.closest('#jobDetail-media').querySelector('h2').textContent,brief:brief.getBoundingClientRect().height,actionPhotos:actions.querySelectorAll('img').length};})()`);
     const label=stage+' '+width+'x'+height+' '+theme+' '+JSON.stringify(m);
-    assert.ok(m.page<=width+1,label);
+    assert.ok(m.page<=width+1&&m.horizontalOverflow<=1&&m.panel<=width,label);
     assert.ok(m.grid>=m.panel-2&&m.height>0&&m.brief>0,label);
     assert.ok(m.rows>=2&&m.columns>=2&&m.fit==='contain',label);
     assert.ok(width>=1280?m.tile>=245&&m.tile<=315:m.tile>=150&&m.tile<=320,label);
