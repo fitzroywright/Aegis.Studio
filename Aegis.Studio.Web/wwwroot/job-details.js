@@ -23,12 +23,24 @@
   const minutes=Math.floor(Math.max(0,now-started)/60000),days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60);
   return days?`${days}d ${hours}h`:minutes>=60?`${hours}h ${minutes%60}m`:minutes?`${minutes}m`:'Less than a minute';
  }
- const photoPreview=(job,asset)=>`/api/jobs/${job.id}/versions/by-id/${asset.versionId}/preview`;
-  function bindImages(container){
-   container.querySelectorAll('img').forEach(img=>img.onerror=()=>{img.hidden=true;const fallback=img.nextElementSibling;if(fallback)fallback.hidden=false;});
+ const photoPreview=(job,asset)=>`/api/jobs/${encodeURIComponent(job.id)}/versions/by-id/${encodeURIComponent(asset.versionId)}/preview`;
+  function bindImages(container,{recover=false,onUnavailable=()=>{}}={}){
+   container.querySelectorAll('img').forEach(img=>{
+    const unavailable=()=>{
+     img.hidden=true;
+     if(img.nextElementSibling)img.nextElementSibling.hidden=false;
+     onUnavailable(img);
+    };
+    img.onerror=recover?()=>{
+     img.onerror=unavailable;
+     const preview=new URL(img.src);
+     preview.search='';
+     img.src=preview.href+'/fallback';
+    }:unavailable;
+   });
   }
   const isPreviewable=asset=>String(asset.contentType||asset.mimeType||'').startsWith('image/')||/\.(3fr|arw|cr2|cr3|crw|dng|erf|fff|iiq|kdc|mos|mrw|nef|nrw|orf|pef|raf|raw|rw2|rwl|sr2|srf|srw|x3f)$/i.test(String(asset.fileName||asset.name||''));
-  const photoPicture=(job,asset,large=false)=>isPreviewable(asset)?`<img ${large?'':'loading="lazy"'} src="${photoPreview(job,asset)}${large?'':'?size=thumbnail'}" alt="${escape(asset.fileName)}"><span class="jd-preview-fallback" hidden>Preview ${escape(asset.previewStatus||'unavailable')}<br>Original file is retained</span>`:'<span class="jd-preview-fallback">▤ Document</span>';
+  const photoPicture=(job,asset,large=false,previewable=isPreviewable(asset))=>previewable?`<img ${large?'':'loading="lazy"'} src="${photoPreview(job,asset)}${large?'':'?size=thumbnail'}" alt="${escape(asset.fileName)}"><span class="jd-preview-fallback" hidden>Preview ${escape(asset.previewStatus||'unavailable')}<br>Original file is retained</span>`:'<span class="jd-preview-fallback">▤ Document</span>';
   function sendClientPhotos(job,assets,onDone=()=>{},publishedGallery=false){
    const versions=assets.map(a=>a.approvedVersionId||a.versionId);
    if(!assets.length||assets.some(a=>!a.approvedVersionId)){onDone('Select approved photographs.');return;}
@@ -118,12 +130,15 @@
     else status.textContent=view.canReview?'Submit the current production output for quality review.':'A Production Manager or Studio Administrator can submit finished work.';
     if(view.finishedSubmission?.length){
      const entries=view.finishedSubmission;
-     content.innerHTML=`<ul>${entries.slice(0,20).map((photo,index)=>`<li><a href="${base}/versions/by-id/${escape(photo.versionId)}/preview" target="_blank" rel="noopener">Submitted photograph ${index+1}</a></li>`).join('')}</ul>`;
-     if(entries.length>20){
-      const details=document.createElement('details');
-      details.innerHTML=`<summary>Show remaining photographs</summary><ol start="21">${entries.slice(20).map(photo=>`<li><a href="${base}/versions/by-id/${escape(photo.versionId)}/preview" target="_blank" rel="noopener">Submitted photograph</a></li>`).join('')}</ol>`;
-      content.append(details);
-     }
+     const grid=(photos,offset=0)=>`<ul class="jd-submitted-photos">${photos.map((photo,index)=>{
+      const label=`Submitted photograph ${offset+index+1}`;
+      const preview=photoPreview(job,photo);
+      return `<li><a href="${preview}" target="_blank" rel="noopener">${photoPicture(job,{...photo,fileName:label},false,true)}<span>${label}</span></a><a href="${preview.replace(/preview$/,'content')}" download data-submitted-original hidden>Download original</a></li>`;
+     }).join('')}</ul>`;
+     content.innerHTML=grid(entries.slice(0,20))+(entries.length>20
+      ? `<details><summary>Show remaining photographs</summary>${grid(entries.slice(20),20)}</details>`
+      : '');
+     bindImages(content,{recover:true,onUnavailable:img=>{img.closest('li').querySelector('[data-submitted-original]').hidden=false;}});
     }
     if(stage==='Active Production'&&view.canReview&&!view.productionBlocker)
      button('Submit Finished Work',()=>command({action:'submit-finished'}),true);

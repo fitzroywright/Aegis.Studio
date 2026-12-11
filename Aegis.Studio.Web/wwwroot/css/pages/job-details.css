@@ -127,7 +127,13 @@
 .jd-media-result:empty { display:none; }
 .jd-drag-over { outline:2px dashed #ed700d; outline-offset:-4px; }
 .jd-empty { font-size:12px; padding:10px; grid-column:1/-1; color:var(--theme-muted,#7d8591); }
-.jd-preview-fallback { display:grid; place-items:center; width:100%; height:100%; text-align:center; font-size:10px; color:var(--theme-muted,#7d8591); }
+.jd-preview-fallback:not([hidden]) { display:grid; place-items:center; width:100%; height:100%; text-align:center; font-size:10px; color:var(--theme-muted,#7d8591); }
+
+/* Finished-work review shows the exact submitted versions. */
+.jd-submitted-photos { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,8rem),1fr)); gap:12px; list-style:none; padding:0; }
+.jd-submitted-photos li { min-width:0; }
+.jd-submitted-photos img,.jd-submitted-photos .jd-preview-fallback { width:100%; height:auto; aspect-ratio:4/3; background:var(--theme-surface,#f3f2ef); border-radius:6px; }
+.jd-submitted-photos img:not([hidden]) { display:block; object-fit:contain; }
 
 /* Job gallery and its full-image state share one popup and one styling owner. */
 .jd-photo-viewer { --studio-dialog-display:flex; --studio-dialog-width:min(1440px,calc(100vw - 40px)); --studio-dialog-height:calc(100dvh - 40px); --studio-dialog-max-height:calc(100dvh - 40px); --studio-dialog-body-display:flex; --studio-dialog-body-flex:1 1 auto; --studio-dialog-body-max-height:none; --studio-dialog-body-overflow:hidden; --studio-dialog-body-padding:0; --studio-dialog-heading-padding:8px 16px; --studio-dialog-heading-border:0; --studio-dialog-title-size:22px; --studio-dialog-title-weight:350; --studio-dialog-background:#fff; --studio-dialog-color:#252525; }
