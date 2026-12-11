@@ -8265,11 +8265,6 @@ body .shell>main>#genericView {
 body[data-studio-view="today"] .shell>main>.studio-content-search {
   display: none;
 }
-body .topbar .studio-brand-name {
-  font-size: clamp(13px, 2vw, 18px);
-  font-weight: 750;
-  white-space: nowrap;
-}
 body .topbar .user-menu-trigger {
   display: flex;
   align-items: center;
@@ -9237,7 +9232,28 @@ body .topbar .studio-today-brand-title {
   border: 0;
   color: #fff;
 }
+body .topbar .studio-brand-logo {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
+  margin: 0 -18px 0 -30px;
+  padding: 0;
+}
+body .topbar .studio-brand-logo img {
+  display: block;
+  width: 216px;
+  height: var(--studio-banner-controls-height);
+  object-fit: contain;
+}
 @media (max-width: 600px) {
+  body .topbar .studio-brand-logo {
+    flex-shrink: 1;
+    margin: 0;
+  }
+  body .topbar .studio-brand-logo img {
+    width: clamp(76px, 24vw, 144px);
+    max-width: 100%;
+  }
   .studio-today-brand-title .mw-today-focus-icon { display: none; }
 }
 
