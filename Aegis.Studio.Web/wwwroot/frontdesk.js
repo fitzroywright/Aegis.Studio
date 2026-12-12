@@ -634,6 +634,39 @@ function frontDeskBookingDetailsMarkup(entry,status,content){
   </div>
  </div>`;
 }
+function bindFrontDeskReadingSplit(host){
+ const grip=host.querySelector('.fd-reading-split');
+ if(!grip)return;
+ const panel=grip.parentElement;
+ const message=panel.querySelector('.fd-message-box'),notes=panel.querySelector('.fd-note-box');
+ let drag=null;
+ function resize(height,apply=true){
+  const total=message.offsetHeight+notes.offsetHeight;
+  const min=60,max=Math.max(320,total-115);
+  const value=Math.max(min,Math.min(max,height));
+  if(apply)message.style.height=value+'px';
+  grip.setAttribute('aria-valuenow',String(Math.round(100*(value-min)/(max-min||1))));
+  grip.setAttribute('aria-valuetext',value+' pixels for message');
+ }
+ resize(message.offsetHeight,false);
+ grip.onpointerdown=event=>{
+  if(event.button!==0||drag)return;
+  grip.setPointerCapture(event.pointerId);
+  drag={id:event.pointerId,y:event.clientY,height:message.offsetHeight};
+  grip.focus({preventScroll:true});
+ };
+ grip.onpointermove=event=>{
+  if(drag?.id===event.pointerId)resize(drag.height+event.clientY-drag.y);
+ };
+ grip.onlostpointercapture=()=>{drag=null;};
+ grip.onkeydown=event=>{
+  const step=event.shiftKey?40:10;
+  const delta={ArrowUp:-step,ArrowDown:step,Home:-Infinity,End:Infinity}[event.key];
+  if(typeof delta!=='number')return;
+  event.preventDefault();
+  resize(message.offsetHeight+delta);
+ };
+}
 function frontDeskMessageSection(content,actions,dismissible,label,collapsed=false){
  return `<section class="fd-reading-group fd-message-section">
   <div class="fd-context-title"><h3>Message</h3>${collapsed?'<label class="fd-expand-email"><input type="checkbox" data-fd-expand-email autocomplete="off"> Show collapsed content</label>':''}${dismissible?frontDeskDismissButton:''}</div>
@@ -747,6 +780,9 @@ function frontDeskSelectedMarkup(entry){
       <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>`,
      next?.canManage?'<button type="button" class="action" data-fd-conversation>Reply</button>':'',
      entry.enquiry?.canDismiss,'Message text',message.collapsed)}
+    <div class="fd-reading-split" role="separator" tabindex="0" aria-label="Resize Message and Notes" aria-orientation="horizontal" aria-valuenow="50" title="Drag up or down to resize Message and Notes">
+     <svg width="26" height="22" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7l4-4 4 4M3 11h20M9 15l4 4 4-4"/></svg>
+    </div>
     ${frontDeskNotesSection(entry,next?.canManage&&conversation,enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':undefined)}
    </section>
   </section>`;
@@ -921,6 +957,7 @@ function bindFrontDeskSelection(entry){
  if(!galleries?.closest('[role="tabpanel"][hidden]'))loadGalleries();
  bindFrontDeskAppointmentTabs(host,entry,loadGalleries);
  bindFrontDeskBookingDetails(host,entry);
+ bindFrontDeskReadingSplit(host);
  const expand=host.querySelector('[data-fd-expand-email]');
  if(expand)expand.onchange=()=>{
   const box=host.querySelector('.fd-message-box');
