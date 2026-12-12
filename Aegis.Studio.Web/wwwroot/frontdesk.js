@@ -669,7 +669,7 @@ function bindFrontDeskReadingSplit(host){
 }
 function frontDeskMessageSection(content,actions,dismissible,label,collapsed=false){
  return `<section class="fd-reading-group fd-message-section">
-  <div class="fd-context-title"><h3>Message</h3>${collapsed?'<label class="fd-expand-email"><input type="checkbox" data-fd-expand-email autocomplete="off"> Show collapsed content</label>':''}${dismissible?frontDeskDismissButton:''}</div>
+  <div class="fd-context-title"><h3>Message</h3>${collapsed?'<label class="fd-expand-email"><input type="checkbox" data-fd-expand-email autocomplete="off"> Show Hidden Content</label>':''}${dismissible?frontDeskDismissButton:''}</div>
   <div class="fd-context-scroll fd-message-box" role="region" aria-label="${esc(label)}" tabindex="0">${content}</div>
   ${actions?`<div class="fd-context-actions fd-message-actions">${actions}</div>`:''}
  </section>`;
