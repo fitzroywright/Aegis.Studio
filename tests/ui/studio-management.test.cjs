@@ -86,7 +86,7 @@ test('About shows deployment metadata, Jamaica dates and Demo label to signed-in
  const card=w.document.querySelector('.studio-about');
  assert.match(card.textContent,/DEMO ENVIRONMENT/);assert.match(card.textContent,/Deployed versionabc123/);
  assert.match(card.textContent,/Deploy date.*Jamaica/s);
- assert.equal(card.querySelectorAll('dl dt').length,7);
+ assert.deepEqual(Array.from(card.querySelectorAll('dl dt'),field=>field.textContent),['Environment','Deployed version','Build date','Deploy date','Support','Product','Time zone','Installation']);
 });
 test('Production never shows Demo and missing timestamps are explicit',async t=>{
  const {w}=setup(t,false);await new Promise(resolve=>w.setTimeout(resolve,0));const read=w.json;
