@@ -6,7 +6,32 @@
  const actions={Pending:[['confirm','Confirm booking']], 'Awaiting Upload':[['submit-source','Submit for Production Review']], 'Awaiting Production Review':[['accept-source','Accept source material'],['request-changes','Request source corrections']], 'Active Production':[['submit-finished','Submit finished work']], 'Awaiting Approval':[['approve-finished','Approve finished work'],['request-changes','Request production corrections']], 'Ready for Delivery':[['gallery','Client Gallery']], Delivered:[['close','Complete Job']]};
  const elapsed=hours=>hours==null?'Timing unavailable':hours<1?Math.floor(hours*60)+' minutes':hours<24?hours.toFixed(1)+' hours':(hours/24).toFixed(1)+' days';
  function crewPayload(form){
-  return [...form.querySelectorAll('[data-crew-row]')].map(row=>({userName:row.querySelector('[name=photographer]').value,role:row.querySelector('[name=role]').value,notes:row.querySelector('[name=notes]').value,start:row.querySelector('[name=attendanceStart]').value?new Date(row.querySelector('[name=attendanceStart]').value).toISOString():null,end:row.querySelector('[name=attendanceEnd]').value?new Date(row.querySelector('[name=attendanceEnd]').value).toISOString():null}));
+  const start=form.elements.start.value,end=form.elements.end.value;
+  if(Boolean(start)!==Boolean(end)||start&&end<=start)
+   throw new Error('Enter a session end after the start, or leave both times blank.');
+  return [...form.querySelectorAll('[data-crew-row]')].map(row=>{
+   const field=name=>row.querySelector(`[name=${name}]`);
+   const person=field('photographer');
+   const crew={userName:person.value,role:field('role').value,notes:field('notes').value,start:null,end:null};
+   // Null bounds inherit the session on the server, including after a reschedule.
+   if(!start||field('fullSession').checked)return crew;
+   const from=field('attendanceStart').value,to=field('attendanceEnd').value;
+   if(!from||!to||from<start||to>end||to<=from)
+    throw new Error(`${person.selectedOptions[0].textContent} needs an attendance end after the start, with both times inside the session. Or select Full session.`);
+   return {...crew,start:new Date(from).toISOString(),end:new Date(to).toISOString()};
+  });
+ }
+ function syncAttendance(row,form){
+  const full=row.querySelector('[name=fullSession]');
+  const {start,end}=form.elements;
+  full.disabled=!start.value||!end.value||end.value<=start.value;
+  const custom=!full.disabled&&!full.checked;
+  for(const [name,bound] of [['attendanceStart',start],['attendanceEnd',end]]){
+   const input=row.querySelector(`[name=${name}]`);
+   input.disabled=!custom;
+   input.closest('label').style.display=custom?'':'none';
+   if(full.checked)input.value=full.disabled?'':bound.value;
+  }
  }
  function dialog(title,content){
   const d=studioDialog(title,`<form class="studio-compact-form">${content}<div role="alert"></div>${studioDialogActions()}</form>`,{size:'form'});
@@ -191,9 +216,18 @@
   bind('[data-wf-session]',async b=>{
    const [people,resources,entries,photographers]=await Promise.all([send('/api/studio-employees?assignable=true&photographersOnly=true'),send('/api/schedule/resources'),send('/api/schedule/entries?jobId='+jobId),send('/api/photographers')]);const eligible=people.filter(p=>photographers.some(x=>x.isActive&&x.userName.toLowerCase()===p.userName.toLowerCase()));const session=data.sessions.find(s=>s.id===b.dataset.wfSession)||(!b.hasAttribute('data-wf-remainder')?data.sessions.find(s=>s.required&&!s.shoot):null);const selectedResources=entries.find(e=>e.id===session?.shoot?.schedule_entry_id)?.resourceIds||[];const extras=resources.filter(r=>r.isActive&&!photographers.some(p=>p.scheduleResourceId===r.id));
    const remainder=b.hasAttribute('data-wf-remainder');
-   const d=dialog(remainder?'Reschedule remainder':'Assign Photographers / Schedule',`<label>Session<input name="title" maxlength="200" required value="${esc(session?.title||(remainder?'Photography remainder':'Photography'))}"></label>${remainder?`<label>Outstanding roster<select data-subject-picker multiple name="remainingSubject">${StudioSubjectPicker.options(data.outstandingRoster||[],(data.outstandingRoster||[]).map(x=>x.id))}</select></label>`:''}${eligible.length?'':'<p role="status">No active, assignable photographers are registered. An administrator must register a photographer under Administration → Employees & Roles, then reopen this session.</p>'}<div data-crew></div><button class="action" type="button" data-add-crew>Add photographer</button><label>Start (your local time)<input type="datetime-local" name="start" value="${localTime(session?.shoot?.call_time_utc)}"></label><label>End (your local time)<input type="datetime-local" name="end" value="${localTime(session?.shoot?.planned_end_utc)}"></label><label>Location<input name="location" maxlength="500" value="${esc(session?.shoot?.location||'')}"></label><label>Reason / notes<textarea name="reason" maxlength="4000"></textarea></label><label><input name="requiredSession" type="checkbox" ${session?.required!==false?'checked':''}> Required session</label><label>Additional resources<select name="resources" multiple>${extras.map(r=>`<option value="${r.id}" ${selectedResources.includes(r.id)?'selected':''}>${esc(r.name)}</option>`).join('')}</select></label>`);
+   const d=dialog(remainder?'Reschedule remainder':'Assign Photographers / Schedule',`<label>Session<input name="title" maxlength="200" required value="${esc(session?.title||(remainder?'Photography remainder':'Photography'))}"></label>${remainder?`<label>Outstanding roster<select data-subject-picker multiple name="remainingSubject">${StudioSubjectPicker.options(data.outstandingRoster||[],(data.outstandingRoster||[]).map(x=>x.id))}</select></label>`:''}${eligible.length?'':'<p role="status">No active, assignable photographers are registered. An administrator must register a photographer under Administration → Employees & Roles, then reopen this session.</p>'}<label>Start (your local time)<input type="datetime-local" name="start" value="${localTime(session?.shoot?.call_time_utc)}"></label><label>End (your local time)<input type="datetime-local" name="end" value="${localTime(session?.shoot?.planned_end_utc)}"></label><div data-crew></div><button class="action" type="button" data-add-crew>Add photographer</button><label>Location<input name="location" maxlength="500" value="${esc(session?.shoot?.location||'')}"></label><label>Reason / notes<textarea name="reason" maxlength="4000"></textarea></label><label><input name="requiredSession" type="checkbox" ${session?.required!==false?'checked':''}> Required session</label><label>Additional resources<select name="resources" multiple>${extras.map(r=>`<option value="${r.id}" ${selectedResources.includes(r.id)?'selected':''}>${esc(r.name)}</option>`).join('')}</select></label>`);
    const f=d.querySelector('form'),rows=f.querySelector('[data-crew]');
-   const add=(person={})=>{const row=document.createElement('div');row.dataset.crewRow='';row.className='workflow-crew-row';row.innerHTML=`<label>Photographer<select name="photographer" required>${options(eligible,person.user_name)}</select></label><label>Role<select name="role"><option value="Lead" ${person.role==='Lead'?'selected':''}>Lead</option><option value="Additional" ${person.role==='Additional'?'selected':''}>Additional</option></select></label><label>Notes<input name="notes" maxlength="1000" value="${esc(person.notes||'')}"></label><label>Attendance start<input type="datetime-local" name="attendanceStart" value="${localTime(person.attendance_start_utc)}"></label><label>Attendance end<input type="datetime-local" name="attendanceEnd" value="${localTime(person.attendance_end_utc)}"></label><button type="button" class="action" data-remove>Remove</button>`;rows.append(row);personPicker(row.querySelector('[name=photographer]'),true);row.querySelector('[data-remove]').onclick=()=>row.remove();};
+   const add=(person={})=>{const row=document.createElement('div');row.dataset.crewRow='';row.className='workflow-crew-row';row.innerHTML=`<label>Photographer<select name="photographer" required>${options(eligible,person.user_name)}</select></label><label>Role<select name="role"><option value="Lead" ${person.role==='Lead'?'selected':''}>Lead</option><option value="Additional" ${person.role==='Additional'?'selected':''}>Additional</option></select></label><label>Notes<input name="notes" maxlength="1000" value="${esc(person.notes||'')}"></label><label><input type="checkbox" name="fullSession"> Full session</label><label>Attendance start<input type="datetime-local" name="attendanceStart" value="${localTime(person.attendance_start_utc)}"></label><label>Attendance end<input type="datetime-local" name="attendanceEnd" value="${localTime(person.attendance_end_utc)}"></label><button type="button" class="action" data-remove>Remove</button>`;rows.append(row);
+    const full=row.querySelector('[name=fullSession]');
+    full.checked=!session?.shoot||(!person.attendance_start_utc&&!person.attendance_end_utc)||
+     (localTime(person.attendance_start_utc)===f.elements.start.value&&localTime(person.attendance_end_utc)===f.elements.end.value);
+    full.onchange=()=>syncAttendance(row,f);
+    syncAttendance(row,f);
+    personPicker(row.querySelector('[name=photographer]'),true);row.querySelector('[data-remove]').onclick=()=>row.remove();};
+   f.elements.start.oninput=f.elements.end.oninput=()=>{
+    for(const row of rows.children)syncAttendance(row,f);
+   };
    (session?.crew.length?session.crew:[{role:'Lead'}]).forEach(add);f.querySelector('[data-add-crew]').onclick=()=>add({role:'Additional'});
    f.onsubmit=async e=>{e.preventDefault();try{await mutate({action:remainder?'reschedule-remainder':'session',subjectIds:remainder?Array.from(f.elements.remainingSubject.selectedOptions,x=>x.value):null,sessionId:session?.id||null,title:f.elements.title.value,crew:crewPayload(f),start:f.elements.start.value?new Date(f.elements.start.value).toISOString():null,end:f.elements.end.value?new Date(f.elements.end.value).toISOString():null,location:f.elements.location.value,reason:f.elements.reason.value,required:f.elements.requiredSession.checked,resourceIds:Array.from(f.elements.resources.selectedOptions).map(o=>o.value)});d.close();}catch(err){studioReportError(f.querySelector('[role=alert]'),err);}};
   });
