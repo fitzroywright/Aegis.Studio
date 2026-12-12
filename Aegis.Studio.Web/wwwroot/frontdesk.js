@@ -634,9 +634,9 @@ function frontDeskBookingDetailsMarkup(entry,status,content){
   </div>
  </div>`;
 }
-function frontDeskMessageSection(content,actions,dismissible,label){
+function frontDeskMessageSection(content,actions,dismissible,label,collapsed=false){
  return `<section class="fd-reading-group fd-message-section">
-  <div class="fd-context-title"><h3>Message</h3>${dismissible?frontDeskDismissButton:''}</div>
+  <div class="fd-context-title"><h3>Message</h3>${collapsed?'<label class="fd-expand-email"><input type="checkbox" data-fd-expand-email autocomplete="off"> Show collapsed content</label>':''}${dismissible?frontDeskDismissButton:''}</div>
   <div class="fd-context-scroll fd-message-box" role="region" aria-label="${esc(label)}" tabindex="0">${content}</div>
   ${actions?`<div class="fd-context-actions fd-message-actions">${actions}</div>`:''}
  </section>`;
@@ -743,9 +743,10 @@ function frontDeskSelectedMarkup(entry){
    <section class="fd-context-section fd-enquiry-reading">
     ${frontDeskMessageSection(
      `<p>${body?StudioEmailBody.renderLinks(body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
+      ${message.collapsed?`<p hidden data-fd-full-email>${StudioEmailBody.renderLinks(message.original)}</p>`:''}
       <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>`,
      next?.canManage?'<button type="button" class="action" data-fd-conversation>Reply</button>':'',
-     entry.enquiry?.canDismiss,'Message text')}
+     entry.enquiry?.canDismiss,'Message text',message.collapsed)}
     ${frontDeskNotesSection(entry,next?.canManage&&conversation,enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':undefined)}
    </section>
   </section>`;
@@ -920,6 +921,13 @@ function bindFrontDeskSelection(entry){
  if(!galleries?.closest('[role="tabpanel"][hidden]'))loadGalleries();
  bindFrontDeskAppointmentTabs(host,entry,loadGalleries);
  bindFrontDeskBookingDetails(host,entry);
+ const expand=host.querySelector('[data-fd-expand-email]');
+ if(expand)expand.onchange=()=>{
+  const box=host.querySelector('.fd-message-box');
+  box.querySelector('p').hidden=expand.checked;
+  box.querySelector('[data-fd-full-email]').hidden=!expand.checked;
+  box.scrollTop=0;
+ };
  const files=host.querySelector('[data-fd-message-files]');
  if(files)void bindFrontDeskMessageFiles(files,entry);
  const fail=error=>{if(host.isConnected)host.querySelector('[data-fd-selection-error]').textContent=error.message||String(error);};
