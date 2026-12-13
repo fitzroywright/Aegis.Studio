@@ -25,6 +25,8 @@
     let inboxThreads = [];
     let inboxFilter = '';
     let inboxUnreadOnly = false;
+    let mailbox = 'all';
+    const mailboxes = {all:'All Messages',mine:'My Messages',workspace:'Workspace Messages',unassigned:'Unassigned Messages'};
     let inboxQuery = '';
     let inboxSelection = null;
     let inboxOffset = 0;
@@ -93,6 +95,9 @@
                 </div>
             </header>
             <div class="studio-inbox-filters" role="group" aria-label="Message filters">
+                <select id="studioInboxMailbox" aria-label="Message category" title="Unread counts by category">
+                    ${Object.entries(mailboxes).map(([key,label])=>`<option value="${key}" ${mailbox===key?'selected':''}>${label}</option>`).join('')}
+                </select>
                 <input id="studioInboxSearch" type="search" placeholder="Search messages…" aria-label="Search messages" value="${esc(inboxQuery)}">
                 <select data-job-picker id="studioInboxJobSelect" aria-label="Filter by job"><option value="">All jobs</option></select>
                 <div id="studioInboxReadFilter" class="studio-inbox-read-filter" role="group" aria-label="Filter by read status">
@@ -149,7 +154,15 @@
             syncInboxDisclosures();
         };
         document.getElementById('studioInboxSearch').oninput = event => { inboxQuery = event.target.value;inboxOffset=0;clearTimeout(inboxSearchTimer);inboxSearchTimer=setTimeout(()=>loadInbox(true),250); };
-        document.getElementById('studioInboxJobSelect').onchange = event => { inboxFilter=event.target.value;inboxOffset=0;void loadInbox(true); };
+        document.getElementById('studioInboxMailbox').onchange = event => {
+            mailbox=event.target.value;
+            inboxFilter='';inboxOffset=0;
+            document.getElementById('studioInboxJobSelect').value='';
+            void loadInbox(true);
+        };
+        document.getElementById('studioInboxJobSelect').onchange = event => { inboxFilter=event.target.value;
+            if(inboxFilter)document.getElementById('studioInboxMailbox').value=mailbox='all';
+            inboxOffset=0;void loadInbox(true); };
         document.getElementById('studioInboxReadFilter').onchange = event => { inboxUnreadOnly=event.target.value==='unread';inboxOffset=0;void loadInbox(true); };
         await loadInbox(true);
         if(current())startRefresh();
@@ -191,6 +204,7 @@
         if(force)body.innerHTML='<div class="studio-inbox-loading">Loading messages…</div>';
         try {
             const params=new URLSearchParams({offset:String(inboxOffset),limit:'100',query:inboxQuery});
+            if(mailbox!=='all')params.set('mailbox',mailbox);
             if(inboxFilter)params.set('jobId',inboxFilter);
             if(inboxUnreadOnly)params.set('unreadOnly','true');
             const page=await json('/api/messages/inbox?'+params);
@@ -808,13 +822,35 @@
         }
     }
 
+    function showMailboxCount(key,total) {
+        const option=document.querySelector('#studioInboxMailbox option[value="'+key+'"]');
+        if(option)option.textContent=mailboxes[key]+' ('+total+')';
+    }
+
+    let countsLoadedAt=0;
+    async function refreshSharedCounts() {
+        const selector=document.getElementById('studioInboxMailbox');
+        if(!selector || (selector.dataset.loaded && Date.now()-countsLoadedAt<30000))return;
+        selector.dataset.loaded='true';
+        countsLoadedAt=Date.now();
+        for(const key of ['all','workspace','unassigned']){
+            if(!selector.isConnected)return;
+            try{
+                const page=await json('/api/messages/inbox?offset=0&limit=1&unreadOnly=true&mailbox='+key);
+                if(selector.isConnected && Number.isSafeInteger(page.total))showMailboxCount(key,page.total);
+            }catch{if(selector.isConnected)showMailboxCount(key,'?');}
+        }
+    }
+
     async function refreshUnreadCount() {
         const revision = ++unreadRevision;
         try {
-            const page = await json('/api/messages/inbox?offset=0&limit=1&unreadOnly=true');
+            const page = await json('/api/messages/inbox?offset=0&limit=1&unreadOnly=true&mailbox=mine');
             if (revision !== unreadRevision) return;
             if (!Number.isSafeInteger(page?.total) || page.total < 0) throw new Error('Invalid unread total');
             updateUnreadBadge(page.total);
+            showMailboxCount('mine',page.total);
+            void refreshSharedCounts();
         } catch {
             if (revision !== unreadRevision) return;
             const bell = document.getElementById('notificationButton');
@@ -1056,9 +1092,20 @@
         await openThread(thread.id);
     };
 
+    function resetInbox(category) {
+        clearTimeout(inboxSearchTimer);
+        mailbox=category;
+        inboxFilter='';inboxQuery='';inboxUnreadOnly=false;inboxOffset=0;
+    }
+    window.openStudioMyMessages = async function() {
+        resetInbox('mine');
+        await window.studioNavigate('messages');
+    };
+
     // Open the exact inbox message from a preview, not merely its containing thread.
-    window.openStudioInboxMessage = async function(threadId,messageId,jobId,kind) {
+    window.openStudioInboxMessage = async function(threadId,messageId,jobId,kind,category) {
         if(!threadId || !messageId) throw new Error('Message reference is unavailable.');
+        resetInbox(category||'all');
         await window.studioNavigate('messages');
         if(jobId||kind==='SystemMessage') {
             inboxFilter=jobId||'';
