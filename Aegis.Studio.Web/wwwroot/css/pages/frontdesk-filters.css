@@ -278,7 +278,7 @@
 .fd-expand-email input{width:auto;margin:0}
 .fd-message-box,.fd-note-box{box-sizing:border-box}
 .fd-appointment-panel .fd-note-box,.fd-system-panel .fd-message-box{resize:vertical}
-.fd-message-box{min-height:60px;height:clamp(96px,16dvh,144px)}
+.fd-message-box{min-height:60px;height:clamp(144px,24dvh,216px)}
 :is(.fd-context-scroll,[data-fd-saved-notes]):focus-visible{outline:2px solid var(--fd-gold);outline-offset:-2px}
 .fd-context-scroll p{margin:0;white-space:pre-wrap}
 .fd-appointment-tabs{display:grid;gap:8px;min-width:0}
