@@ -90,7 +90,7 @@ public sealed class StudioUnifiedInbox(StudioDatabase database, WorkspaceAccessS
         return new(rows.Take(50).ToArray(), rows.Count > 50);
     }
 
-    public StudioInboxPage Get(ClaimsPrincipal user, int offset, int limit, string? query, Guid? jobId, bool unreadOnly=false)
+    public StudioInboxPage Get(ClaimsPrincipal user, int offset, int limit, string? query, Guid? jobId, bool unreadOnly=false, string? mailbox=null)
     {
         offset=Math.Max(0,offset);limit=Math.Clamp(limit,1,200);
         string current=CurrentUser(user);
@@ -132,9 +132,16 @@ public sealed class StudioUnifiedInbox(StudioDatabase database, WorkspaceAccessS
                     else coalesce(r.original_subject,subject)||' '||body||' '||sender_user_name||' '||title||' '||array_to_string(recipient_addresses,' ') end
                     || case when s.classification is not null then ' system message' else '' end),$6)>0)
               and (not $9::boolean or is_unread)
+              and case $10::text
+                    when 'all' then true
+                    when 'mine' then scope_type='Direct' and lower(sender_user_name)<>lower($1)
+                    when 'workspace' then scope_type='Workspace' and scope_id<>$11
+                    when 'unassigned' then scope_type='Workspace' and scope_id=$11
+                    else false
+                  end
             order by i.created_at_utc desc,i.id desc limit $7 offset $8
             """,c);
-        Add(q,current,workspaces,jobs,conversations,jobId,query?.Trim().ToLowerInvariant()??"",limit,offset,unreadOnly);
+        Add(q,current,workspaces,jobs,conversations,jobId,query?.Trim().ToLowerInvariant()??"",limit,offset,unreadOnly,mailbox??"all",Workflow.WorkflowRules.UnassignedWorkspaceId);
         using var r=q.ExecuteReader();List<StudioInboxRow> rows=[];long total=0;
         while(r.Read())
         {
@@ -187,7 +194,7 @@ public static class StudioUnifiedMessagingEndpoints
         group.MapGet("/address-book",(ClaimsPrincipal user,StudioAddressBook book)=>Results.Ok(book.GetAll(user)));
         group.MapPost("/contacts",(CreateMessagingContact request,ClaimsPrincipal user,StudioAddressBook book)=>Execute(()=>Results.Ok(book.Get(book.GetOrCreateExternal(request.DisplayName,request.EmailAddress).Id,user))));
         group.MapGet("/identity",(ClaimsPrincipal user,StudioAddressBook book)=>Results.Ok(book.GetAll(user).FirstOrDefault(e=>string.Equals(e.UserName,CurrentUser(user),StringComparison.OrdinalIgnoreCase))));
-        group.MapGet("/inbox",(int? offset,int? limit,string? query,Guid? jobId,bool? unreadOnly,ClaimsPrincipal user,StudioUnifiedInbox inbox)=>Results.Ok(inbox.Get(user,offset??0,limit??100,query,jobId,unreadOnly??false)));
+        group.MapGet("/inbox",(int? offset,int? limit,string? query,Guid? jobId,bool? unreadOnly,string? mailbox,ClaimsPrincipal user,StudioUnifiedInbox inbox)=>Results.Ok(inbox.Get(user,offset??0,limit??100,query,jobId,unreadOnly??false,mailbox)));
         group.MapGet("/email/{id:guid}/classification",(Guid id,ClaimsPrincipal user,StudioSystemMessages messages)=>
             Execute(()=>Results.Ok(messages.GetSettings(id,user))));
         group.MapPut("/email/{id:guid}/classification",(Guid id,SystemMessageEdit edit,ClaimsPrincipal user,StudioSystemMessages messages)=>
