@@ -88,3 +88,20 @@ test('Support holds explain the next step and attention clears when delivery rec
  config.attention={items:[],hasMore:false};await panel.querySelector('[data-attention-refresh]').onclick();assert.match(panel.textContent,/No replies you sent need attention/);
 });
 
+
+test('View All resets stale filters and shows personal messages across jobs',async t=>{
+ const {w,calls}=await environment(t);
+ w.studioNavigate=async view=>{assert.equal(view,'messages');await w.showStudioMessages();};
+ w.document.querySelector('#studioInboxReadFilter [value="unread"]').click();
+ await w.openStudioMyMessages();
+ const selector=w.document.querySelector('#studioInboxMailbox');
+ assert.deepEqual(Array.from(selector.options,o=>o.value),['all','mine','workspace','unassigned']);
+ assert.equal(selector.value,'mine');
+ const latest=()=>calls.filter(c=>c.url.startsWith('/api/messages/inbox?')&&c.url.includes('limit=100')).at(-1).url;
+ assert.match(latest(),/mailbox=mine/);
+ assert.doesNotMatch(latest(),/unreadOnly|jobId/);
+ for(const key of ['workspace','unassigned']){
+  selector.value=key;selector.dispatchEvent(new w.Event('change'));
+  assert.ok(latest().includes('mailbox='+key));
+ }
+});
