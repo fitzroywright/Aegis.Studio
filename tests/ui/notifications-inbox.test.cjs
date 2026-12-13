@@ -17,10 +17,10 @@ test('selecting a scrolled notification updates the detail without replacing its
 
 test('message slide-down contains only its unread feed',async t=>{
  const dom=new JSDOM('<body><button id="notificationButton"></button></body>',{runScripts:'outside-only',url:'https://studio.test'}),w=dom.window;t.after(()=>w.close());
- w.fetch=async url=>({ok:true,json:async()=>url.startsWith('/api/messages/inbox')?{items:[{isUnread:true,message:{subject:'Proofs ready',body:'Review the gallery'}}]}:[]});
+ w.fetch=async url=>({ok:true,json:async()=>url.startsWith('/api/messages/inbox')?{items:[{isUnread:true,thread:{scopeType:'Direct'},message:{subject:'Proofs ready',body:'Review the gallery'}}]}:[]});
  w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/notifications.js'),'utf8'));
  const panel=w.document.getElementById('studioMessageBellPanel');
- assert.equal(panel.querySelector('header h2').textContent,'Unread Messages');
+ assert.equal(panel.querySelector('header h2').textContent,'My Unread Messages');
  assert.ok(w.document.querySelector('#notificationButton #messageUnreadBadge.studio-message-bell-count'));
  assert.equal(panel.querySelector('#studioShellJobConversation,.smc-card'),null);
  await w.document.getElementById('notificationButton').onclick();
@@ -30,35 +30,34 @@ test('message slide-down contains only its unread feed',async t=>{
 });
 
 
-test('Job Details bell requests only current-job messages, including read messages',async t=>{
+test('Job Details bell stays personal and View All opens My Messages',async t=>{
  const dom=new JSDOM('<body data-studio-view="workspaces"><section id="conversationView" class="has-open-job"><div id="detailPane" class="job-detail-page" data-job-id="job-123"></div></section><button id="notificationButton"></button></body>',{runScripts:'outside-only',url:'https://studio.test'}),w=dom.window;t.after(()=>w.close());
  const requests=[],opened=[];
  w.fetch=async url=>{requests.push(url);return {ok:true,json:async()=>({items:[
   {isUnread:false,thread:{scopeType:'Job',scopeId:'job-123'},message:{subject:'Job update',body:'Ready for client'}},
   {isUnread:true,thread:{scopeType:'Job',scopeId:'other-job'},message:{subject:'Unrelated',body:'Not this job'}}
  ]})};};
- w.openStudioJobMessages=async id=>opened.push(id);
+ w.openStudioMyMessages=async()=>opened.push('mine');
  w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/notifications.js'),'utf8'));
  await w.document.getElementById('notificationButton').onclick();
  const panel=w.document.getElementById('studioMessageBellPanel');
- assert.match(requests[0],/jobId=job-123/);
- assert.doesNotMatch(requests[0],/unreadOnly/);
- assert.equal(panel.querySelector('header h2').textContent,'Job Messages');
- assert.match(panel.textContent,/Job update/);
- assert.doesNotMatch(panel.textContent,/Unrelated/);
- panel.querySelector('.studio-message-bell-list button').click();
- assert.deepEqual(opened,['job-123']);
+ assert.match(requests[0],/mailbox=mine/);
+ assert.match(requests[0],/unreadOnly=true/);
+ assert.doesNotMatch(requests[0],/jobId/);
+ assert.doesNotMatch(panel.textContent,/Job update|Unrelated/);
+ panel.querySelector('[data-bell-all]').click();
+ assert.deepEqual(opened,['mine']);
 });
 
 test('Clicking a bell preview opens the exact message, not just the job conversation',async t=>{
  const dom=new JSDOM('<body data-studio-view="workspaces"><section id="conversationView" class="has-open-job"><div id="detailPane" class="job-detail-page" data-job-id="job-123"></div></section><button id="notificationButton"></button></body>',{runScripts:'outside-only',url:'https://studio.test'}),w=dom.window;t.after(()=>w.close());
  const opened=[];
  w.fetch=async()=>({ok:true,json:async()=>({items:[
-  {isUnread:false,thread:{id:'thread-5',kind:'Thread',scopeType:'Job',scopeId:'job-123'},message:{id:'message-42',subject:'Proof approved',body:'Ready to print'}}
+  {isUnread:true,thread:{id:'thread-5',kind:'Thread',scopeType:'Direct'},message:{id:'message-42',subject:'Proof approved',body:'Ready to print'}}
  ]})});
  w.openStudioInboxMessage=async(...args)=>opened.push(args);
  w.eval(fs.readFileSync(path.resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/notifications.js'),'utf8'));
  await w.document.getElementById('notificationButton').onclick();
  w.document.querySelector('.studio-message-bell-list button').click();
- assert.deepEqual(opened,[['thread-5','message-42','job-123','Thread']]);
+ assert.deepEqual(opened,[['thread-5','message-42',null,'Thread','mine']]);
 });

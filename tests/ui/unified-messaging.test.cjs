@@ -137,11 +137,11 @@ test('scrolled inbox selection and the following read refresh preserve the seven
  }finally{dom.window.close();}
 });
 
-test('bell count uses unified inbox total including incoming email and ignores internal thread totals',async t=>{
+test('bell count uses personal unread total and ignores internal thread totals',async t=>{
  const dom=new JSDOM('<button id="notificationButton"><span id="messageUnreadBadge"></span></button>',{url:'https://studio.test',runScripts:'outside-only'}),w=dom.window;t.after(()=>w.close());
  let poll,total=7,fail=false;const requests=[];
  w.setInterval=fn=>{poll=fn;return 1;};w.clearInterval=()=>{};w.setTimeout=()=>0;
- w.fetch=async()=>({ok:false});w.json=async url=>{requests.push(url);if(url==='/api/messages/inbox?offset=0&limit=1&unreadOnly=true'){if(fail)throw Error('offline');return {items:[{isUnread:true}],total};}return [];};
+ w.fetch=async()=>({ok:false});w.json=async url=>{requests.push(url);if(url==='/api/messages/inbox?offset=0&limit=1&unreadOnly=true&mailbox=mine'){if(fail)throw Error('offline');return {items:[{isUnread:true}],total};}return [];};
  w.eval(source);await new Promise(resolve=>setImmediate(resolve));
  const badge=w.document.getElementById('messageUnreadBadge'),bell=w.document.getElementById('notificationButton');
  assert.equal(badge.textContent,'7');assert.equal(bell.getAttribute('aria-label'),'Messages, 7 unread');
@@ -149,7 +149,7 @@ test('bell count uses unified inbox total including incoming email and ignores i
  total=120;await poll();assert.equal(badge.textContent,'99+');assert.match(bell.title,/120 unread/);
  fail=true;await poll();assert.equal(badge.textContent,'?');assert.match(bell.title,/unavailable/);
  fail=false;total=3;await poll();assert.equal(badge.textContent,'3');
- assert.ok(requests.includes('/api/messages/inbox?offset=0&limit=1&unreadOnly=true'));
+ assert.ok(requests.includes('/api/messages/inbox?offset=0&limit=1&unreadOnly=true&mailbox=mine'));
 });
 
 test('Opening a specific inbox message preserves its job filter and selects that exact message',async()=>{
