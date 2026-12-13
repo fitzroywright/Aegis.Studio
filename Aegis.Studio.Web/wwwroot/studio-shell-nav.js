@@ -292,8 +292,9 @@
         if (!target) return;
         const label = document.getElementById('signedInUser')?.textContent?.trim();
         const avatar = document.getElementById('userAvatar')?.textContent?.trim();
-        const identity = label && !/^signed in$/i.test(label) ? label : (avatar && avatar !== '--' ? avatar : 'Studio Administrator - Admin');
-        target.title = 'Logged in User: ' + identity;
+        const identity = label && !/^signed in$/i.test(label) ? label : (avatar && avatar !== '--' ? avatar : 'Signed in');
+        target.title = identity;
+        target.setAttribute('aria-label', 'Account menu for ' + identity);
     }
 
     function ensureWorkspaceListLoaded() {

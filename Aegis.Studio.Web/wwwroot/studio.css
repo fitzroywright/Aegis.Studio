@@ -5942,7 +5942,18 @@ body[data-studio-view="today"] .user-menu .avatar {
   box-shadow: 0 0 0 1px #cdd9e3,0 2px 5px rgba(26,54,79,.16);
 }
 body[data-studio-view] .studio-user-identity { display: flex; align-items: center; gap: 7px; min-width: 0; }
-body[data-studio-view] .studio-user-display-name { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; color: inherit; }
+body[data-studio-view] .user-menu-popover .studio-user-display-name {
+  padding: 7px 9px 9px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid #d8e1e9;
+  color: #263f56;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 body[data-studio-view] .user-menu-caret {
   display: grid;
   place-items: center;
@@ -8806,7 +8817,6 @@ body .topbar {
 @media (max-width: 600px) {
   body .topbar { padding-inline: 8px; gap: 6px; }
   .studio-utility-toolbar { gap: 3px; }
-  body[data-studio-view] .studio-navigation-account .studio-user-display-name { display: none; }
 }
 body .topbar .user-menu {
   margin-left: 0;
