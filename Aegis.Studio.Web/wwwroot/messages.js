@@ -196,8 +196,36 @@
         }
     }
 
+    async function refreshWorkspaceOptions(revision) {
+        const selector=document.getElementById('studioInboxMailbox');
+        if(!selector)return;
+        const group=document.createElement('optgroup');
+        group.label='Workspaces';
+        try {
+            const workspaces=await json('/api/messages/inbox/workspaces');
+            for(const workspace of workspaces){
+                group.append(new Option(workspace.name+' ('+workspace.unread+')','workspace:'+workspace.id));
+            }
+        } catch {
+            const unavailable=new Option('Workspaces unavailable','');
+            unavailable.disabled=true;
+            group.append(unavailable);
+        }
+        if(revision!==inboxRevision||!selector.isConnected)return;
+        selector.querySelector('optgroup')?.remove();
+        if(group.children.length)selector.append(group);
+        if(mailbox.startsWith('workspace:') && !Array.from(selector.options).some(o=>o.value===mailbox)){
+            const missing=new Option('Selected workspace unavailable',mailbox);
+            missing.disabled=true;
+            if(!group.isConnected)selector.append(group);
+            group.append(missing);
+        }
+        selector.value=mailbox;
+    }
+
     async function loadInbox(force) {
         const revision=++inboxRevision;
+        const optionsReady=refreshWorkspaceOptions(revision);
         void loadMessageAttention();
         const body=document.getElementById('studioInboxRows');
         if(!body)return;
@@ -207,7 +235,7 @@
             if(mailbox!=='all')params.set('mailbox',mailbox);
             if(inboxFilter)params.set('jobId',inboxFilter);
             if(inboxUnreadOnly)params.set('unreadOnly','true');
-            const page=await json('/api/messages/inbox?'+params);
+            const [page]=await Promise.all([json('/api/messages/inbox?'+params),optionsReady]);
             if(revision!==inboxRevision||document.getElementById('studioInboxRows')!==body)return;
             inboxRows=page.items;inboxTotal=page.total;inboxLastLoad=Date.now();
             if(!addressEntries.length)addressEntries=await json('/api/messages/address-book');
