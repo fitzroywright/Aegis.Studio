@@ -38,7 +38,7 @@ test('real Chromium: compact page fixtures fit the shared shell in four themes',
  t.after(()=>new Promise(r=>server.close(r)));
  const child=spawn(chrome,['--headless','--no-sandbox','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'],{stdio:'ignore'});
  const exited=new Promise(r=>child.once('exit',r));
- t.after(async()=>{child.kill();await exited;await rm(dir,{recursive:true,force:true});});
+ t.after(async()=>{child.kill();await exited;await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:50});});
  let port;for(let i=0;i<200&&!port;i++){try{port=(await readFile(join(dir,'DevToolsActivePort'),'utf8')).split('\n')[0];}catch{await delay(50);}}
  assert.ok(port,'Chrome started');
  const pages=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();

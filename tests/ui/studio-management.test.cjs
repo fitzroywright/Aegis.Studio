@@ -19,7 +19,7 @@ test('About contains product, support and demo tools; Staff and Roles share one 
  assert.equal(w.document.querySelector('.studio-about h2'),null);
  assert.equal(w.document.querySelectorAll('.studio-about-grid > .studio-about-card').length,2);
  assert.equal(w.document.querySelector('.st-content.st-card-scroll'),null);
- assert.equal(w.StudioAdmin.entries.map(entry=>entry.view).join(','),'opening-hours,staff-roles,catalog,taxes-discounts,workspace-management,job-templates,work-order-templates,session-plan-templates,quotation-templates,workflow-automation,intake-diagnostics,service-health,website-sync,operational-audit,about');assert.equal(w.StudioAdmin.entries.some(entry=>['studio-management','demo-data','staff-admin','roles-admin','api-site-key','booking-sessions'].includes(entry.view)),false);
+ assert.equal(w.StudioAdmin.entries.map(entry=>entry.view).join(','),'business-calendar,opening-hours,staff-roles,taxes-discounts,workspace-management,job-templates,work-order-templates,session-plan-templates,quotation-templates,workflow-automation,intake-diagnostics,service-health,website-sync,operational-audit,about');assert.equal(w.StudioAdmin.entries.some(entry=>['studio-management','demo-data','staff-admin','roles-admin','api-site-key','booking-sessions'].includes(entry.view)),false);
  for(const [view,text] of [['staff-roles','Staff directory']]){
   await w.studioNavigate(view);assert.ok(w.document.getElementById('genericView').textContent.includes(text),view);assert.equal(w.document.querySelector('[data-service-status],#studioDemoLoader'),null);assert.equal(w.location.hash.includes('studio='+view),true);
   if(view==='staff-roles')assert.match(w.document.getElementById('genericView').textContent,/Staff directory.*Roles/s);
