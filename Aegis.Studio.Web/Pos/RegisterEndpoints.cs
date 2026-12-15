@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Aegis.Studio.Web.Calendars;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Workflow;
@@ -38,13 +39,42 @@ public static class RegisterEndpoints
                     activeTerminals = all.Where(s => s.ClosedAtUtc is null).Select(s => s.TerminalId)
                 });
             }));
+        group.MapGet("/business-status", (Guid? workspaceId, ClaimsPrincipal user, StudioDatabase db, StudioBusinessDays days, AccountingStore accounting) =>
+            Operate(user, db, actor =>
+            {
+                if (workspaceId is Guid workspace && !new WorkspaceAccessService(db).HasPermission(user, workspace, "View"))
+                    return Results.Forbid();
+                var manager = CanManage(user, db);
+                var status = days.GetStatus(includeRegisterDetails: true);
+                using var c = db.OpenConnection();
+                var session = AccountingStore.FindPostingRegister(c, null, null, actor, workspaceId).Session;
+                var overdue = status.SessionId is Guid id ? accounting.GetSession(id) : null;
+                if (overdue is not null && !manager && !AccountingStore.Same(overdue.CashierUserId, actor))
+                    status = status with { TerminalId = null, SessionId = null };
+                return Results.Ok(new
+                {
+                    businessDay = status, session, canManage = manager,
+                    openedBy = session is null ? null : accounting.GetOpeningUser(session.Id),
+                    isAdministrator = user.IsInRole(StudioRoleNames.Administrator)
+                });
+            }));
+        group.MapPost("/reports/{date}/no-activity", (DateOnly date, RegisterDecision request, ClaimsPrincipal user,
+            StudioDatabase db, AccountingStore accounting) =>
+            Manage(user, db, actor => Results.Ok(accounting.SignDay(date, actor, request.Note, noActivity: true))));
+        group.MapPost("/reports/reopen-today", (RegisterDecision request, ClaimsPrincipal user, AccountingStore accounting) =>
+            Run(() =>
+            {
+                accounting.ReopenDay(WorkflowStore.Name(user), request.Note, user.IsInRole(StudioRoleNames.Administrator));
+                return Results.NoContent();
+            }));
         group.MapPost("/open", (OpenRegisterRequest request, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
             Operate(user, db, actor =>
             {
                 var terminal = accounting.GetTerminals().FirstOrDefault(t => AccountingStore.Same(t.TerminalId, request.TerminalId));
                 if (terminal?.WorkspaceId is Guid workspace && !new WorkspaceAccessService(db).HasPermission(user, workspace, "View"))
                     return Results.Forbid();
-                return Results.Ok(accounting.OpenRegister(request.TerminalId, actor, request.OpeningFloat));
+                return Results.Ok(accounting.OpenRegister(request.TerminalId, actor, request.OpeningFloat,
+                    request.OverrideReason, CanManage(user, db)));
             }));
         group.MapGet("/open/{terminalId}", (string terminalId, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
             Operate(user, db, actor =>
@@ -85,7 +115,7 @@ public static class RegisterEndpoints
         group.MapPost("/{id:guid}/cancel-handover", (Guid id, RegisterDecision request, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
             Operate(user, db, actor => { accounting.CancelHandover(id, actor, CanManage(user, db), request.Note); return Results.NoContent(); }));
         group.MapPost("/{id:guid}/count", (Guid id, CloseRegisterRequest request, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
-            Operate(user, db, actor => Results.Ok(accounting.SubmitCount(id, request, actor))));
+            Operate(user, db, actor => Results.Ok(accounting.SubmitCount(id, request, actor, CanManage(user, db)))));
         group.MapPost("/{id:guid}/approve-variance", (Guid id, RegisterDecision request, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>
             Manage(user, db, actor => { accounting.ApproveVariance(id, actor, request.Note, user.IsInRole(StudioRoleNames.Administrator)); return Results.NoContent(); }));
         group.MapPost("/{id:guid}/close", (Guid id, ClaimsPrincipal user, StudioDatabase db, AccountingStore accounting) =>

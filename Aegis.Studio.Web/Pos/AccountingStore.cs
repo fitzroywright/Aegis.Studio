@@ -47,6 +47,15 @@ public sealed partial class AccountingStore
         return sessions;
     }
 
+    internal string? GetOpeningUser(Guid sessionId)
+    {
+        using var c = database.OpenConnection();
+        using var command = c.CreateCommand();
+        command.CommandText = "select actor from studio_register_entries where session_id=$1 and kind='OpeningFloat' order by posted_at_utc limit 1";
+        command.Parameters.AddWithValue(sessionId);
+        return command.ExecuteScalar() as string;
+    }
+
     public RegisterSession? GetOpenRegister(string terminalId)
     {
         using NpgsqlConnection connection = database.OpenConnection();

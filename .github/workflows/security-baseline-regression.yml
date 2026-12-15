@@ -72,6 +72,13 @@ jobs:
           repository: fitzroywright/Common.Registration
           ref: ${{ steps.baseline.outputs.registration }}
           path: Common/Common.Registration
+
+      - name: Checkout Common.Calendar
+        uses: actions/checkout@v4
+        with:
+          repository: fitzroywright/Common.Calendar
+          ref: 4fd697793df41f010ce9f901bba72b1ef929435a
+          path: Common/Common.Calendar
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |

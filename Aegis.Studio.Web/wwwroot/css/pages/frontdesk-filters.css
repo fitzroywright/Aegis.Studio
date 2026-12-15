@@ -191,6 +191,7 @@
 
 /* One toolbar, aligned with the grid edges. */
 .fd-unified-work .fd-appointment-list>header.fd-grid-toolbar{display:flex;flex-wrap:var(--fd-toolbar-wrap,nowrap);justify-content:space-between;align-items:center;gap:12px;padding:14px 24px 10px;overflow-x:auto;flex:none}
+.fd-register-banner{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:6px 12px;min-width:0;overflow-wrap:anywhere}
 .fd-grid-toolbar .fd-new-actions{flex:0 1 auto;flex-wrap:var(--fd-toolbar-wrap,nowrap);min-width:0}
 .fd-grid-toolbar .fd-grid-date-tools{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto;flex:0 1 auto;flex-wrap:wrap;min-width:0}
 .fd-grid-toolbar .fd-date[hidden]{display:none}

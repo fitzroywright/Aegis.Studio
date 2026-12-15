@@ -20,6 +20,8 @@
     <ProjectReference Include="$(CommonRoot)\Common.Diagnostics\Common.Diagnostics.csproj" AdditionalProperties="Configuration=$(Configuration)" />
     <ProjectReference Include="$(CommonRoot)\Common.Storage\Common.Storage.csproj" AdditionalProperties="Configuration=$(Configuration)" />
     <ProjectReference Include="$(CommonRoot)\Common.Registration\Common.Registration.csproj" AdditionalProperties="Configuration=$(Configuration)" />
+    <ProjectReference Include="$(CommonRoot)/Common.Calendar/Common.Calendar.csproj" />
+    <ProjectReference Include="$(CommonRoot)/Common.Calendar/Common.Calendar.Hosting/Common.Calendar.Hosting.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Update="Media/raw_preview.py;Media/raw-preview-requirements.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
