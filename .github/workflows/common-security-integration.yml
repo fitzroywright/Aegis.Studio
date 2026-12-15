@@ -53,6 +53,13 @@ jobs:
           ref: e673815b7e1f29ac1c713e849762e1af522a784d
           path: Common/Common.Registration
 
+      - name: Checkout Common.Calendar
+        uses: actions/checkout@v4
+        with:
+          repository: fitzroywright/Common.Calendar
+          ref: 4fd697793df41f010ce9f901bba72b1ef929435a
+          path: Common/Common.Calendar
+
       - name: Mirror sibling Common layout
         shell: pwsh
         run: |

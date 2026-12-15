@@ -22,6 +22,7 @@ using Aegis.Studio.Web.Notifications;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Pos;
+using Aegis.Studio.Web.Calendars;
 using Aegis.Studio.Web.Production;
 using Aegis.Studio.Web.Profiles;
 using Aegis.Studio.Web.Scheduling;
@@ -271,6 +272,7 @@ if (!externalIntegrationsIsolated) builder.Services.AddHostedService<WorkDayApiE
 builder.Services.AddSingleton<StudioPosStore>();
 builder.Services.AddGalleryCommerce();
 builder.Services.AddStudioPosHardening();
+builder.Services.AddStudioBusinessCalendar(builder.Configuration, externalIntegrationsIsolated);
 builder.Services.AddSingleton<AttachmentStore>();
 builder.Services.AddSingleton<OutboundEmailStore>();
 builder.Services.AddSingleton<UnroutedEmailStore>();
@@ -481,6 +483,7 @@ app.MapAegisHealth(
     .AllowAnonymous();
 app.MapStudioEngineeringDiagnostics();
 app.MapStudioPosHardening();
+app.MapStudioBusinessCalendar();
 app.MapStudioGalleries();
 app.MapClientGalleryLinkAdmin();
 Aegis.Studio.Web.PublicApi.PublicV1Endpoints.MapPublicV1(app);

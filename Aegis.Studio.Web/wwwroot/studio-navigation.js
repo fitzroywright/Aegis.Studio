@@ -370,6 +370,7 @@
         'quotation-templates':()=>StudioQuotations.renderTemplates(),
         'commercial-reports':()=>StudioFinancialReports.render(),
         catalog:()=>showCommercialCatalog({tab:window.history.state?.studioCatalogTab}),
+        'business-calendar':()=>window.StudioBusinessCalendar.render(),
         'opening-hours':()=>showCommercialOpeningHours(),
         'session-plan-templates':()=>window.StudioPlanTemplates.render(),
         'job-templates':()=>window.StudioJobTemplates.render(),
@@ -380,7 +381,7 @@
         'session-plan':()=>StudioWorkflowViews.showSessionPlan(window.history.state?.studioJobId),
         'session-plan-import':()=>StudioWorkflowViews.showSessionPlan(window.history.state?.studioJobId),
         delivery:()=>StudioWorkflowViews.showDelivery({workspaceId:window.history.state?.studioWorkspaceId}),
-        register:()=>window.StudioRegister.render(),
+        register:options=>window.StudioRegister.render(options),
         finance:()=>showAccounts(),
         reports:()=>showManagement(),
         management:()=>showManagement()
@@ -458,7 +459,7 @@
             window.studioSetBreadcrumb?.([{label:navigationLabels[view]||view.replace(/(^|\s)\S/g,m=>m.toUpperCase()),view}]);
         }
         try{
-            if(['catalog','opening-hours','job-templates','work-order-templates','workflow-automation','session-plan-templates'].includes(view)){
+            if(['catalog','opening-hours','business-calendar','job-templates','work-order-templates','workflow-automation','session-plan-templates'].includes(view)){
                 const me=await json('/api/auth/me');
                 if(revision!==navigationRevision)return;
                 if((me?.user||me)?.isAdministrator!==true){window.StudioAccess.page({title:navigationLabels[view]});window.StudioShell?.sync(view);return;}

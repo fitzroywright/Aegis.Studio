@@ -1,5 +1,6 @@
 (() => {
     const entries = [
+        {view:'business-calendar',icon:'i-calendar',label:'Business Calendar'},
         {view:'opening-hours',icon:'i-calendar',label:'Opening Hours'},
         {view:'staff-roles',icon:'i-people',label:'Staff and Roles'},
         {view:'taxes-discounts',icon:'i-pos',label:'Taxes and Discounts',permissions:['studio.tax.manage','studio.discounts.manage','studio.promotions.manage']},

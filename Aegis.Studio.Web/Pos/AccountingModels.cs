@@ -4,7 +4,7 @@ namespace Aegis.Studio.Web.Pos;
 
 public sealed record OpenRegisterRequest(
     string TerminalId,
-    decimal OpeningFloat);
+    decimal OpeningFloat, string? OverrideReason = null);
 
 public sealed record CloseRegisterRequest(
     decimal CountedCash,
@@ -103,7 +103,7 @@ public sealed record RegisterDecision(string Note);
 public sealed record HandoverRequest(string IncomingCashier, decimal CountedCash, string? Note);
 public sealed record RegisterHandover(string OutgoingCashier, string IncomingCashier, decimal CountedCash, DateTimeOffset RequestedAtUtc, decimal ExpectedCash, string? ApprovedBy);
 public sealed record RegisterConfiguration(string TerminalId, bool Enabled, Guid? WorkspaceId = null, bool ClearWorkspace = false);
-public sealed record RegisterDailyClose(DateOnly Date, string SignedBy, string Note, DateTimeOffset SignedAtUtc);
+public sealed record RegisterDailyClose(DateOnly Date, string SignedBy, string Note, DateTimeOffset SignedAtUtc, string State = "Closed");
 public sealed record RegisterReport(
     DateOnly Date, decimal GrossSales, decimal SalesRefunds, decimal NetSales, decimal Deposits,
     decimal Settlements, decimal SettlementRefunds, IReadOnlyList<TenderReconciliation> PaymentMethods,

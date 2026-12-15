@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Aegis.Pos.Core;
+using Aegis.Studio.Web.Calendars;
 using Npgsql;
 using static Aegis.Studio.Web.Production.CommercialTemplateStore;
 
@@ -63,14 +64,18 @@ public sealed partial class AccountingStore
             create index if not exists ix_studio_register_entries_reference on studio_register_entries(tender,lower(reference))
                 where reference is not null;
             """);
+        StudioCalendarStore.EnsureSchema(connection, tx);
         tx.Commit();
     }
 
-    internal static void LockRegister(NpgsqlConnection c, NpgsqlTransaction tx) =>
+    internal static void LockRegister(NpgsqlConnection c, NpgsqlTransaction tx)
+    {
+        Execute(c, tx, "select pg_advisory_xact_lock(hashtextextended('Studio:Register:Financial',0))");
         Execute(c, tx, """
-            select pg_advisory_xact_lock(hashtextextended('Studio:Register:Financial',0));
-            select set_config('studio.register_date',(clock_timestamp() at time zone 'America/Jamaica')::date::text,true);
+            select set_config('studio.register_date',(statement_timestamp() at time zone 'America/Jamaica')::date::text,true),
+                   set_config('studio.register_instant',statement_timestamp()::text,true);
             """);
+    }
 
     internal static DateOnly BusinessDate(DateTimeOffset timestamp) =>
         DateOnly.FromDateTime(timestamp.ToOffset(TimeSpan.FromHours(-5)).DateTime);
@@ -79,15 +84,17 @@ public sealed partial class AccountingStore
 
     internal static void RequirePostingDay(NpgsqlConnection c, NpgsqlTransaction tx)
     {
-        using var q = Command(c, tx, "select exists(select 1 from studio_register_day_closes where business_date=current_setting('studio.register_date')::date)");
-        if ((bool)q.ExecuteScalar()!) throw new InvalidOperationException("Daily Close has already been signed for today.");
+        if (ReadDailyClose(c, tx, StudioBusinessDays.Today(c, tx)) is not null)
+            throw new InvalidOperationException("Daily Close has already been signed for today.");
     }
 
     internal static RegisterSession RequirePostingRegister(NpgsqlConnection c, NpgsqlTransaction tx, string? terminal, string actor)
     {
         RequirePostingDay(c, tx);
-        return FindPostingRegister(c, tx, terminal, actor).Session
+        var session = FindPostingRegister(c, tx, terminal, actor).Session
             ?? throw new InvalidOperationException("Open a register assigned to you before posting a transaction. A register with a pending handover or cash count cannot post.");
+        StudioBusinessDays.RequirePosting(c, tx, session);
+        return session;
     }
 
     internal static (RegisterSession? Session, Guid? Workspace) FindPostingRegister(NpgsqlConnection c,
@@ -97,12 +104,14 @@ public sealed partial class AccountingStore
             select {SessionColumns},(select t.workspace_id from studio_register_terminals t where t.terminal_id=s.terminal_id)
             from studio_register_sessions s
             where ($1::text is null or terminal_id=$1) and closed_at_utc is null and status='Open'
+              and opened_at_utc >= ((case when $4::date is null then
+                  (clock_timestamp() at time zone 'America/Jamaica')::date else $4::date end)::timestamp at time zone 'America/Jamaica')
               and lower(cashier_user_id)=lower($2)
               and exists(select 1 from studio_register_terminals t where t.terminal_id=s.terminal_id and t.enabled
                 and ($3::uuid is null or t.workspace_id is null or t.workspace_id=$3))
               and not exists(select 1 from studio_register_handovers h where h.session_id=s.id and h.accepted_at_utc is null and h.cancelled_at_utc is null)
             order by opened_at_utc desc,s.id limit 1
-            """, terminal, actor, workspace);
+            """, terminal, actor, workspace, tx is null ? null : StudioBusinessDays.Today(c, tx));
         using var r = q.ExecuteReader();
         return r.Read() ? (ReadSession(r), r.IsDBNull(10) ? null : r.GetGuid(10)) : (null, null);
     }
@@ -217,20 +226,24 @@ public sealed partial class AccountingStore
         tx.Commit();
     }
 
-    public RegisterSession OpenRegister(string terminalId, string cashierUserId, decimal openingFloat)
+    public RegisterSession OpenRegister(string terminalId, string cashierUserId, decimal openingFloat,
+        string? overrideReason = null, bool mayOverride = false)
     {
         ValidateAmount(openingFloat);
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         LockRegister(c, tx);
         RequirePostingDay(c, tx);
+        StudioBusinessDays.RequireOpening(c, tx, terminalId, cashierUserId, overrideReason, mayOverride);
         using var check = Command(c, tx, """
             select exists(select 1 from studio_register_terminals where terminal_id=$1 and enabled)
                and not exists(select 1 from studio_register_sessions where closed_at_utc is null and (terminal_id=$1 or lower(cashier_user_id)=lower($2)))
             """, terminalId, cashierUserId);
         if (!(bool)check.ExecuteScalar()!) throw new InvalidOperationException("Choose an enabled register without an active session.");
+        using var instant = Command(c, tx, "select current_setting('studio.register_instant')::timestamptz");
+        var openedAt = new DateTimeOffset((DateTime)instant.ExecuteScalar()!);
         var session = new RegisterSession(Guid.NewGuid(), terminalId, cashierUserId, openingFloat,
-            DateTimeOffset.UtcNow, null, null, null, null, "Open");
+            openedAt, null, null, null, null, "Open");
         Execute(c, tx, """
             insert into studio_register_sessions(id,terminal_id,cashier_user_id,opening_float,opened_at_utc,status)
             values($1,$2,$3,$4,$5,'Open')
@@ -434,7 +447,12 @@ public sealed partial class AccountingStore
     public RegisterHandover? PendingHandover(Guid id)
     {
         using var c = database.OpenConnection();
-        using var q = Command(c, null, """
+        return ReadPendingHandover(c, null, id);
+    }
+
+    private static RegisterHandover? ReadPendingHandover(NpgsqlConnection c, NpgsqlTransaction? tx, Guid id)
+    {
+        using var q = Command(c, tx, """
             select outgoing_cashier,incoming_cashier,counted_cash,requested_at_utc,expected_cash,variance_approved_by
             from studio_register_handovers where session_id=$1 and accepted_at_utc is null and cancelled_at_utc is null
             """, id);
@@ -521,16 +539,17 @@ public sealed partial class AccountingStore
         tx.Commit();
     }
 
-    public ReconciliationSnapshot SubmitCount(Guid id, CloseRegisterRequest request, string actor)
+    public ReconciliationSnapshot SubmitCount(Guid id, CloseRegisterRequest request, string actor, bool manager = false)
     {
         ValidateAmount(request.CountedCash);
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         LockRegister(c, tx);
         var session = ReadRegister(c, tx, id);
-        RequireCashier(session, actor);
-        if (RequirePostingRegister(c, tx, session.TerminalId, actor).Id != id)
-            throw new InvalidOperationException("Register is no longer open.");
+        if (!manager || BusinessDate(session.OpenedAtUtc) >= StudioBusinessDays.Today(c, tx))
+            RequireCashier(session, actor);
+        if (session.Status != "Open" || session.ClosedAtUtc is not null || ReadPendingHandover(c, tx, id) is not null)
+            throw new InvalidOperationException("Resolve any pending handover before counting an open register.");
         var snapshot = Snapshot(c, tx, session, DateTimeOffset.UtcNow, request.CountedCash);
         var note = request.Note is { Length: > 500 } ? throw new ArgumentException("Count note must be at most 500 characters.") : request.Note?.Trim();
         Execute(c, tx, """
@@ -567,11 +586,20 @@ public sealed partial class AccountingStore
         using var tx = c.BeginTransaction();
         LockRegister(c, tx);
         var session = ReadRegister(c, tx, id);
-        if (!manager) RequireCashier(session, actor);
+        var businessDate = BusinessDate(session.OpenedAtUtc);
+        if (!manager)
+        {
+            RequireCashier(session, actor);
+            if (businessDate < StudioBusinessDays.Today(c, tx))
+                throw new UnauthorizedAccessException("A manager must complete an overdue register closure.");
+        }
         if (session.Status != "Counted" || session.ClosedAtUtc is not null)
             throw new InvalidOperationException("Submit the cash count and resolve any variance before closing the register.");
         var snapshot = ReadSnapshot(c, tx, id) ?? throw new InvalidOperationException("The saved count was not found.");
         var closedAt = DateTimeOffset.UtcNow;
+        if (businessDate < StudioBusinessDays.Today(c, tx))
+            StudioBusinessDays.Audit(c, tx, businessDate, "OverdueRegisterClose", actor, session.TerminalId,
+                session.Status, "Closed", "Completed register reconciliation.");
         Execute(c, tx, "update studio_register_sessions set status='Closed',closed_by=$2,closed_at_utc=$3 where id=$1",
             id, actor, closedAt);
         PostEntry(c, tx, Guid.NewGuid(), id, id, null, "RegisterClosed", null, 0, actor, null, null);
@@ -631,17 +659,18 @@ public sealed partial class AccountingStore
             Finance.FinancialReports.RegisterTotals(c, null, null, date));
     }
 
-    public RegisterDailyClose SignDay(DateOnly date, string actor, string note)
+    public RegisterDailyClose SignDay(DateOnly date, string actor, string note, bool noActivity = false)
     {
         note = RequiredText(note, "Sign-off note", 500);
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         LockRegister(c, tx);
-        if (date > BusinessDate(DateTimeOffset.UtcNow)) throw new ArgumentException("Choose today or a past business date.");
+        if (date > StudioBusinessDays.Today(c, tx)) throw new ArgumentException("Choose today or a past business date.");
         var signed = ReadDailyClose(c, tx, date);
         if (signed is not null) return signed;
+        StudioBusinessDays.SaveClosingSnapshot(c, tx, date);
         using var q = Command(c, tx, """
-            select exists(select 1 from studio_register_sessions where closed_at_utc is null),
+            select exists(select 1 from studio_register_sessions where closed_at_utc is null and opened_at_utc < $1),
                    exists(select 1 from studio_register_refund_requests
                           where status in ('Pending','Approved') and requested_at_utc < $1)
             """, Start(date.AddDays(1)));
@@ -651,16 +680,58 @@ public sealed partial class AccountingStore
             if (r.GetBoolean(0)) throw new InvalidOperationException("Close all open registers before Daily Close.");
             if (r.GetBoolean(1)) throw new InvalidOperationException("Resolve pending and approved refund requests before Daily Close.");
         }
-        Execute(c, tx, "insert into studio_register_day_closes(business_date,signed_by,note) values($1,$2,$3)", date, actor, note);
+        if (noActivity)
+        {
+            var today = StudioBusinessDays.Today(c, tx);
+            var status = StudioBusinessDays.ReadStatus(c, tx);
+            if (date >= today || status.OutstandingDate != date || status.SessionId is not null)
+                throw new InvalidOperationException("Choose the outstanding past business date with no register activity.");
+            using var activity = Command(c, tx, """
+                select exists(select 1 from studio_register_sessions where opened_at_utc >= $1 and opened_at_utc < $2)
+                    or exists(select 1 from studio_register_entries where business_date=$3 and session_id is not null)
+                """, Start(date), Start(date.AddDays(1)), date);
+            if ((bool)activity.ExecuteScalar()!) throw new InvalidOperationException("Review the register activity and sign Daily Close.");
+        }
+        var operation = noActivity ? "NoActivity" : "DailyClose";
+        Execute(c, tx, """
+            insert into studio_register_day_closes(business_date,signed_by,note) values($1,$2,$3)
+            on conflict do nothing
+            """, date, actor, note);
+        StudioBusinessDays.Audit(c, tx, date, operation, actor, null, noActivity ? "ClosureRequired" : "Open", noActivity ? "NoActivity" : "Closed", note);
         signed = ReadDailyClose(c, tx, date);
         tx.Commit();
         return signed!;
     }
 
-    private static RegisterDailyClose? ReadDailyClose(NpgsqlConnection c, NpgsqlTransaction? tx, DateOnly date)
+    public void ReopenDay(string actor, string note, bool administrator)
     {
-        using var q = Command(c, tx, "select signed_by,note,signed_at_utc from studio_register_day_closes where business_date=$1", date);
+        if (!administrator) throw new UnauthorizedAccessException("Only an administrator may reopen a signed Daily Close.");
+        note = RequiredText(note, "Reopening reason", 500);
+        using var c = database.OpenConnection();
+        using var tx = c.BeginTransaction();
+        LockRegister(c, tx);
+        var today = StudioBusinessDays.Today(c, tx);
+        var signed = ReadDailyClose(c, tx, today);
+        if (signed is null) throw new InvalidOperationException("Only today's signed Daily Close can be reopened.");
+        StudioBusinessDays.Audit(c, tx, today, "ReopenDay", actor, null, signed.State, "Open", note);
+        tx.Commit();
+    }
+
+    internal const string ActiveClose = """
+        select distinct on (business_date) business_date, new_state, actor, reason, occurred_at
+        from studio_calendar_audit where operation in ('ReopenDay','DailyClose','NoActivity')
+        order by business_date, id desc
+        """;
+
+    internal static RegisterDailyClose? ReadDailyClose(NpgsqlConnection c, NpgsqlTransaction? tx, DateOnly date)
+    {
+        using var q = Command(c, tx, $"""
+            select coalesce(a.actor,s.signed_by),coalesce(a.reason,s.note),
+                coalesce(a.occurred_at,s.signed_at_utc),coalesce(a.new_state,'Closed')
+            from studio_register_day_closes s left join ({ActiveClose}) a using(business_date)
+            where s.business_date=$1 and a.new_state is distinct from 'Open'
+            """, date);
         using var r = q.ExecuteReader();
-        return r.Read() ? new(date, r.GetString(0), r.GetString(1), r.GetFieldValue<DateTimeOffset>(2)) : null;
+        return r.Read() ? new(date, r.GetString(0), r.GetString(1), r.GetFieldValue<DateTimeOffset>(2), r.GetString(3)) : null;
     }
 }
