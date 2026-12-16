@@ -162,6 +162,31 @@ public sealed class EmailAssociationTests
         Assert.Equal(job1.Id,f.Studio.GetConversation(one.ConversationId.Value)!.JobId);Assert.NotEqual(job1.Id,job2.Id);
     }
     [StudioPostgresFact]
+    public async Task NewInboundEmailUsesDirectWorkspaceBeforeCopiedWorkspace()
+    {
+        using var f=await Fixture.Create();
+        var direct=Workspace(f);
+        var copied=Guid.NewGuid();
+        Sql(f,"insert into studio_workspaces(id,name,email_address,route_key,created_at_utc,updated_at_utc) values($1,'Copied','cc@studio.test','copied',now(),now())",copied);
+        var email=Email("direct-workspace") with
+        {
+            ToAddresses=["Studio <WORKSPACE@studio.test>"],
+            CcAddresses=["cc@studio.test"],
+            InternetHeaders=new Dictionary<string,string>{{"X-Aegis-Route","copied"}}
+        };
+
+        var received=await f.Intake.ReceiveAsync(email,default);
+        Assert.True(received.Routed);
+        Assert.Equal(direct,f.Studio.GetConversation(received.ConversationId!.Value)!.WorkspaceId);
+
+        var ambiguous=await f.Intake.ReceiveAsync(Email("multiple-workspaces") with
+        {
+            ToAddresses=["workspace@studio.test","cc@studio.test"]
+        },default);
+        Assert.False(ambiguous.Routed);
+        Assert.NotNull(ambiguous.ReviewId);
+    }
+    [StudioPostgresFact]
     public async Task InboundMessageRetainsActualToAddressesAndRecoversHistoricalHeader()
     {
         using var f=await Fixture.Create();Workspace(f);

@@ -15,26 +15,22 @@ public sealed class ConfiguredEmailRouter : IInboundEmailRouter
 
     public EmailRouteResult Route(InboundEmail email)
     {
-        if (email.InternetHeaders.TryGetValue(RouteHeaderName, out string? routeKey) && !string.IsNullOrWhiteSpace(routeKey))
+        var matches = MatchWorkspaces(email.ToAddresses);
+        if (matches.Count == 0)
         {
-            StudioWorkspaceDefinition? headerMatch = workspaces.FindByRouteKey(routeKey);
-            if (headerMatch is not null && email.ToAddresses.Concat(email.CcAddresses)
-                .Any(address=>string.Equals(NormalizeAddress(address),NormalizeAddress(headerMatch.EmailAddress),StringComparison.OrdinalIgnoreCase)))
+            matches = MatchWorkspaces(email.CcAddresses);
+        }
+
+        if (matches.Count > 1 &&
+            email.InternetHeaders.TryGetValue(RouteHeaderName, out string? routeKey) &&
+            !string.IsNullOrWhiteSpace(routeKey))
+        {
+            var headerMatch = workspaces.FindByRouteKey(routeKey);
+            if (headerMatch is not null && matches.Any(workspace => workspace.Id == headerMatch.Id))
             {
                 return Routed(headerMatch);
             }
         }
-
-        List<StudioWorkspaceDefinition> matches = email.ToAddresses
-            .Concat(email.CcAddresses)
-            .Select(NormalizeAddress)
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(address => workspaces.FindByAddress(address))
-            .Where(x => x is not null)
-            .Cast<StudioWorkspaceDefinition>()
-            .DistinctBy(x => x.Id)
-            .ToList();
 
         if (matches.Count == 1)
         {
@@ -49,8 +45,15 @@ public sealed class ConfiguredEmailRouter : IInboundEmailRouter
         return new EmailRouteResult(false, null, null, null, "No persisted workspace route matched To, Cc or X-Aegis-Route.");
     }
 
-    private static string NormalizeAddress(string? value)
-        => StudioEmailRouting.NormalizeAddress(value);
+    private List<StudioWorkspaceDefinition> MatchWorkspaces(IEnumerable<string> addresses)
+        => addresses
+            .Select(StudioEmailRouting.NormalizeAddress)
+            .Where(address => !string.IsNullOrEmpty(address))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(workspaces.FindByAddress)
+            .OfType<StudioWorkspaceDefinition>()
+            .DistinctBy(workspace => workspace.Id)
+            .ToList();
 
     private static EmailRouteResult Routed(StudioWorkspaceDefinition workspace)
         => new(true, workspace.Id, workspace.Name, workspace.EmailAddress, null);
