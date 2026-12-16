@@ -196,3 +196,24 @@ test('past appointments show the last recorded stage or that no arrival was reco
     assert.equal(w.document.querySelector('[data-fd-reception-action]'), null);
     assert.equal((await select('expected')).textContent, 'No arrival recorded');
 });
+
+ test('email message sidebar displays original To addresses, not sender or workspace guesses', async t => {
+    const {w, fixture, render, settle} = setup(t);
+    let recipientAddresses=['studio@example.test','alias@example.test'];
+    fixture.custom=url=>url==='/api/conversations/inquiry'?{channel:'Email',messages:[
+        {visibility:'Internal',body:'Private note',recipientAddresses:['wrong@example.test']},
+        {visibility:'External',body:'Please quote.',recipientAddresses}
+    ]}:undefined;
+    await render();
+    selectEnquiries(w);
+    await settle();
+    const recipient=()=>w.document.querySelector('.fd-message-box [data-fd-message-recipient]');
+    assert.equal(recipient().textContent,'To: studio@example.test, alias@example.test');
+    assert.equal(w.document.querySelector('.fd-message-box p').textContent,'Please quote.');
+    recipientAddresses=[];
+    w.fdTest.clearDetails();
+    await render();
+    selectEnquiries(w);
+    await settle();
+    assert.equal(recipient().textContent,'To: Not recorded');
+});
