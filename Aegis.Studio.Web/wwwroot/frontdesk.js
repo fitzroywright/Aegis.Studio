@@ -826,7 +826,7 @@ function frontDeskSelectedMarkup(entry){
  const depositStatus=showDeposit&&access.usePos?`<small data-fd-deposit-status role="status">Loading request status…</small>${depositOutstanding>0?'':'<small>Deposit requirement met</small>'}`:'';
  const payment=`<section class="fd-payment-card" aria-label="Payment information">
   <div class="fd-payment-card-body">
-   ${financial?StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid to Date'},{asTable:true}):`<p>${detail?.loading?'Loading payment summary…':'Payment summary unavailable.'}</p>`}
+   ${financial?StudioCommercialUI.priceSummary(financial.pricing,{...financial,paidLabel:'Paid to Date'},{asTable:true,missingAmount:'Price not set'}):`<p>${detail?.loading?'Loading payment summary…':'Payment summary unavailable.'}</p>`}
    ${showDeposit?`<section class="fd-payment-deposit" aria-label="Deposit"><h3>Deposit</h3>
     ${StudioCommercialUI.moneyRows([['Required deposit',depositRequired],['Deposit paid',financial.depositPaid],
        ['Deposit outstanding',depositOutstanding,true]],financial.currency,{asTable:true,label:'Deposit'})}
@@ -1334,14 +1334,18 @@ async function openPendingBookingForm(enquiry,client){
             </div>
         </fieldset>
         <fieldset class="fd-prepare-booking-section">
-            <legend>Services and deposit</legend>
+            <legend>Services, products and deposit</legend>
             <div class="studio-dialog-pair">
                 <label>Job template<select name="jobTemplate"><option value="">Custom Job</option>${jobTemplates.map(t=>`<option value="${t.id}">${esc(t.definition.name)}</option>`).join('')}</select></label>
                 <label>Required deposit (JMD)<input name="deposit" type="number" min="0" max="999999999" step="0.01" value="0"></label>
             </div>
             <div class="studio-dialog-tools fd-prepare-booking-template" hidden>
                 <button type="button" class="action" data-template-preview disabled>Preview job template</button>
-                <div class="fd-prepare-booking-services" data-template-services aria-live="polite" hidden></div>
+            </div>
+            <div class="fd-prepare-booking-services" data-template-services></div>
+            <div class="studio-dialog-tools">
+                <button type="button" class="action" data-booking-price-preview disabled>Review price</button>
+                <div data-booking-price role="status">Price not set</div>
             </div>
         </fieldset>
         <details class="studio-dialog-disclosure fd-prepare-booking-notes">
@@ -1366,27 +1370,74 @@ async function openPendingBookingForm(enquiry,client){
         form.querySelector('.dialog-actions').prepend(roster);
     }
 
-    let selectedServices=null;
+    let reviewedPrice=null, priceRevision=0;
     const templateTools=form.querySelector('.fd-prepare-booking-template');
     const preview=templateTools.querySelector('[data-template-preview]');
-    const services=templateTools.querySelector('[data-template-services]');
+    const services=form.querySelector('[data-template-services]');
+    const priceButton=form.querySelector('[data-booking-price-preview]');
+    const priceHost=form.querySelector('[data-booking-price]');
+    const activeProducts=products.filter(product=>product.isActive);
     const selectedTemplate=()=>jobTemplates.find(template=>template.id===form.elements.jobTemplate.value);
-    form.elements.jobTemplate.onchange=()=>{
+    const selectedItems=()=>[...services.querySelectorAll('[data-service]:checked')].map(service=>({
+        catalogItemId:service.dataset.service,
+        quantity:Number(service.closest('[data-booking-item]').querySelector('[data-booking-quantity]').value)
+    }));
+    function resetPrice(){
+        reviewedPrice=null;
+        priceRevision++;
+        priceButton.disabled=!form.elements.workspace.value||!selectedItems().length;
+        priceHost.textContent=selectedItems().length?'Review the selected items to calculate the booking total.':'Price not set';
+    }
+    function renderServices(){
         const template=selectedTemplate();
-        selectedServices=template?(template.definition.products||[]).map(product=>product.catalogItemId):null;
-        const activeProducts=template?products.filter(product=>product.isActive):[];
+        const defaults=new Map((template?.definition.products||[]).map(product=>[product.catalogItemId,product.quantity||1]));
         templateTools.hidden=preview.disabled=!template;
-        services.hidden=!activeProducts.length;
-        services.innerHTML=activeProducts.map(product=>`<label><input data-service="${esc(product.id)}" type="checkbox" ${selectedServices.includes(product.id)?'checked':''}>${esc(product.name)}</label>`).join('');
+        services.innerHTML=activeProducts.map(product=>{
+            const id=esc(product.id), name=esc(product.name), selected=defaults.has(product.id);
+            return `<div data-booking-item><label><input data-service="${id}" type="checkbox" ${selected?'checked':''}> ${name}</label>
+                <label>Quantity <input data-booking-quantity aria-label="Quantity for ${name}" type="number" min="1" max="999" step="1" value="${defaults.get(product.id)||1}" ${selected?'':'disabled'}></label></div>`;
+        }).join('');
+        resetPrice();
+    }
+    form.elements.jobTemplate.onchange=renderServices;
+    form.elements.workspace.onchange=resetPrice;
+    form.elements.deposit.oninput=resetPrice;
+    services.oninput=event=>{
+        if(event.target.matches('[data-service]'))
+            event.target.closest('[data-booking-item]').querySelector('[data-booking-quantity]').disabled=!event.target.checked;
+        resetPrice();
     };
-    services.onchange=()=>selectedServices=[...services.querySelectorAll('[data-service]:checked')].map(service=>service.dataset.service);
-    preview.onclick=()=>StudioGraphTemplates.preview(selectedTemplate().definition,products,selectedServices);
+    preview.onclick=()=>StudioGraphTemplates.preview(selectedTemplate().definition,products,selectedItems().map(item=>item.catalogItemId));
+    priceButton.onclick=async()=>{
+        const items=selectedItems(), revision=++priceRevision;
+        reviewedPrice=null;
+        priceButton.disabled=true;
+        priceHost.textContent='Calculating booking price…';
+        try{
+            const result=await json('/api/frontdesk/booking-requests/price-preview',{method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({workspaceId:form.elements.workspace.value,requiredDeposit:Number(form.elements.deposit.value),items})});
+            if(revision!==priceRevision||!dialog.open)return;
+            reviewedPrice={items,version:result.version};
+            priceHost.innerHTML=StudioCommercialUI.priceSummary(result.pricing,null,{asTable:true});
+        }catch(error){
+            if(revision===priceRevision)priceHost.textContent=error.message;
+        }finally{
+            if(revision===priceRevision)priceButton.disabled=false;
+        }
+    };
+    renderServices();
     form.onsubmit=async e=>{
         e.preventDefault();
         if(!form.elements.workspace.value)return;
         const button=form.querySelector('[type=submit]');
         const feedback=form.querySelector('[role=alert]');
-        const payload={clientId:client?.id||null,jobTemplateId:form.elements.jobTemplate.value||null,selectedServiceIds:selectedServices,workspaceId:form.elements.workspace.value,clientName:form.elements.client.value,clientEmail:form.elements.email.value,clientPhone:form.elements.phone.value||null,title:form.elements.title.value,eventDate:form.elements.date.value,requiredDeposit:Number(form.elements.deposit.value),currency:'JMD',notes:form.elements.notes.value,conversationId:enquiry?.id||null,source:enquiry?null:form.elements.source.value};
+        const items=selectedItems();
+        if(items.length&&!reviewedPrice){
+            feedback.textContent='Review the booking price before saving.';
+            priceButton.focus();
+            return;
+        }
+        const payload={clientId:client?.id||null,jobTemplateId:form.elements.jobTemplate.value||null,selectedServiceIds:form.elements.jobTemplate.value?items.map(item=>item.catalogItemId):null,staffPricing:reviewedPrice,workspaceId:form.elements.workspace.value,clientName:form.elements.client.value,clientEmail:form.elements.email.value,clientPhone:form.elements.phone.value||null,title:form.elements.title.value,eventDate:form.elements.date.value,requiredDeposit:Number(form.elements.deposit.value),currency:'JMD',notes:form.elements.notes.value,conversationId:enquiry?.id||null,source:enquiry?null:form.elements.source.value};
         const startedAt=performance.now();
         const saveContext={workspaceId:payload.workspaceId,conversationId:payload.conversationId,eventDate:payload.eventDate,hasEventDate:!!payload.eventDate};
         button.disabled=true;
@@ -1406,6 +1457,7 @@ async function openPendingBookingForm(enquiry,client){
             const elapsedMs=Math.round(performance.now()-startedAt);
             console.error('[Studio Front Desk Save] Failed',{...saveContext,elapsedMs,error});
             feedback.setAttribute('role','alert');
+            if(reviewedPrice)resetPrice();
             feedback.textContent='Save failed after '+elapsedMs+' ms: '+(error?.message||String(error));
             button.disabled=false;
         }
