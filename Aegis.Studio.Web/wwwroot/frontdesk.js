@@ -671,10 +671,12 @@ function bindFrontDeskReadingSplit(host){
   resize(message.offsetHeight+delta);
  };
 }
-function frontDeskMessageSection(content,actions,dismissible,label,collapsed=false){
+function frontDeskMessageSection(content,actions,dismissible,label,collapsed=false,recipientMarkup=''){
  return `<section class="fd-reading-group fd-message-section">
-  <div class="fd-context-title"><h3>Message</h3>${collapsed?'<label class="fd-expand-email"><input type="checkbox" data-fd-expand-email autocomplete="off"> Show Hidden Content</label>':''}${dismissible?frontDeskDismissButton:''}</div>
-  <div class="fd-context-scroll fd-message-box" role="region" aria-label="${esc(label)}" tabindex="0">${content}</div>
+  <div class="fd-context-title"><h3>Message</h3>${recipientMarkup}${dismissible?frontDeskDismissButton:''}</div>
+  <div class="fd-context-scroll fd-message-box" role="region" aria-label="${esc(label)}" tabindex="0">${content}
+   ${collapsed?'<label class="fd-expand-email"><input type="checkbox" data-fd-expand-email autocomplete="off"> Show Hidden Content</label>':''}
+  </div>
   ${actions?`<div class="fd-context-actions fd-message-actions">${actions}</div>`:''}
  </section>`;
 }
@@ -782,11 +784,11 @@ function frontDeskSelectedMarkup(entry){
    <div role="alert" data-fd-selection-error></div>
    <section class="fd-context-section fd-enquiry-reading">
     ${frontDeskMessageSection(
-     `${recipientMarkup}<p>${body?StudioEmailBody.renderLinks(body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
+     `<p>${body?StudioEmailBody.renderLinks(body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
       ${message.collapsed?`<p hidden data-fd-full-email>${StudioEmailBody.renderLinks(message.original)}</p>`:''}
       <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>`,
      next?.canManage?'<button type="button" class="action" data-fd-conversation>Reply</button>':'',
-     entry.enquiry?.canDismiss,'Message text',message.collapsed)}
+     entry.enquiry?.canDismiss,'Message text',message.collapsed,recipientMarkup)}
     <div class="fd-reading-split" role="separator" tabindex="0" aria-label="Resize Message and Notes" aria-orientation="horizontal" aria-valuenow="50" title="Drag up or down to resize Message and Notes">
      <svg width="26" height="22" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7l4-4 4 4M3 11h20M9 15l4 4 4-4"/></svg>
     </div>

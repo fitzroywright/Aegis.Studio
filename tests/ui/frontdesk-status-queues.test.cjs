@@ -202,14 +202,20 @@ test('past appointments show the last recorded stage or that no arrival was reco
     let recipientAddresses=['studio@example.test','alias@example.test'];
     fixture.custom=url=>url==='/api/conversations/inquiry'?{channel:'Email',messages:[
         {visibility:'Internal',body:'Private note',recipientAddresses:['wrong@example.test']},
-        {visibility:'External',body:'Please quote.',recipientAddresses}
+        {visibility:'External',body:'Please quote.\n\nOn Monday, Studio wrote:\n> Previous message',recipientAddresses}
     ]}:undefined;
     await render();
     selectEnquiries(w);
     await settle();
-    const recipient=()=>w.document.querySelector('.fd-message-box [data-fd-message-recipient]');
+    const recipient=()=>w.document.querySelector('.fd-context-title [data-fd-message-recipient]');
     assert.equal(recipient().textContent,'To: studio@example.test, alias@example.test');
-    assert.equal(w.document.querySelector('.fd-message-box p').textContent,'Please quote.');
+    assert.match(w.document.querySelector('.fd-message-box p').textContent,/^Please quote\./);
+    const box=w.document.querySelector('.fd-message-box');
+    const toggle=box.lastElementChild.querySelector('[data-fd-expand-email]');
+    assert.ok(toggle);
+    assert.equal(box.querySelector('[data-fd-full-email]').hidden,true);
+    toggle.click();
+    assert.equal(box.querySelector('[data-fd-full-email]').hidden,false);
     recipientAddresses=[];
     w.fdTest.clearDetails();
     await render();

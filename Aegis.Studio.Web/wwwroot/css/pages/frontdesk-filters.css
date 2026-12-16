@@ -275,7 +275,10 @@
 .fd-reading-group{display:grid;grid-template-rows:auto minmax(0,1fr);gap:4px;min-width:0;min-height:0}
 .fd-message-section{grid-template-rows:auto auto;flex:none}
 .fd-context-scroll{overflow:auto;overscroll-behavior:contain;padding:7px 9px;min-width:0;min-height:0;border:1px solid var(--fd-border);border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 95%,#dbe3ef);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
-.fd-expand-email{display:inline-flex;align-items:center;gap:4px;margin-inline-end:auto;font-size:12px;cursor:pointer}
+.fd-message-section [data-fd-message-recipient]{flex:1 1 12rem;min-width:0;color:var(--fd-muted);font-size:12px;overflow-wrap:anywhere}
+.fd-message-box:has(.fd-expand-email){display:flex;flex-direction:column}
+.fd-message-box:has(.fd-expand-email)>:not([hidden]){flex-shrink:0}
+.fd-expand-email{display:inline-flex;align-items:center;align-self:flex-start;gap:4px;margin-block-start:auto;padding-block-start:8px;font-size:12px;cursor:pointer}
 .fd-expand-email input{width:auto;margin:0}
 .fd-message-box,.fd-note-box{box-sizing:border-box}
 .fd-appointment-panel .fd-note-box,.fd-system-panel .fd-message-box{resize:vertical}
