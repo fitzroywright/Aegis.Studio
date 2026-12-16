@@ -106,6 +106,15 @@ public static class DemoDataEndpoints
             report?.Invoke(new(28 + 2 * statementNumber / SeedStatements.Length, "Base records", statementNumber, SeedStatements.Length, "Creating demo workspaces, conversations and jobs."));
         }
 
+        // These base demo jobs already have fictional deposits in SeedStatements.
+        (int Number, decimal Price)[] basePrices =
+            [(1,15000m),(2,5000m),(4,80000m),(5,50000m),(7,35000m),(8,20000m)];
+        foreach (var (number, price) in basePrices)
+        {
+            var job = Guid.Parse($"de000000-0000-4000-0003-{number:D12}");
+            var charge = DemoDataExpansion.Id(50,number);
+            DemoCommercialData.RecordBookingCharge(connection,transaction,charge,job,price);
+        }
         CreateDemoWorkspaces(connection, transaction, login);
         bool expanded = DemoDataExpansion.Seed(connection, transaction, login, storage, report);
         report?.Invoke(new(30, "Presentation records", 0, 0, "Linking wedding people, tasks and announcements."));
