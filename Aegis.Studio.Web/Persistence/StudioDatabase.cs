@@ -72,6 +72,7 @@ public sealed class StudioDatabase
                 created_at_utc timestamptz not null,
                 external_message_id text null
             );
+            alter table studio_messages add column if not exists recipient_header text null;
             create unique index if not exists ux_studio_messages_external_id on studio_messages(external_message_id) where external_message_id is not null;
             create index if not exists ix_studio_messages_conversation on studio_messages(conversation_id, created_at_utc);
 

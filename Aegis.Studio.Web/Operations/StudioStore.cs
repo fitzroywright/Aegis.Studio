@@ -1,5 +1,6 @@
 using Aegis.Studio.Domain.Bookings;
 using System.Security.Claims;
+using System.Net.Mail;
 using Aegis.Studio.Application.EmailRouting;
 using Aegis.Studio.Web.Bookings;
 using Aegis.Studio.Web.Persistence;
@@ -138,7 +139,7 @@ public sealed class StudioStore
         {
             using NpgsqlConnection connection = database.OpenConnection();
             using NpgsqlTransaction transaction = connection.BeginTransaction();
-            InsertMessage(connection, transaction, message, existing.Id);
+            InsertMessage(connection, transaction, message, existing.Id, string.Join(", ", email.ToAddresses));
             transaction.Commit();
             return new EmailIngestResult(GetConversation(existing.Id)!, false, false);
         }
@@ -148,7 +149,7 @@ public sealed class StudioStore
         using (NpgsqlTransaction transaction = connection.BeginTransaction())
         {
             InsertConversation(connection, transaction, conversationId, route.WorkspaceId.Value, email.Subject.Trim(), email.FromName.Trim(), email.FromAddress.Trim(), "Email", NormaliseThreadId(email.ThreadId), email.ReceivedAt.ToUniversalTime());
-            InsertMessage(connection, transaction, message, conversationId);
+            InsertMessage(connection, transaction, message, conversationId, string.Join(", ", email.ToAddresses));
             transaction.Commit();
         }
         return new EmailIngestResult(GetConversation(conversationId)!, true, false);
@@ -354,15 +355,27 @@ public sealed class StudioStore
     {
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();
-        command.CommandText = "select id, author_display_name, visibility, body, created_at_utc, external_message_id, author_user_name from studio_messages where conversation_id=$1 order by created_at_utc";
+        command.CommandText = "select id, author_display_name, visibility, body, created_at_utc, external_message_id, author_user_name, recipient_header from studio_messages where conversation_id=$1 order by created_at_utc";
         command.Parameters.AddWithValue(conversationId);
         using NpgsqlDataReader reader = command.ExecuteReader();
         List<StudioMessage> values = [];
         while (reader.Read())
         {
-            values.Add(new StudioMessage(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6)));
+            values.Add(new StudioMessage(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6), ReadRecipientAddresses(reader.IsDBNull(7) ? null : reader.GetString(7))));
         }
         return values;
+    }
+
+    private static string[] ReadRecipientAddresses(string? header)
+    {
+        if (string.IsNullOrWhiteSpace(header)) return [];
+        try
+        {
+            var addresses = new MailAddressCollection();
+            addresses.Add(header);
+            return addresses.Select(address => address.Address).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (FormatException) { return []; }
     }
 
     private StudioJob ReadJob(NpgsqlDataReader reader,bool readFinancials=true)
@@ -402,11 +415,11 @@ public sealed class StudioStore
         command.ExecuteNonQuery();
     }
 
-    private static void InsertMessage(NpgsqlConnection connection, NpgsqlTransaction transaction, StudioMessage message, Guid conversationId)
+    private static void InsertMessage(NpgsqlConnection connection, NpgsqlTransaction transaction, StudioMessage message, Guid conversationId, string? recipientHeader = null)
     {
         using NpgsqlCommand command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "insert into studio_messages(id, conversation_id, author_user_name, author_display_name, visibility, body, created_at_utc, external_message_id) values ($1,$2,$3,$4,$5,$6,$7,$8)";
+        command.CommandText = "insert into studio_messages(id, conversation_id, author_user_name, author_display_name, visibility, body, created_at_utc, external_message_id, recipient_header) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)";
         command.Parameters.AddWithValue(message.Id);
         command.Parameters.AddWithValue(conversationId);
         command.Parameters.AddWithValue((object?)message.AuthorUserName ?? DBNull.Value);
@@ -415,6 +428,7 @@ public sealed class StudioStore
         command.Parameters.AddWithValue(message.Body);
         command.Parameters.AddWithValue(message.CreatedAt);
         command.Parameters.AddWithValue((object?)message.ExternalMessageId ?? DBNull.Value);
+        command.Parameters.AddWithValue((object?)recipientHeader ?? DBNull.Value);
         command.ExecuteNonQuery();
     }
 
@@ -424,7 +438,7 @@ public sealed class StudioStore
 
 public sealed record StudioWorkspace(Guid Id, string Name, string Address, int OpenCount);
 public sealed record StudioConversation(Guid Id, Guid WorkspaceId, string Subject, string ContactName, string ContactAddress, string Channel, bool IsClosed, Guid? JobId, List<StudioMessage> Messages, string? ExternalThreadId = null);
-public sealed record StudioMessage(Guid Id, string Author, string Visibility, string Body, DateTimeOffset CreatedAt, string? ExternalMessageId = null, string? AuthorUserName = null);
+public sealed record StudioMessage(Guid Id, string Author, string Visibility, string Body, DateTimeOffset CreatedAt, string? ExternalMessageId = null, string? AuthorUserName = null, string[]? RecipientAddresses = null);
 public sealed record StudioJob(Guid Id, Guid WorkspaceId, Guid ConversationId, string Title, string ClientName, string Status, DateOnly? EventDate, DateTimeOffset CreatedAt, string? AssignedTo = null, List<StudioFinancialEvent>? FinancialEvents = null, Guid? ClientId = null, string? LinkedClientName = null,IReadOnlyList<Guid>? ParticipatingWorkspaceIds=null,string? JobLead=null,long WorkflowRevision=0);
 public sealed record StudioFinancialEvent(Guid Id, string Kind, decimal Amount, string? Note, DateTimeOffset CreatedAt,string? PaymentMethod=null,string? RecordedBy=null);
 public sealed record EmailIngestResult(StudioConversation Conversation, bool CreatedConversation, bool WasDuplicate);
