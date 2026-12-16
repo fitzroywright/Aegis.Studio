@@ -26,6 +26,23 @@ internal static class DemoCommercialData
             """,charge,job,price,pricedAt,NonTaxableCharge(charge,price,pricedAt));
     }
 
+    internal static void SeedBaseBookingPrices(NpgsqlConnection connection,NpgsqlTransaction transaction)
+    {
+        // Each base scenario has a deterministic fictional deposit from SeedStatements.
+        (int Number, decimal Price)[] prices =
+            [(1,15000m),(2,5000m),(4,80000m),(5,50000m),(7,35000m),(8,20000m)];
+        foreach (var (number, price) in prices)
+        {
+            var job = DemoDataExpansion.Id(3,number);
+            using var eligible = Command(connection,transaction,"""
+                select exists(select 1 from studio_financial_events
+                    where id=$1 and job_id=$2 and kind='Deposit')
+                """,DemoDataExpansion.Id(5,number),job);
+            if (eligible.ExecuteScalar() is true && JobPaymentSummary.Read(connection,transaction,job).TotalCharges is null)
+                RecordBookingCharge(connection,transaction,DemoDataExpansion.Id(50,number),job,price);
+        }
+    }
+
     private const string Marker = "demo-data-commercial-v1";
     private static Guid Id(int id) => DemoDataExpansion.Id(149, id);
 

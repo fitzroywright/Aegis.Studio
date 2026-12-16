@@ -502,6 +502,30 @@ internal static class DemoFullStudioData
         }
     }
 
+    internal static void SeedBookingScenarios(NpgsqlConnection c,NpgsqlTransaction tx,string login)
+    {
+        foreach (var workspace in Workspaces)
+        {
+            var id = Id(1,workspace.Number);
+            Execute(c,tx,"""
+                insert into studio_workspaces(id,name,route_key,is_enabled,sort_order,created_at_utc,updated_at_utc)
+                values($1,$2,$3,true,$4,now(),now()) on conflict(id) do nothing
+                """,id,workspace.Name,$"studio-demo-full-{workspace.Number}",100+workspace.Number);
+            Execute(c,tx,"""
+                insert into studio_workspace_members(workspace_id,user_name,display_name,is_active,access_workspace,can_view,
+                    create_job,edit_job,created_at_utc,updated_at_utc)
+                values($1,$2,$2,true,true,true,true,true,now(),now()) on conflict(workspace_id,user_name) do nothing
+                """,id,login);
+        }
+        foreach (var client in Clients)
+            Execute(c,tx,"""
+                insert into studio_clients(id,display_name,email,phone,updated_at_utc)
+                values($1,$2,$3,$4,now()) on conflict(id) do nothing
+                """,Id(40,client.Number),client.Name,client.Email,client.Phone);
+        DemoCommercialData.SeedBaseBookingPrices(c,tx);
+        SeedFrontDeskRequests(c,tx);
+    }
+
     internal static void SeedFrontDeskRequests(NpgsqlConnection c,NpgsqlTransaction tx)
     {
         (int Number, int Workspace, int Client, string Title, string Status, decimal Price,
@@ -522,6 +546,25 @@ internal static class DemoFullStudioData
                 StartsAtUtc:new DateTimeOffset(DateTime.UtcNow.Date,TimeSpan.Zero).AddDays(item.DayOffset).AddHours(15),
                 EndsAtUtc:new DateTimeOffset(DateTime.UtcNow.Date,TimeSpan.Zero).AddDays(item.DayOffset).AddHours(17),
                 Location:"Demo location",ClientPhone:client.Phone,BookingSource:item.Number%2==0?"Website":"FrontDesk");
+            using (var prior = new NpgsqlCommand("""
+                select case when r.created_by='demo-seed' and r.payload->>'externalBookingId'=$2
+                    and r.workspace_id=$3 and (r.payload->>'requiredDeposit')::numeric=$4 and r.status not in ('Cancelled','Confirmed')
+                    then coalesce(r.job_id::text,'') else '' end
+                from studio_frontdesk_requests r where r.id=$1 for update
+                """,c,tx))
+            {
+                prior.Parameters.AddWithValue(id);
+                prior.Parameters.AddWithValue(payload.ExternalBookingId!);
+                prior.Parameters.AddWithValue(payload.WorkspaceId);
+                prior.Parameters.AddWithValue(item.RequiredDeposit);
+                if (prior.ExecuteScalar() is string existing)
+                {
+                    if (Guid.TryParse(existing,out var existingJob) &&
+                        JobPaymentSummary.Read(c,tx,existingJob).TotalCharges is null)
+                        DemoCommercialData.RecordBookingCharge(c,tx,Id(50,item.Number),existingJob,item.Price);
+                    continue;
+                }
+            }
             Guid job=FrontDeskBookingRequestStore.CreatePendingJob(c,tx,payload,"demo-seed");
             Execute(c,tx,"insert into studio_frontdesk_requests(id,workspace_id,payload,status,job_id,created_by,created_at_utc) values($1,$2,$3::jsonb,$4,$5,'demo-seed',now()-interval '1 day') on conflict(id) do update set payload=excluded.payload,status=excluded.status,job_id=excluded.job_id",
                 id,Id(1,item.Workspace),JsonSerializer.Serialize(payload,new JsonSerializerOptions(JsonSerializerDefaults.Web)),item.Status,job);
