@@ -748,6 +748,9 @@ function frontDeskSelectedMarkup(entry){
   const enquiryDetail=frontDeskDetails.get('enquiry:'+entry.id),conversation=enquiryDetail?.conversation;
   const original=conversation?.messages?.find(message=>message.visibility!=='Internal'&&message.body)
    ||{body:entry.enquiry?.body||entry.enquiry?.message||entry.enquiry?.preview};
+  const isEmail=String(conversation?.channel||entry.source).toLowerCase()==='email';
+  const recipients=Array.isArray(original.recipientAddresses)?original.recipientAddresses.join(', '):'';
+  const recipientMarkup=isEmail?`<div data-fd-message-recipient><strong>To:</strong> ${esc(recipients||(enquiryDetail?.error?'Unavailable':conversation?'Not recorded':'Loading…'))}</div>`:'';
   const message=StudioEmailBody.parts({...original,channel:conversation?.channel||entry.source});
   const body=message.body.replace(/\r\n?/g,'\n').replace(/\n(?:[^\S\n]*\n){2,}/g,'\n\n');
   const client=frontDeskClients.find(c=>String(c.id)===String(next?.clientId||conversation?.clientId||''));
@@ -779,7 +782,7 @@ function frontDeskSelectedMarkup(entry){
    <div role="alert" data-fd-selection-error></div>
    <section class="fd-context-section fd-enquiry-reading">
     ${frontDeskMessageSection(
-     `<p>${body?StudioEmailBody.renderLinks(body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
+     `${recipientMarkup}<p>${body?StudioEmailBody.renderLinks(body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
       ${message.collapsed?`<p hidden data-fd-full-email>${StudioEmailBody.renderLinks(message.original)}</p>`:''}
       <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>`,
      next?.canManage?'<button type="button" class="action" data-fd-conversation>Reply</button>':'',
