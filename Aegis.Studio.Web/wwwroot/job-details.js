@@ -165,13 +165,19 @@
     const state=publication?.state;
     const configured=summary.galleryProvider==='Manifest'&&summary.galleryPushEnabled;
     const canPrepare=summary.actions?.includes('publish');
-    const messages={Pending:'Transferring the approved gallery to the reference site.',
-     Failed:'Gallery transfer failed. Studio will retry. If this persists, check Public Site credentials and stored media.',
+    const total=publication?.totalPhotoCount;
+    const transferred=publication?.transferredPhotoCount;
+    const hasCount=Number.isInteger(total)&&total>0&&Number.isInteger(transferred);
+    const count=hasCount?` ${transferred} of ${total} photographs transferred.`:'';
+    progress.removeAttribute('value');
+    if(hasCount){progress.max=total;progress.value=transferred;}
+    const messages={Pending:`Transferring the approved gallery to the Public Site.${count}`,
+     Failed:`Gallery transfer failed.${count} Studio will retry. If this persists, check Public Site credentials and stored media.`,
      PendingReview:'The approved gallery is ready for preview and publication.',
      Published:publication?.notified?'Gallery live. Customer notification queued.':'Gallery live. Notify the customer before recording digital delivery.',
      Revoked:'Gallery access was revoked. Contact a Studio Administrator to review this publication.'};
     status.textContent=view.productionBlocker||messages[state]||(canPrepare
-     ? configured?'Prepare the approved photographs for review on the reference site.':'Enable the Manifest provider and Public Site gallery transfer in Studio.'
+     ? configured?'Prepare the approved photographs for review on the Public Site.':'Enable the Manifest provider and Public Site gallery transfer in Studio.'
      : 'Gallery preparation requires quality approval and permission to prepare the gallery.');
     if(!publication&&canPrepare&&configured&&!view.productionBlocker)button('Prepare Client Gallery',async()=>{
      operationId??=crypto.randomUUID();

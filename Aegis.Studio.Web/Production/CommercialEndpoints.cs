@@ -42,6 +42,9 @@ public static class CommercialEndpoints
                 select coalesce(jsonb_agg(row),'[]')::text from (
                   select p.id,p.submission_id as "submissionId",p.provider,p.actor,p.created_at_utc as "createdAtUtc",
                     coalesce(e.state,'Pending') as state,
+                    jsonb_array_length(s.manifest) as "totalPhotoCount",
+                    case when e.state in ('PendingReview','Published') then jsonb_array_length(s.manifest)
+                      else coalesce(e.transferred_photo_count,0) end as "transferredPhotoCount",
                     case when j.workspace_id=any($3) and e.client_id=j.client_id
                       and s.kind='Finished' and s.status='Approved'
                       and j.status in ('Ready for Delivery','Delivered','Completed')
