@@ -115,11 +115,6 @@ public static class WorkflowEndpoints
             try
             {
                 using var maintenance = DemoMaintenance.EnterReset(db);
-                using (var existingData = db.OpenConnection())
-                    if (DemoJobScope.ContainsNonDemoJobs(existingData))
-                        return StudioError.Conflict(
-                            "This database contains jobs from outside the demo seed. Use a dedicated demo database to clear sample data.",
-                            "demo_database_contains_other_jobs");
                 return Results.Ok(await StudioFactoryReset.ExecuteAsync(db,storage,config,environment,null,cancellationToken));
             }
             catch(Exception e) when(e is InvalidOperationException or IOException or NpgsqlException)
