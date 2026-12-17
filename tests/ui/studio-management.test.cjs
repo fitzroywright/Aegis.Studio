@@ -81,6 +81,18 @@ test('About retains demo removal confirmation and does not mutate data on cancel
 
 
 
+test('Demo generation warns that manually created records are cleared and cancellation does not start a run',async t=>{
+ const {w}=setup(t);await new Promise(resolve=>w.setTimeout(resolve,0));await w.studioNavigate('about');
+ const panel=w.document.querySelector('#studioDemoLoader');
+ assert.match(panel.querySelector('.studio-about-demo-warning').textContent,/clears all Studio business records and stored files, including manually created records/);
+ let started=0;w.studioLoadDemoData=async()=>{started++;return{message:'Demo regenerated.'};};
+ w.studioDialogDecision=async(title,markup)=>{assert.match(markup,/including manually created records/);return null;};
+ await panel.querySelector('[data-load-demo]').onclick();assert.equal(started,0);
+ w.studioDialogDecision=async()=>({confirmation:'REMOVE STUDIO DEMO DATA'});
+ await panel.querySelector('[data-load-demo]').onclick();assert.equal(started,1);
+ assert.match(panel.querySelector('[data-demo-status]').textContent,/Demo regenerated/);
+});
+
 test('About shows deployment metadata, Jamaica dates and Demo label to signed-in staff',async t=>{
  const {w}=setup(t,false);await new Promise(resolve=>w.setTimeout(resolve,0));await w.studioNavigate('about');
  const card=w.document.querySelector('.studio-about');
