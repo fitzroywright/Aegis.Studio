@@ -145,27 +145,8 @@ public sealed class DemoSeedCoordinator
         try
         {
             using var maintenance = DemoMaintenance.EnterReset(database);
-            using (var existingData = database.OpenConnection())
-            {
-                if (DemoJobScope.ContainsNonDemoJobs(existingData))
-                {
-                    Write(new DemoSeedRunStatus(id,"Running",10,"Demo bookings",0,0,
-                        "Generating priced demo bookings alongside existing jobs.",started,DateTimeOffset.UtcNow));
-                    using var transaction = existingData.BeginTransaction();
-                    using (var mode = new Npgsql.NpgsqlCommand("select set_config('studio.demo_seed','true',true)",existingData,transaction))
-                        mode.ExecuteNonQuery();
-                    DemoFullStudioData.SeedBookingScenarios(existingData,transaction,login);
-                    transaction.Commit();
-                    var completed = DateTimeOffset.UtcNow;
-                    reserved.Dispose();
-                    resetContext.Dispose();
-                    Write(new DemoSeedRunStatus(id,"Completed",100,"Complete",0,0,
-                        "Demo booking scenarios and payment summaries are ready. Existing business data was preserved.",
-                        started,completed,completed));
-                    return;
-                }
-            }
-
+            // The demo environment is disposable: manually created records are demo
+            // business data too. The explicit reset must always run the full rebuild.
             StudioFactoryReset.ValidateStorage(storage, configuration);
             DemoDataExpansion.PreparePhotos(progress => Write(new DemoSeedRunStatus(id,"Running",progress.Percent,progress.Stage,progress.Current,progress.Total,progress.Message,started,DateTimeOffset.UtcNow)));
             var mock = StudioAuthenticationProvider.ReadMockOptions(configuration.GetSection("MockAuthentication"),

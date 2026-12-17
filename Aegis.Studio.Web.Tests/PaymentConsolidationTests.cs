@@ -14,42 +14,28 @@ namespace Aegis.Studio.Web.Tests;
 public sealed class PaymentConsolidationTests
 {
     [StudioPostgresFact]
-    public async Task DemoGenerationCanRunTwiceAlongsideAnExistingJob()
+    public async Task DemoGenerationRequiresExclusiveStorageEvenWithManuallyCreatedJobs()
     {
         using var fixture = new IntegratedWorkflowTests.WorkflowContext();
-        var coordinator = new DemoSeedCoordinator(fixture.Database,null!,
+        Assert.True(DemoJobScope.ContainsNonDemoJobs(fixture.Connection));
+        var coordinator = new DemoSeedCoordinator(fixture.Database,new Common.Storage.LocalFileStorage(fixture.Root),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<DemoSeedCoordinator>.Instance,
             new ConfigurationBuilder().Build(),null!,null!);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        async Task Generate()
+        var run = coordinator.Start("demo-admin");
+        while (!run.Completed && !run.Failed)
         {
-            var run = coordinator.Start("demo-admin");
-            while (!run.Completed && !run.Failed)
-            {
-                await Task.Delay(100,timeout.Token);
-                run = coordinator.Get(run.RunId)!;
-            }
-            Assert.True(run.Completed,run.Message);
+            await Task.Delay(100,timeout.Token);
+            run = coordinator.Get(run.RunId)!;
         }
 
-        await Generate();
-        await Generate();
-
+        Assert.True(run.Failed,run.Message);
         using var connection = fixture.Database.OpenConnection();
-        using var requests = new NpgsqlCommand("""
-            select count(*) from studio_frontdesk_requests where created_by='demo-seed'
-            """,connection);
-        Assert.Equal(4L,requests.ExecuteScalar());
         using var original = new NpgsqlCommand("select status from studio_jobs where id=$1",connection);
         original.Parameters.AddWithValue(fixture.Job);
         Assert.Equal("In Production",original.ExecuteScalar());
-        Assert.Null(JobPaymentSummary.Read(connection,null,fixture.Job).TotalCharges);
-        using var sample = new NpgsqlCommand("select job_id from studio_frontdesk_requests where id=$1",connection);
-        sample.Parameters.AddWithValue(DemoDataExpansion.Id(57,702));
-        var payment = JobPaymentSummary.Read(connection,null,Assert.IsType<Guid>(sample.ExecuteScalar()));
-        Assert.Equal(100000m,payment.TotalCharges);
-        Assert.Equal(25000m,payment.DepositPaid);
-        Assert.Equal(75000m,payment.Balance);
+        using var requests = new NpgsqlCommand("select count(*) from studio_frontdesk_requests where created_by='demo-seed'",connection);
+        Assert.Equal(0L,requests.ExecuteScalar());
     }
 
     [StudioPostgresFact]
