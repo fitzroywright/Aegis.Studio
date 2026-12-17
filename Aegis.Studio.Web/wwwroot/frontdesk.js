@@ -674,8 +674,9 @@ function bindFrontDeskReadingSplit(host){
 function frontDeskMessageSection(content,actions,dismissible,label,collapsed=false,recipientMarkup=''){
  return `<section class="fd-reading-group fd-message-section">
   <div class="fd-context-title"><h3>Message</h3>${recipientMarkup}${dismissible?frontDeskDismissButton:''}</div>
-  <div class="fd-context-scroll fd-message-box" role="region" aria-label="${esc(label)}" tabindex="0">${content}
-   ${collapsed?'<label class="fd-expand-email"><input type="checkbox" data-fd-expand-email autocomplete="off"> Show Hidden Content</label>':''}
+  <div class="fd-message-box">
+   <div class="fd-message-body" role="region" aria-label="${esc(label)}" tabindex="0">${content}</div>
+   ${collapsed?'<div class="fd-message-footer"><label class="fd-expand-email"><input type="checkbox" data-fd-expand-email autocomplete="off"> Show Hidden Content</label></div>':''}
   </div>
   ${actions?`<div class="fd-context-actions fd-message-actions">${actions}</div>`:''}
  </section>`;
@@ -969,10 +970,10 @@ function bindFrontDeskSelection(entry){
  bindFrontDeskReadingSplit(host);
  const expand=host.querySelector('[data-fd-expand-email]');
  if(expand)expand.onchange=()=>{
-  const box=host.querySelector('.fd-message-box');
-  box.querySelector('p').hidden=expand.checked;
-  box.querySelector('[data-fd-full-email]').hidden=!expand.checked;
-  box.scrollTop=0;
+  const body=host.querySelector('.fd-message-body');
+  body.querySelector('p').hidden=expand.checked;
+  body.querySelector('[data-fd-full-email]').hidden=!expand.checked;
+  body.scrollTop=0;
  };
  const files=host.querySelector('[data-fd-message-files]');
  if(files)void bindFrontDeskMessageFiles(files,entry);
