@@ -280,7 +280,7 @@
 .fd-context-scroll,.fd-message-body{overflow:auto;overscroll-behavior:contain;padding:7px 9px;min-width:0;min-height:0}
 .fd-context-scroll,.fd-message-box{border:1px solid var(--fd-border);border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 95%,#dbe3ef);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .fd-message-section [data-fd-message-recipient]{flex:1 1 12rem;min-width:0;color:var(--fd-muted);font-size:12px;overflow-wrap:anywhere}
-.fd-message-footer{padding:5px 9px;border-top:1px solid var(--fd-border)}
+.fd-message-footer{padding:5px 9px;border-top:1px solid var(--fd-border);background:#fff4c2;color:#3b3217}
 .fd-expand-email{display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer}
 .fd-expand-email input{width:auto;margin:0}
 .fd-message-box,.fd-note-box{box-sizing:border-box}
