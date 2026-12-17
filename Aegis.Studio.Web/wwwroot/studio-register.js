@@ -303,8 +303,9 @@
             open ? action('open-day', 'Open Register') : '';
         const previousLabel = {Closed:'Closed', NoActivity:'No Activity', BeforeActivation:'Before enforcement',
             ClosureRequired:'Reconciliation required'}[business.previousOperatingState];
-        host.innerHTML = '<div class="fd-register-banner"><div role="status"><strong>' +
-            esc(business.date + ' · ' + (session ? 'Register Open' : 'Register Closed')) + '</strong>' +
+        host.innerHTML = '<div class="fd-register-banner"><div role="status">' +
+            esc(business.date) + ' · <strong class="fd-register-state" data-register-state="' +
+            (session ? 'open">Register Open' : 'closed">Register Closed') + '</strong>' +
             (session ? ' · ' + esc(session.terminalId + ' · Opened by ' + (status.openedBy || 'Unknown') + ' · ' + stamp(session.openedAtUtc)) : '') +
             (business.state === 'NonOperating' ? ' · Non-Operating Day' : '') +
             (business.outstandingDate ? ' · ' + esc(business.outstandingDate) : '') +
