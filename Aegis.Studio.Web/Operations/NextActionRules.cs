@@ -55,13 +55,14 @@ public static class NextActionRules
     public static NextActionChoice? Enquiry(bool closed, bool hasClient, string? quoteStatus)
     {
         if (closed) return null;
-        if (!hasClient) return new("match-client", "Assign a client", "The sender has not been matched to a client record.", "association", After: "Confirm requirements and prepare quotation");
+        if (!hasClient) return new("match-client", "Assign a client", "The sender has not been matched to a client record.", "association", After: "Confirm requirements");
         return quoteStatus switch
         {
             "Draft" => new("send-quote", "Complete and send quotation", "A draft quotation matches this enquiry.", "quotes", After: "Follow up quotation"),
-            "Queued" => new("follow-up", "Follow up quotation", "The quotation has been queued for delivery. Check delivery status and record the client's response.", "quotes", After: "Record acceptance and prepare booking"),
+            "Issued" => new("send-quote", "Send quotation", "An issued quotation is ready to send to the customer.", "quotes", After: "Follow up quotation"),
+            "Queued" or "AwaitingAcceptance" => new("follow-up", "Follow up quotation", "Check quotation delivery status and record the client's response.", "quotes", After: "Record acceptance and prepare booking"),
             "Accepted" => new("prepare-booking", "Prepare booking from accepted quotation", "Acceptance is recorded. Convert the quotation to a booking.", "quotes", After: "Collect deposit"),
-            _ => new("requirements", "Confirm requirements and prepare quotation", "Confirm the scope before preparing a quotation.", "quotes", After: "Send quotation")
+            _ => new("requirements", "Confirm requirements", "Confirm the customer’s requirements, then prepare a quotation if needed or proceed directly to booking.", "requirements", After: "Prepare quotation or booking")
         };
     }
 }
