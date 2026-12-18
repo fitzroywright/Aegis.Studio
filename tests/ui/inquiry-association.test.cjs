@@ -21,7 +21,7 @@ test('unassigned inquiries expose client assignment and keep dangerous text esca
     const f=fixture({clientName:'<img src=x onerror=alert(1)>'});try{await f.w.StudioInquiryAssociation.mount(f.host,'inquiry',{messages:[]});assert.match(f.host.textContent,/Assign client/);assert.equal(f.host.querySelector('img'),null);assert.match(f.host.textContent,/AEGIS-REFERENCE/);}finally{f.close();}
 });
 test('staff can find and select a client without selecting search input on each keystroke',async()=>{
-    const f=fixture();try{await f.w.StudioInquiryAssociation.mount(f.host,'inquiry',{messages:[]});f.host.querySelector('[data-client]').click();await tick();const input=f.w.document.querySelector('[name=query]');input.value='Cli';input.setSelectionRange(3,3);input.dispatchEvent(new f.w.Event('input'));await tick();assert.equal(input.selectionStart,3);assert.equal(input.selectionEnd,3);const form=input.form;form.elements.client.value='client-1';form.dispatchEvent(new f.w.Event('submit',{cancelable:true}));await tick();const save=f.calls.find(c=>c.url.endsWith('/association/client'));assert.equal(JSON.parse(save.options.body).clientId,'client-1');}finally{f.close();}
+    const f=fixture();try{await f.w.StudioInquiryAssociation.mount(f.host,'inquiry',{messages:[]});f.host.querySelector('[data-client]').click();await tick();const input=f.w.document.querySelector('[name=query]');input.value='Cli';input.setSelectionRange(3,3);input.dispatchEvent(new f.w.Event('input'));await tick();assert.equal(input.selectionStart,3);assert.equal(input.selectionEnd,3);const form=input.form;form.querySelector('[name=client][value="client-1"]').click();form.dispatchEvent(new f.w.Event('submit',{cancelable:true}));await tick();const save=f.calls.find(c=>c.url.endsWith('/association/client'));assert.equal(JSON.parse(save.options.body).clientId,'client-1');}finally{f.close();}
 });
 test('multiple email matches require a choice and do not save automatically',async()=>{
     const f=fixture({candidates:[{id:'one'},{id:'two'}]});try{await f.w.StudioInquiryAssociation.mount(f.host,'inquiry',{messages:[]});f.host.querySelector('[data-client]').click();await tick();assert.match(f.w.document.querySelector('dialog').textContent,/2 clients share/);assert.equal(f.calls.filter(c=>c.options?.method==='PUT').length,0);}finally{f.close();}
@@ -120,5 +120,53 @@ test('phone enquiries prefill telephone and cancellation does not create or asso
         form.querySelector('[data-studio-dialog-cancel]').click();
         assert.equal(f.calls.filter(c=>c.options?.method==='POST'||c.options?.method==='PUT').length,0);
         assert.ok(f.w.document.querySelector('[name=query]'));
+    }finally{f.close();}
+});
+
+test('client picker displays the enquiry, prioritizes sender matches and requires deliberate selection',async()=>{
+    const f=fixture({candidates:[{id:'matched',name:'Matched Customer',email:'sender@example.test'}]});
+    try{
+        await f.w.StudioInquiryAssociation.mount(f.host,'inquiry',{messages:[],contactName:'<img src=x>',contactAddress:'sender@example.test',subject:'Family portrait'});
+        f.host.querySelector('[data-client]').click();await tick();
+        const dialog=f.w.document.querySelector('.inquiry-client-dialog'),form=dialog.querySelector('form');
+        assert.match(dialog.querySelector('.inquiry-client-context').textContent,/Enquiry contact.*<img src=x>.*sender@example.test.*Family portrait/s);
+        assert.equal(dialog.querySelector('img'),null);
+        assert.equal(form.querySelector('input[type=radio]').value,'matched');
+        assert.match(form.querySelector('.inquiry-client-choice').textContent,/Matched Customer.*sender@example.test.*Sender match/s);
+        assert.equal(form.querySelector('[type=submit]').disabled,true);
+        assert.equal(form.querySelector('input:checked'),null);
+        form.querySelector('input[type=radio]').click();
+        assert.equal(form.querySelector('[type=submit]').disabled,false);
+        sendForm(f,form);await tick();
+        assert.equal(JSON.parse(f.calls.find(c=>c.options?.method==='PUT').options.body).clientId,'matched');
+    }finally{f.close();}
+});
+test('search failure and empty results prevent stale client assignment',async()=>{
+    const f=fixture(),api=f.w.json;
+    f.w.json=async(url,options)=>{
+        if(url.includes('/association/clients?query=missing'))return [];
+        if(url.includes('/association/clients?query=failed'))throw Error('Search unavailable');
+        return api(url,options);
+    };
+    try{
+        await f.w.StudioInquiryAssociation.mount(f.host,'inquiry',{messages:[]});f.host.querySelector('[data-client]').click();await tick();
+        const form=f.w.document.querySelector('.inquiry-client-dialog form'),query=form.elements.query;
+        form.querySelector('input[type=radio]').click();assert.equal(form.querySelector('[type=submit]').disabled,false);
+        query.value='missing';query.dispatchEvent(new f.w.Event('input'));await tick();
+        assert.match(form.querySelector('[data-client-results]').textContent,/No clients found/);
+        assert.equal(form.querySelector('[type=submit]').disabled,true);
+        query.value='failed';query.dispatchEvent(new f.w.Event('input'));await tick();
+        assert.match(form.querySelector('[data-error]').textContent,/Search unavailable/);
+        assert.equal(form.querySelector('[type=submit]').disabled,true);
+        assert.equal(f.calls.filter(c=>c.options?.method==='PUT').length,0);
+    }finally{f.close();}
+});
+test('change-client picker highlights the current linked client',async()=>{
+    const f=fixture({clientId:'client-1',clientName:'A client'});try{
+        await f.w.StudioInquiryAssociation.mount(f.host,'inquiry',{messages:[]});f.host.querySelector('[data-client]').click();await tick();
+        const dialog=f.w.document.querySelector('.inquiry-client-dialog');
+        assert.match(dialog.querySelector('.inquiry-client-current-name').textContent,/Current client: A client/);
+        assert.equal(dialog.querySelector('input:checked').value,'client-1');
+        assert.equal(dialog.querySelector('[data-new-client]'),null);
     }finally{f.close();}
 });
