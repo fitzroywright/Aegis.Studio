@@ -63,14 +63,23 @@ public sealed class NextActionRulesTests
         var blocked=NextActionRules.Job(Facts() with{BlockedReason="Client has requested a hold"})!;
         Assert.Equal("resolve-blocker",blocked.Key);Assert.Equal("Client has requested a hold",blocked.Reason);
     }
-    [Fact] public void EnquiriesProgressFromMatchingAndReplyToQuotationAndAcceptance()
+    [Fact] public void EnquiriesProgressFromClientMatchingToQuotationAndAcceptance()
     {
-        Assert.Null(NextActionRules.Enquiry(true,true,true,null));
-        Assert.Equal("match-client",NextActionRules.Enquiry(false,false,true,null)!.Key);
-        Assert.Equal("reply",NextActionRules.Enquiry(false,true,true,"Accepted")!.Key);
-        Assert.Equal("requirements",NextActionRules.Enquiry(false,true,false,null)!.Key);
-        Assert.Equal("send-quote",NextActionRules.Enquiry(false,true,false,"Draft")!.Key);
-        Assert.Equal("follow-up",NextActionRules.Enquiry(false,true,false,"Queued")!.Key);
-        Assert.Equal("prepare-booking",NextActionRules.Enquiry(false,true,false,"Accepted")!.Key);
+        Assert.Null(NextActionRules.Enquiry(true,true,null));
+        var unmatched=NextActionRules.Enquiry(false,false,null)!;
+        Assert.Equal("match-client",unmatched.Key);
+        Assert.Equal("Confirm requirements",unmatched.After);
+        var requirements=NextActionRules.Enquiry(false,true,null)!;
+        Assert.Equal("requirements",requirements.Key);
+        Assert.Equal("Confirm requirements",requirements.Title);
+        Assert.Equal("requirements",requirements.Route);
+        Assert.Equal("Prepare quotation or booking",requirements.After);
+        Assert.Equal("requirements",NextActionRules.Enquiry(false,true,"Declined")!.Key);
+        Assert.Equal("requirements",NextActionRules.Enquiry(false,true,"Expired")!.Key);
+        Assert.Equal("send-quote",NextActionRules.Enquiry(false,true,"Draft")!.Key);
+        Assert.Equal("send-quote",NextActionRules.Enquiry(false,true,"Issued")!.Key);
+        Assert.Equal("follow-up",NextActionRules.Enquiry(false,true,"Queued")!.Key);
+        Assert.Equal("follow-up",NextActionRules.Enquiry(false,true,"AwaitingAcceptance")!.Key);
+        Assert.Equal("prepare-booking",NextActionRules.Enquiry(false,true,"Accepted")!.Key);
     }
 }

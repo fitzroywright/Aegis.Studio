@@ -13,6 +13,8 @@ function fixture(overrides={}){
     w.eval(fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-dialog.js'),'utf8'));
     const calls=[];let association={clientId:null,clientName:null,reference:'AEGIS-REFERENCE',candidates:[],canEdit:true,history:[],...overrides};
     w.json=async(url,options)=>{calls.push({url,options});if(url.endsWith('/association/client')){association={...association,clientId:JSON.parse(options.body).clientId,clientName:null};return association;}if(url.includes('/association/clients'))return [{id:'client-1',name:'A <client>',email:'client@example.test'}];if(url.endsWith('/association'))return association;if(url==='/api/jobs')return[];return{};};
+    w.StudioPage={escape:value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))};
+    w.eval(fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot/clients.js'),'utf8'));
     w.eval(source);return {w,calls,host:w.document.querySelector('main'),close:()=>w.close()};
 }
 test('unassigned inquiries expose client assignment and keep dangerous text escaped',async()=>{
@@ -39,5 +41,84 @@ test('late inquiry responses cannot mount controls onto another conversation',as
         f.host.innerHTML='<div class="message-conversation-header">Another conversation</div>';
         finish({clientId:null,clientName:null,reference:'OLD',candidates:[],canEdit:true,history:[]});await request;
         assert.equal(f.host.querySelector('[data-inquiry-association]'),null);
+    }finally{f.close();}
+});
+
+function creationFixture({permissions=['studio.crm.view','studio.crm.create'],matches=[],failAssociation=false}={}){
+    const f=fixture(),original=f.w.json;
+    let failed=false;
+    f.w.json=async(url,options)=>{
+        if(url==='/api/crm/capabilities'){f.calls.push({url});return {permissions,types:['Individual','Business'],statuses:['Active','Prospect'],sources:[]};}
+        if(url==='/api/workspaces'){f.calls.push({url});return [{id:'workspace-1',name:'Studio'}];}
+        if(url.startsWith('/api/crm/clients?')){f.calls.push({url});return {items:matches};}
+        if(url==='/api/crm/clients'&&options?.method==='POST'){f.calls.push({url,options});return {id:'new-client'};}
+        if(url.endsWith('/association/client')&&failAssociation&&!failed){failed=true;f.calls.push({url,options});throw Error('Association unavailable');}
+        return original(url,options);
+    };
+    return f;
+}
+async function openAssignment(f,conversation={}){
+    await f.w.StudioInquiryAssociation.mount(f.host,'inquiry',{messages:[],contactName:'New Customer',contactAddress:'new@example.test',workspaceId:'workspace-1',...conversation});
+    f.host.querySelector('[data-client]').click();await tick();
+    return f.w.document.querySelector('[data-new-client]');
+}
+async function openCreation(f,conversation){
+    const button=await openAssignment(f,conversation);
+    assert.equal(button.hidden,false);button.click();await tick();
+    return f.w.document.querySelector('.crm-client-editor');
+}
+const sendForm=(f,form)=>form.dispatchEvent(new f.w.Event('submit',{cancelable:true}));
+test('new client is prefilled, saved through CRM and associated without navigation',async()=>{
+    const f=creationFixture();try{
+        const form=await openCreation(f);
+        assert.equal(form.elements.displayName.value,'New Customer');
+        assert.equal(form.elements.email.value,'new@example.test');
+        assert.equal(form.elements.primaryWorkspaceId.value,'workspace-1');
+        form.elements.phone.value='8765550100';
+        sendForm(f,form);await tick();await tick();
+        const create=f.calls.find(c=>c.url==='/api/crm/clients'&&c.options?.method==='POST');
+        assert.equal(JSON.parse(create.options.body).phone,'8765550100');
+        const associate=f.calls.find(c=>c.url.endsWith('/association/client'));
+        assert.equal(JSON.parse(associate.options.body).clientId,'new-client');
+        assert.equal(f.w.document.querySelectorAll('dialog').length,0);
+        assert.equal(f.host.querySelector('[data-client]').textContent,'Change client');
+    }finally{f.close();}
+});
+test('possible duplicate must be reviewed before an explicit separate-client creation',async()=>{
+    const f=creationFixture({matches:[{id:'existing',displayName:'Existing Customer',email:'new@example.test'}]});try{
+        const form=await openCreation(f);sendForm(f,form);await tick();
+        assert.match(form.querySelector('[role=alert]').textContent,/Possible existing clients: Existing Customer/);
+        assert.equal(f.calls.filter(c=>c.options?.method==='POST').length,0);
+        assert.match(form.querySelector('[type=submit]').textContent,/Create separate client/);
+        sendForm(f,form);await tick();await tick();
+        assert.equal(f.calls.filter(c=>c.url==='/api/crm/clients'&&c.options?.method==='POST').length,1);
+    }finally{f.close();}
+});
+test('association retry reuses the newly saved client',async()=>{
+    const f=creationFixture({failAssociation:true});try{
+        const form=await openCreation(f);sendForm(f,form);await tick();await tick();
+        assert.match(form.querySelector('[role=alert]').textContent,/Client was created/);
+        assert.match(form.querySelector('[type=submit]').textContent,/Retry client association/);
+        assert.equal(form.elements.displayName.disabled,true);
+        sendForm(f,form);await tick();await tick();
+        assert.equal(f.calls.filter(c=>c.url==='/api/crm/clients'&&c.options?.method==='POST').length,1);
+        assert.equal(f.calls.filter(c=>c.url.endsWith('/association/client')).length,2);
+        assert.equal(f.w.document.querySelectorAll('dialog').length,0);
+    }finally{f.close();}
+});
+test('staff without CRM create permission retain existing-client assignment only',async()=>{
+    const f=creationFixture({permissions:['studio.crm.view']});try{
+        const button=await openAssignment(f);assert.equal(button.hidden,true);
+        assert.equal(f.w.document.querySelector('.crm-client-editor'),null);
+    }finally{f.close();}
+});
+test('phone enquiries prefill telephone and cancellation does not create or associate',async()=>{
+    const f=creationFixture();try{
+        const form=await openCreation(f,{contactAddress:'+1 876 555 0100'});
+        assert.equal(form.elements.phone.value,'+1 876 555 0100');
+        assert.equal(form.elements.email.value,'');
+        form.querySelector('[data-studio-dialog-cancel]').click();
+        assert.equal(f.calls.filter(c=>c.options?.method==='POST'||c.options?.method==='PUT').length,0);
+        assert.ok(f.w.document.querySelector('[name=query]'));
     }finally{f.close();}
 });

@@ -55,7 +55,7 @@
    const conversation=await json('/api/conversations/'+row.conversationId),dialog=studioDialog('Client association','<div data-association-host></div>');
    await StudioInquiryAssociation.mount(dialog.querySelector('[data-association-host]'),row.conversationId,conversation,async()=>{dialog.close();changed();});return dialog;
   }
-  if(a.route==='reply')return openEnquiry(row.entityId,{focusReply:true});
+  if(a.route==='requirements')return chooseEnquiryProgress(row);
   if(a.route==='quotes'){
    if(!row.clientId)throw Error('Assign a client before preparing a quotation.');
    const dialog=await showClientQuotes(row.clientId);dialog?.addEventListener('close',()=>changed(),{once:true});return dialog;
@@ -71,6 +71,30 @@
   if(a.route==='task')return StudioJobGraph.launchTask(row.jobId,a.taskId,trigger);
   const dialog=await StudioWorkflow.open(row.jobId,a.selector||null);
   dialog?.addEventListener('close',()=>changed(),{once:true});return dialog;
+ }
+ async function chooseEnquiryProgress(row){
+  if(!row.canManage)throw Error('You do not have permission to progress this enquiry.');
+  if(!row.clientId)throw Error('Assign a client before progressing this enquiry.');
+  const dialog=studioDialog('Confirm requirements',`<p>Confirm the customer’s requirements, then choose how to proceed.</p>
+   <div class="studio-dialog-tools"><button type="button" class="action" data-next-quotation>Prepare Quotation</button>
+    <button type="button" class="primary" data-next-booking>Prepare Booking</button></div>
+   <p role="alert"></p>`,{size:'small'});
+  const buttons=[...dialog.querySelectorAll('[data-next-quotation],[data-next-booking]')];
+  const proceed=async (booking)=>{
+   buttons.forEach(button=>button.disabled=true);
+   try{
+    const current=await get('enquiry',row.entityId);
+    if(!current||current.action.key!==row.action.key||!current.clientId)throw Error('This enquiry has changed. Reopen it to see its current action.');
+    if(!current.canManage)throw Error('You do not have permission to progress this enquiry.');
+    if(document.body.dataset.studioView!=='frontdesk')await root.studioNavigate('frontdesk');
+    if(booking)await openEnquiryBooking(current.conversationId,current.clientId);
+    else await showClientQuotes(current.clientId);
+    dialog.close();changed();
+   }catch(error){dialog.querySelector('[role=alert]').textContent=error.message||String(error);buttons.forEach(button=>button.disabled=false);}
+  };
+  dialog.querySelector('[data-next-quotation]').onclick=()=>proceed(false);
+  dialog.querySelector('[data-next-booking]').onclick=()=>proceed(true);
+  return dialog;
  }
  async function edit(row){
   const people=await json('/api/studio-employees?assignable=true&limit=100');
@@ -95,10 +119,10 @@
   dialog.classList.add('studio-enquiry-dialog');
   const host=dialog.querySelector('.studio-enquiry');
   try{
-   const [conversation,row,identities]=await Promise.all([json('/api/conversations/'+id),get('enquiry',id),json('/api/conversations/'+id+'/sending-identities')]);
+   const [conversation,identities]=await Promise.all([json('/api/conversations/'+id),json('/api/conversations/'+id+'/sending-identities')]);
    if(!dialog.isConnected)return dialog;
    if(conversation.jobId){host.innerHTML='<p>This enquiry is now linked to a job.</p><button type="button" class="action studio-enquiry-button" data-linked-job>Open job →</button>';host.querySelector('button').onclick=()=>{dialog.close();root.studioNavigate('workspaces',{jobId:conversation.jobId});};return dialog;}
-   const messages=conversation.messages||[],canReply=Boolean(row?.canManage);
+   const messages=conversation.messages||[],canReply=identities.canReply===true;
    const senders=(identities.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
    const defaultSender=senders.find(identity=>identity.type===identities.defaultIdentity)
     ||senders.find(identity=>identity.isDefault)||senders[0];
@@ -136,7 +160,7 @@
     <footer class="studio-enquiry-footer">
      <div class="studio-enquiry-workflow-actions" role="group" aria-label="Enquiry actions"></div>
      ${canReply?`<div class="studio-enquiry-reply-actions">
-        ${row.canAttach?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
+        ${identities.canAttach===true?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
         <div class="studio-enquiry-send" role="group" aria-label="Send message">
          <button type="submit" class="primary studio-enquiry-button"${defaultSender?` title="${esc(defaultSender.label)}"`:''}>Send</button>
          <details class="studio-enquiry-send-options">

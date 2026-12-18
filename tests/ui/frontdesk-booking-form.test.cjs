@@ -13,6 +13,7 @@ for(const workspaceId of ['workspace','unassigned']) test(`pending booking form 
  let submitted, priceRequest;
  const previews=[],rosters=[];
  w.json=async (url, options)=>{
+  if(url==='/api/conversations/inquiry')return {id:'inquiry',workspaceId,contactName:'Client',contactAddress:'client@example.test',channel:'Email',subject:'Session'};
   if(url==='/api/frontdesk/workspaces')return [{id:'unassigned',name:'Unassigned',isUnassigned:true},{id:'workspace',name:'Weddings'}];
   if(url==='/api/commercial/templates/Job')return [{id:'portrait',definition:{name:'Portrait',products:[{catalogItemId:'prints'}]}}];
   if(url==='/api/pos/catalog')return [{id:'prints',name:'Prints',isActive:true},{id:'retouch',name:'Retouching',isActive:true}];
@@ -33,7 +34,7 @@ for(const workspaceId of ['workspace','unassigned']) test(`pending booking form 
  w.eval(fs.readFileSync(path.join(root,'frontdesk.js'),'utf8')+
   "\nfrontDeskPage=3;"+
   "window.bookingSelection=()=>({tab:frontDeskTab,page:frontDeskPage,bookingId:frontDeskSelectedEntry});");
- await w.openPendingBookingForm({id:'inquiry',workspaceId,contactName:'Client',contactAddress:'client@example.test',channel:'Email',subject:'Session'},null);
+ await w.openEnquiryBooking('inquiry','existing-client');
  const form=w.document.querySelector('dialog form');
  assert.ok(form);
  assert.deepEqual([...form.querySelectorAll('legend')].map(legend=>legend.textContent),['Booking details','Customer','Services, products and deposit']);
@@ -70,6 +71,8 @@ for(const workspaceId of ['workspace','unassigned']) test(`pending booking form 
  await form.onsubmit(new w.Event('submit'));
  assert.equal(submitted.workspaceId,'workspace');
  assert.equal(submitted.conversationId,'inquiry');
+ assert.equal(submitted.clientId,'existing-client');
+ assert.equal(submitted.quotationId,undefined);
  assert.equal(submitted.jobTemplateId,'portrait');
  assert.deepEqual(submitted.selectedServiceIds,['prints','retouch']);
  assert.deepEqual(submitted.staffPricing,{items:priceRequest.items,version:'price-version'});

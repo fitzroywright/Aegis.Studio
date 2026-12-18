@@ -951,8 +951,7 @@ function bindFrontDeskSelection(entry){
   const blocker=frontDeskDetails.get(String(entry.jobId))?.view?.bookingConfirmationBlocker;
   const displayedNext=frontDeskRepeatsDepositBlocker(next,blocker)?{...next,action:{...next.action,reason:blocker}}:next;
   const actionKey=next?.action?.key;
-  const hasDirectAction=(actionKey==='confirm-booking'&&host.querySelector('[data-fd-confirm]'))
-   ||(entry.kind==='enquiry'&&actionKey==='reply'&&next.canManage);
+  const hasDirectAction=actionKey==='confirm-booking'&&host.querySelector('[data-fd-confirm]');
   StudioNextActions.mount(nextHost,displayedNext,{
    compact:true,showAction:!hasDirectAction,showResponsibility:false,showDue:false,editHost:host.querySelector('[data-fd-due-edit]')
   });
@@ -990,7 +989,7 @@ function bindFrontDeskSelection(entry){
  host.querySelector('[data-fd-open-selected]')?.addEventListener('click',()=>openFrontDeskJob(entry.jobId).catch(fail));
  host.querySelector('[data-fd-open-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
  host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:true}).catch(fail));
- host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openPendingBookingForm(frontDeskEnquiries.find(e=>e.id===entry.id)).catch(fail));
+ host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openEnquiryBooking(entry.id,frontDeskNextRow(entry)?.clientId).catch(fail));
  host.querySelector('[data-fd-payment]')?.addEventListener('click',()=>takeFrontDeskPayment(entry).catch(fail));
  host.querySelector('[data-fd-payment-history]')?.addEventListener('click',()=>window.StudioRegister.paymentHistory(entry.jobId).catch(fail));
  host.querySelector('[data-fd-issue-refund]')?.addEventListener('click',()=>pickFrontDeskSale('IssueRefund',entry.jobId).catch(fail));
@@ -1302,6 +1301,11 @@ async function launchStudioNewBookingAction(){
     }
 }
 window.studioLaunchNewBooking=launchStudioNewBookingAction;
+async function openEnquiryBooking(conversationId,clientId){
+    const enquiry=await json('/api/conversations/'+encodeURIComponent(conversationId));
+    if(!enquiry||enquiry.jobId||enquiry.isClosed)throw Error('This enquiry is no longer available for booking. Refresh the enquiry.');
+    return openPendingBookingForm({...enquiry,id:conversationId,clientId:clientId||null});
+}
 async function openPendingBookingForm(enquiry,client){
     const [workspaces,jobTemplates,products]=await Promise.all([
         json('/api/frontdesk/workspaces'),
@@ -1438,7 +1442,7 @@ async function openPendingBookingForm(enquiry,client){
             priceButton.focus();
             return;
         }
-        const payload={clientId:client?.id||null,jobTemplateId:form.elements.jobTemplate.value||null,selectedServiceIds:form.elements.jobTemplate.value?items.map(item=>item.catalogItemId):null,staffPricing:reviewedPrice,workspaceId:form.elements.workspace.value,clientName:form.elements.client.value,clientEmail:form.elements.email.value,clientPhone:form.elements.phone.value||null,title:form.elements.title.value,eventDate:form.elements.date.value,requiredDeposit:Number(form.elements.deposit.value),currency:'JMD',notes:form.elements.notes.value,conversationId:enquiry?.id||null,source:enquiry?null:form.elements.source.value};
+        const payload={clientId:client?.id||enquiry?.clientId||null,jobTemplateId:form.elements.jobTemplate.value||null,selectedServiceIds:form.elements.jobTemplate.value?items.map(item=>item.catalogItemId):null,staffPricing:reviewedPrice,workspaceId:form.elements.workspace.value,clientName:form.elements.client.value,clientEmail:form.elements.email.value,clientPhone:form.elements.phone.value||null,title:form.elements.title.value,eventDate:form.elements.date.value,requiredDeposit:Number(form.elements.deposit.value),currency:'JMD',notes:form.elements.notes.value,conversationId:enquiry?.id||null,source:enquiry?null:form.elements.source.value};
         const startedAt=performance.now();
         const saveContext={workspaceId:payload.workspaceId,conversationId:payload.conversationId,eventDate:payload.eventDate,hasEventDate:!!payload.eventDate};
         button.disabled=true;

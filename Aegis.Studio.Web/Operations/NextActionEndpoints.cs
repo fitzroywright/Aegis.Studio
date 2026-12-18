@@ -79,22 +79,18 @@ public sealed class NextActionStore(StudioDatabase db, JobAccessService jobs, Wo
             Guid[] allowed = workspaces.GetAccessibleWorkspaceIds(user).ToArray();
             using var eq = new NpgsqlCommand("""
                 select v.id,v.workspace_id,v.client_id,v.subject,
-                  not exists(select 1 from studio_messages reply where reply.conversation_id=v.id and reply.visibility='External'
-                    and reply.external_message_id is null and reply.author_user_name is not null
-                    and lower(reply.author_user_name)<>lower(v.contact_address)
-                    and reply.created_at_utc >= coalesce((select max(m.created_at_utc) from studio_messages m where m.conversation_id=v.id and m.visibility='External' and (m.external_message_id is not null or m.author_user_name is null or lower(m.author_user_name)=lower(v.contact_address))),v.created_at_utc)),
                   (select case when count(*)=1 then min(quote.status) else null end from studio_client_quotes quote
                     where quote.client_id=v.client_id and quote.payload->>'workspaceId'=v.workspace_id::text
                     and quote.payload->>'title'=v.subject and quote.status<>'Converted')
                 from studio_conversations v where v.job_id is null and not v.is_closed and v.workspace_id=any($1) and ($2::uuid is null or v.id=$2)
                 """, c);
             eq.Parameters.AddWithValue(allowed); eq.Parameters.AddWithValue((object?)id ?? DBNull.Value);
-            var enquiries = new List<(Guid Id, Guid Workspace, Guid? Client, string Title, bool NeedsReply, string? Quote)>();
-            using (var r = eq.ExecuteReader()) while(r.Read()) enquiries.Add((r.GetGuid(0),r.GetGuid(1),r.IsDBNull(2)?null:r.GetGuid(2),r.GetString(3),r.GetBoolean(4),Text(r,5)));
+            var enquiries = new List<(Guid Id, Guid Workspace, Guid? Client, string Title, string? Quote)>();
+            using (var r = eq.ExecuteReader()) while(r.Read()) enquiries.Add((r.GetGuid(0),r.GetGuid(1),r.IsDBNull(2)?null:r.GetGuid(2),r.GetString(3),Text(r,4)));
             foreach (var e in enquiries)
             {
                 if (!workspaces.HasPermission(user,e.Workspace,"View")) continue;
-                var choice = NextActionRules.Enquiry(false,e.Client.HasValue,e.NeedsReply,e.Quote)!;
+                var choice = NextActionRules.Enquiry(false,e.Client.HasValue,e.Quote)!;
                 result.Add(new("enquiry",e.Id,null,e.Id,e.Workspace,e.Client,e.Title,choice,null,null,null,0,workspaces.HasPermission(user,e.Workspace,"ReplyRequester"),workspaces.HasPermission(user,e.Workspace,"AddAttachments")));
             }
         }

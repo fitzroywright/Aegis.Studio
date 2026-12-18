@@ -48,17 +48,30 @@ public sealed class NextActionPersistenceTests
         Assert.Throws<UnauthorizedAccessException>(()=>store.Save(reader,"job",ctx.Job,new(row.Action.Key,"lisa",null,null,0)));
         Assert.Throws<ArgumentException>(()=>store.Save(User("admin",true),"job",ctx.Job,new(row.Action.Key,"unknown.person",null,null,0)));
     }
-    [StudioPostgresFact] public void EnquiryReplyAndInternalNotesHaveDifferentEffectsOnTheNextAction()
+    [StudioPostgresFact] public void EnquiryMessagesDoNotChangeNextActionOrItsCoordinationDetails()
     {
         using var ctx=new IntegratedWorkflowTests.WorkflowContext();var store=Prepare(ctx);var admin=User("admin",true);Guid enquiry=Guid.NewGuid(),client=Guid.NewGuid();
         Sql(ctx.Connection,"insert into studio_clients(id,display_name,updated_at_utc) values($1,'School',now())",client);
         Sql(ctx.Connection,"insert into studio_conversations(id,workspace_id,subject,contact_name,contact_address,channel,created_at_utc,client_id) values($1,$2,'Graduation','School','school@example.test','Email',now(),$3)",enquiry,ctx.Workspace,client);
         void Message(string visibility,string author,int minutes)=>Sql(ctx.Connection,"insert into studio_messages(id,conversation_id,author_user_name,author_display_name,visibility,body,created_at_utc) values($1,$2,$3,'Author',$4,'Message',now()+make_interval(mins=>$5))",Guid.NewGuid(),enquiry,author,visibility,minutes);
+        Sql(ctx.Connection,"update studio_conversations set client_id=null where id=$1",enquiry);
         Message("External","school@example.test",0);
-        Assert.Equal("reply",Assert.Single(store.List(admin,"enquiry",enquiry)).Action.Key);
-        Message("Internal","lisa",1);Assert.Equal("reply",Assert.Single(store.List(admin,"enquiry",enquiry)).Action.Key);
-        Message("External","lisa",2);Assert.Equal("requirements",Assert.Single(store.List(admin,"enquiry",enquiry)).Action.Key);
-        Message("External","school@example.test",3);Assert.Equal("reply",Assert.Single(store.List(admin,"enquiry",enquiry)).Action.Key);
+        Assert.Equal("match-client",Assert.Single(store.List(admin,"enquiry",enquiry)).Action.Key);
+        Message("External","lisa",1);
+        Assert.Equal("match-client",Assert.Single(store.List(admin,"enquiry",enquiry)).Action.Key);
+        Sql(ctx.Connection,"update studio_conversations set client_id=$2 where id=$1",enquiry,client);
+        var current=Assert.Single(store.List(admin,"enquiry",enquiry));
+        Assert.Equal("requirements",current.Action.Key);
+        var saved=store.Save(admin,"enquiry",enquiry,new(current.Action.Key,"lisa",DateTimeOffset.UtcNow.AddDays(1),"Confirm scope",current.Version));
+        Message("Internal","lisa",2);
+        Message("External","lisa",3);
+        Message("External","school@example.test",4);
+        var unchanged=Assert.Single(store.List(admin,"enquiry",enquiry));
+        Assert.Equal(saved.Action,unchanged.Action);
+        Assert.Equal(saved.AssignedTo,unchanged.AssignedTo);
+        Assert.Equal(saved.DueAtUtc,unchanged.DueAtUtc);
+        Assert.Equal(saved.WaitingReason,unchanged.WaitingReason);
+        Assert.Equal(saved.Version,unchanged.Version);
         Sql(ctx.Connection,"update studio_conversations set is_closed=true where id=$1",enquiry);Assert.Empty(store.List(admin,"enquiry",enquiry));
     }
 }

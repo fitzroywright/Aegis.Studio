@@ -94,7 +94,7 @@ test('the appointment sidebar shows one deposit explanation and keeps distinct c
         if(url==='/api/jobs/expected/connected-workflow')return {data:{stage:'Pending'},canFrontDesk:true,bookingConfirmationBlocker:blocker};
         if(url==='/api/work/next-actions')return [
             {kind:'job',entityId:'expected',action,canManage:true},
-            {kind:'enquiry',entityId:'inquiry',action:{key:'reply',title:'Reply to enquiry',reason:'The customer is waiting for a reply.'},canManage:true}
+            {kind:'enquiry',entityId:'inquiry',action:{key:'match-client',title:'Assign a client',reason:'The sender has not been matched to a client record.'},canManage:true}
         ];
     };
     w.eval(readFileSync(resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-next-actions.js'),'utf8'));
@@ -121,9 +121,9 @@ test('the appointment sidebar shows one deposit explanation and keeps distinct c
     selectEnquiries(w);
     await settle();
     const enquiry=w.document.querySelector('.fd-enquiry-panel');
-    assert.equal(enquiry.querySelector('[data-next-activate]'),null);
+    assert.match(enquiry.querySelector('[data-next-activate]').textContent,/Assign a client/);
     assert.equal(enquiry.querySelector('[data-fd-conversation]').textContent,'Reply');
-    assert.match(enquiry.querySelector('.studio-next-reason').textContent,/waiting for a reply/);
+    assert.match(enquiry.querySelector('.studio-next-reason').textContent,/not been matched to a client record/);
 });
 
 test('the future appointment countdown switches to the arrival flow at midnight in Jamaica', async t => {

@@ -617,6 +617,10 @@ app.MapGet("/api/conversations/{id:guid}/sending-identities", (Guid id, ClaimsPr
     {
         defaultIdentity = "Workspace",
         canSendAsSelf,
+        canReply = workspaceAccess.HasPermission(user, conversation.WorkspaceId, "ReplyRequester") ||
+            (conversation.JobId.HasValue && jobAccess.HasPermission(user, conversation.JobId.Value, "ReplyRequester")),
+        canAttach = workspaceAccess.HasPermission(user, conversation.WorkspaceId, "AddAttachments") ||
+            (conversation.JobId.HasValue && jobAccess.HasPermission(user, conversation.JobId.Value, "AddAttachments")),
         identities
     });
 }).RequireAuthorization();
