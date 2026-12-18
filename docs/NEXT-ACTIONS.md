@@ -13,6 +13,17 @@ renderer and router reread a record before opening its existing workflow,
 Session Plan, media, quotation, client-association or deposit control. Displaying
 an action does not bypass that control's authorization or prerequisites.
 
+## Customer communication
+
+Replying to an enquiry is not a required workflow action. Incoming messages,
+external replies and internal notes do not change its current action, which is
+determined by client association and quotation status. The Reply/Open Conversation
+controls remain separate from workflow navigation. The composer obtains reply and
+attachment permissions from the conversation sending-identities endpoint, not from
+the next-action projection. Existing message authorization and notifications remain
+unchanged. Previously stored reply-action coordination history is retained but is
+no longer selected.
+
 ## Responsibility and deadlines
 
 `PUT /api/work/next-actions/{kind}/{id}` requires current edit/production-management
