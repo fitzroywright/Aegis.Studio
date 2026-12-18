@@ -227,6 +227,20 @@ test('Front Desk offers closing and reconciliation for the outstanding business 
     assert.equal(host.querySelector('[data-action=reconcile]').textContent, 'Reconcile Previous Business Day');
 });
 
+test('Front Desk shows a bold, distinct register state independently of business date and session details', t => {
+    const w = setup(t, () => {});
+    const host = w.genericView;
+    const businessDay = {date:'2026-12-14', state:'Open'};
+    w.StudioRegister.mountBusinessStatus(host, {businessDay, session, openedBy:'Alice', canManage:true});
+    const open = host.querySelector('strong.fd-register-state[data-register-state="open"]');
+    assert.equal(open.textContent, 'Register Open');
+    assert.match(host.querySelector('[role="status"]').textContent, /2026-12-14 · Register Open · StudioWeb · Opened by Alice/);
+    assert.equal(host.querySelector('[data-action=open-day]'), null);
+    w.StudioRegister.mountBusinessStatus(host, {businessDay:{...businessDay,state:'Closed'},canManage:true});
+    assert.equal(host.querySelector('strong.fd-register-state[data-register-state="closed"]').textContent,'Register Closed');
+    assert.equal(host.querySelector('[data-register-state="open"]'), null);
+});
+
 test('Non-operating day identifies the closure and only offers manager override', t => {
     const w = setup(t, () => {});
     const businessDay = {date:'2026-12-14', state:'NonOperating', message:'Emergency closure'};
