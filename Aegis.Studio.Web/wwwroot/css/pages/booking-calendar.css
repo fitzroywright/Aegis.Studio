@@ -91,7 +91,6 @@
     align-items: start;
     width: 100%;
     padding: 5px 6px;
-    border-inline-start: 3px solid var(--pin-accent);
     border-radius: 8px;
     box-sizing: border-box;
     margin-block-end: 3px;
