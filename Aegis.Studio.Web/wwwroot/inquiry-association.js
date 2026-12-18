@@ -6,12 +6,12 @@
         return studioDialog(title,`<form class="studio-compact-form inquiry-association-form">${content}<p role="alert" data-error></p></form>`,{size:'form'});
     }
     const error=(node,cause)=>node.querySelector('[data-error]').textContent=cause.message||'Unable to save. Please try again.';
-    function submit(node,action){
+    function submit(node,action,settled){
         const form=node.querySelector('form'),button=form.querySelector('[type=submit]');
         form.insertAdjacentHTML('beforeend',studioDialogActions(button.textContent));
         button.remove();
         form.querySelector('[data-studio-dialog-cancel]').onclick=()=>node.close();
-        form.onsubmit=async event=>{event.preventDefault();const button=event.submitter||node.querySelector('[type=submit]');button.disabled=true;try{await action(event.target);node.close();}catch(cause){error(node,cause);}finally{button.disabled=false;}};}
+        form.onsubmit=async event=>{event.preventDefault();const button=event.submitter||node.querySelector('[type=submit]');button.disabled=true;try{await action(event.target);node.close();}catch(cause){error(node,cause);}finally{button.disabled=false;settled?.();}};}
     const pending=new WeakMap();
     async function mount(host,id,conversation,reload){
         const revision={},initialHeader=host.querySelector('.detail-header,.message-conversation-header');pending.set(host,revision);
@@ -32,10 +32,48 @@
         return panel;
     }
     async function chooseClient(id,value,conversation,refresh){
-        const node=dialog(value.clientId?'Change client':'Assign client',`<label>Search clients<input name="query" type="search" autocomplete="off"></label><label>Client<select name="client" required></select></label><p data-match></p>${!value.clientId?'<button type="button" class="action" data-new-client hidden>Create New Client</button>':''}<button class="primary" type="submit">Save client association</button>`);
-        const form=node.querySelector('form');let revision=0;
-        const search=async()=>{const current=++revision;try{const clients=await api(`/api/conversations/${id}/association/clients?query=${encodeURIComponent(form.elements.query.value)}`);if(!node.isConnected||current!==revision)return;form.elements.client.innerHTML='<option value="">Choose a client…</option>'+clients.map(c=>`<option value="${esc(c.id)}" ${c.id===value.clientId?'selected':''}>${esc(c.name)}${c.email?' · '+esc(c.email):''}</option>`).join('');}catch(cause){error(node,cause);}};
-        node.querySelector('[data-match]').textContent=value.candidates.length>1?`${value.candidates.length} clients share this sender address. Staff selection is required.`:'The client’s stored email will not be changed.';
+        const initials=name=>String(name||'').trim().split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0].toUpperCase()).join('')||'?';
+        const contact=conversation.contactName||conversation.contactAddress||'Unknown contact';
+        const node=dialog(value.clientId?'Change client':'Assign client',`<section class="inquiry-client-context" aria-label="Enquiry details">
+            <span class="inquiry-client-avatar" aria-hidden="true">${esc(initials(contact))}</span>
+            <div class="inquiry-client-context-details"><span class="inquiry-client-eyebrow">Enquiry contact</span><strong>${esc(contact)}</strong>
+              ${conversation.contactAddress&&conversation.contactAddress!==contact?`<small>${esc(conversation.contactAddress)}</small>`:''}
+              ${conversation.subject?`<span class="inquiry-client-subject">${esc(conversation.subject)}</span>`:''}</div>
+            <div class="inquiry-client-current"><span class="inquiry-client-state" data-assigned="${Boolean(value.clientId)}">${value.clientId?'Assigned':'Unassigned'}</span><small>${esc(value.reference)}</small></div>
+        </section>
+        ${value.clientId?`<p class="inquiry-client-current-name">Current client: <strong>${esc(value.clientName||'Assigned client')}</strong></p>`:''}
+        <label class="inquiry-client-search">Find an existing client<input name="query" type="search" placeholder="Search by name or email…" autocomplete="off" autofocus></label>
+        <div class="inquiry-client-result-heading"><strong>Clients</strong><span role="status" data-result-count>Loading…</span></div>
+        <div class="inquiry-client-results" role="group" aria-label="Choose an existing client" data-client-results aria-busy="true"></div>
+        <p class="inquiry-client-match" data-match></p>
+        ${!value.clientId?'<section class="inquiry-client-create" data-create-client-panel hidden><div><strong>New customer?</strong><small>Create a client using the enquiry contact details.</small></div><button type="button" class="action" data-new-client hidden>+ Create New Client</button></section>':''}
+        <button class="primary" type="submit">${value.clientId?'Save client change':'Assign selected client'}</button>`);
+        node.classList.add('inquiry-client-dialog');
+        const form=node.querySelector('form'),results=node.querySelector('[data-client-results]'),count=node.querySelector('[data-result-count]');
+        let revision=0,selectedId=value.clientId||'',loading=true,saving=false;
+        const candidates=value.candidates||[];
+        const candidateIds=new Set(candidates.map(c=>String(c.id)));
+        const saveState=()=>{const save=form.querySelector('[type=submit]');if(save)save.disabled=saving||loading||!results.querySelector('input:checked');};
+        results.addEventListener('change',()=>{selectedId=results.querySelector('input:checked')?.value||'';saveState();});
+        const search=async()=>{
+            const current=++revision,query=form.elements.query.value.trim();
+            loading=true;results.setAttribute('aria-busy','true');results.replaceChildren();count.textContent='Searching…';node.querySelector('[data-error]').textContent='';saveState();
+            try{
+                const clients=await api(`/api/conversations/${id}/association/clients?query=${encodeURIComponent(query)}`);
+                if(!node.isConnected||current!==revision)return;
+                const matches=new Map();
+                if(!query)for(const candidate of candidates)if(candidate.id&&candidate.name)matches.set(String(candidate.id),candidate);
+                for(const client of clients)matches.set(String(client.id),client);
+                const rows=[...matches.values()].sort((a,b)=>Number(candidateIds.has(String(b.id)))-Number(candidateIds.has(String(a.id))));
+                results.innerHTML=rows.map(client=>`<label class="inquiry-client-choice"><input type="radio" name="client" value="${esc(client.id)}" ${String(client.id)===String(selectedId)?'checked':''}><span class="inquiry-client-avatar" aria-hidden="true">${esc(initials(client.name))}</span><span class="inquiry-client-choice-details"><strong>${esc(client.name)}</strong><small>${esc(client.email||'No email on file')}</small></span>${candidateIds.has(String(client.id))?'<span class="inquiry-client-sender-match">Sender match</span>':''}</label>`).join('')||'<p class="inquiry-client-empty">No clients found. Try another name or email.</p>';
+                count.textContent=clients.length===50?`${rows.length} results · refine search`:`${rows.length} result${rows.length===1?'':'s'}`;
+                if(!results.querySelector('input:checked'))selectedId='';
+            }catch(cause){
+                if(!node.isConnected||current!==revision)return;
+                count.textContent='Search failed';results.innerHTML='<p class="inquiry-client-empty">Unable to load clients. Try your search again.</p>';error(node,cause);
+            }finally{if(node.isConnected&&current===revision){loading=false;results.setAttribute('aria-busy','false');saveState();}}
+        };
+        node.querySelector('[data-match]').textContent=candidates.length>1?`${candidates.length} clients share this sender address. Staff selection is required.`:'The selected client’s stored email will not be changed.';
         form.elements.query.oninput=search;
         const associate=clientId=>api(`/api/conversations/${id}/association/client`,'PUT',{clientId});
         const create=node.querySelector('[data-new-client]');
@@ -43,7 +81,7 @@
             void (async()=>{try{
                 const caps=await api('/api/crm/capabilities');
                 if(!node.isConnected||!caps.permissions.includes('studio.crm.create')||!caps.permissions.includes('studio.crm.view'))return;
-                create.hidden=false;
+                create.hidden=false;node.querySelector('[data-create-client-panel]').hidden=false;
                 create.onclick=async()=>{create.disabled=true;try{
                     const address=String(conversation.contactAddress||'').trim();
                     const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)?address:'';
@@ -52,11 +90,12 @@
                     await root.StudioClients.createForEnquiry({displayName:conversation.contactName||'',email,phone,primaryWorkspaceId:conversation.workspaceId},caps,async clientId=>{
                         if(!associated){await associate(clientId);associated=true;}
                         await refresh();node.close();
-                    },value.candidates);
+                    },candidates);
                 }catch(cause){error(node,cause);}finally{create.disabled=false;}};
             }catch{/* Existing-client assignment remains available when CRM permissions cannot be loaded. */}})();
         }
-        await search();submit(node,async form=>{await associate(form.elements.client.value);await refresh();});
+        submit(node,async()=>{const clientId=results.querySelector('input:checked')?.value;if(saving||loading||!clientId)throw Error('Select a client before saving the association.');saving=true;form.elements.query.disabled=true;results.querySelectorAll('input').forEach(input=>input.disabled=true);if(create)create.disabled=true;try{await associate(clientId);await refresh();}finally{saving=false;form.elements.query.disabled=false;results.querySelectorAll('input').forEach(input=>input.disabled=false);if(create)create.disabled=false;}},saveState);
+        saveState();await search();return node;
     }
     async function jobOptions(){const jobs=await api('/api/jobs');return (jobs.jobs||jobs).map(j=>`<option value="${esc(j.id)}">${esc(j.title)} · ${esc(j.clientName)}</option>`).join('');}
     async function createJob(id,conversation,refresh){
