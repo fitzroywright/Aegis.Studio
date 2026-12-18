@@ -24,6 +24,16 @@ the next-action projection. Existing message authorization and notifications rem
 unchanged. Previously stored reply-action coordination history is retained but is
 no longer selected.
 
+## Optional quotation
+
+Once a client is assigned, **Confirm requirements** offers **Prepare Quotation**
+or **Prepare Booking**. The latter opens the existing Front Desk pending job form
+for the enquiry and retains its associated client; no quotation or quotation
+acceptance is required. Pricing review, deposit, workspace routing and booking
+authorization remain enforced by the existing forms and endpoints. A quotation
+that is actually prepared continues through its existing draft, issued,
+acceptance and conversion steps. Front Desk retains its direct booking shortcut.
+
 ## Responsibility and deadlines
 
 `PUT /api/work/next-actions/{kind}/{id}` requires current edit/production-management
