@@ -24,6 +24,19 @@ the next-action projection. Existing message authorization and notifications rem
 unchanged. Previously stored reply-action coordination history is retained but is
 no longer selected.
 
+## Create a client while assigning an enquiry
+
+From **Assign client**, authorized CRM staff may select **Create New Client**.
+The standard CRM editor opens with the enquiry contact name, email or telephone,
+and workspace prefilled where available. Before saving, exact name, email and
+telephone matches in the accessible current CRM directory and known sender
+matches are flagged for review. Staff may cancel to select an existing client
+or explicitly confirm the creation of a separate client. The saved CRM client
+is associated using the existing audited enquiry association endpoint and the
+enquiry action is refreshed. If association fails after creation, retry links
+the same saved client rather than creating another. Both operations retain their
+existing permission checks; creation and association are separate requests.
+
 ## Optional quotation
 
 Once a client is assigned, **Confirm requirements** offers **Prepare Quotation**
