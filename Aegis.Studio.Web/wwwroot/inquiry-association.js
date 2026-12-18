@@ -23,7 +23,7 @@
         const header=host.querySelector('.detail-header,.message-conversation-header');if(header)header.after(panel);else host.prepend(panel);
         const refresh=async()=>{if(reload)await reload();else await mount(host,id,conversation);};
         if(!value.canEdit)return panel;
-        panel.querySelector('[data-client]').onclick=()=>chooseClient(id,value,refresh);
+        panel.querySelector('[data-client]').onclick=()=>chooseClient(id,value,conversation,refresh);
         panel.querySelector('[data-remove]')?.addEventListener('click',async()=>{try{await api(`/api/conversations/${id}/association/client`,'PUT',{clientId:null});await refresh();}catch(cause){root.alert(cause.message);}});
         panel.querySelector('[data-create]')?.addEventListener('click',()=>createJob(id,conversation,refresh));
         panel.querySelector('[data-job]').onclick=()=>chooseJob(id,conversation,refresh);
@@ -31,12 +31,32 @@
         panel.querySelector('[data-move]').onclick=()=>moveMessage(id,conversation,refresh);
         return panel;
     }
-    async function chooseClient(id,value,refresh){
-        const node=dialog(value.clientId?'Change client':'Assign client',`<label>Search clients<input name="query" type="search" autocomplete="off"></label><label>Client<select name="client" required></select></label><p data-match></p><button class="primary" type="submit">Save client association</button>`);
+    async function chooseClient(id,value,conversation,refresh){
+        const node=dialog(value.clientId?'Change client':'Assign client',`<label>Search clients<input name="query" type="search" autocomplete="off"></label><label>Client<select name="client" required></select></label><p data-match></p>${!value.clientId?'<button type="button" class="action" data-new-client hidden>Create New Client</button>':''}<button class="primary" type="submit">Save client association</button>`);
         const form=node.querySelector('form');let revision=0;
         const search=async()=>{const current=++revision;try{const clients=await api(`/api/conversations/${id}/association/clients?query=${encodeURIComponent(form.elements.query.value)}`);if(!node.isConnected||current!==revision)return;form.elements.client.innerHTML='<option value="">Choose a client…</option>'+clients.map(c=>`<option value="${esc(c.id)}" ${c.id===value.clientId?'selected':''}>${esc(c.name)}${c.email?' · '+esc(c.email):''}</option>`).join('');}catch(cause){error(node,cause);}};
         node.querySelector('[data-match]').textContent=value.candidates.length>1?`${value.candidates.length} clients share this sender address. Staff selection is required.`:'The client’s stored email will not be changed.';
-        form.elements.query.oninput=search;await search();submit(node,async form=>{await api(`/api/conversations/${id}/association/client`,'PUT',{clientId:form.elements.client.value});await refresh();});
+        form.elements.query.oninput=search;
+        const associate=clientId=>api(`/api/conversations/${id}/association/client`,'PUT',{clientId});
+        const create=node.querySelector('[data-new-client]');
+        if(create&&root.StudioClients?.createForEnquiry){
+            void (async()=>{try{
+                const caps=await api('/api/crm/capabilities');
+                if(!node.isConnected||!caps.permissions.includes('studio.crm.create')||!caps.permissions.includes('studio.crm.view'))return;
+                create.hidden=false;
+                create.onclick=async()=>{create.disabled=true;try{
+                    const address=String(conversation.contactAddress||'').trim();
+                    const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)?address:'';
+                    const phone=!email&&/^\+?[\d().\s-]{7,}$/.test(address)?address:'';
+                    let associated=false;
+                    await root.StudioClients.createForEnquiry({displayName:conversation.contactName||'',email,phone,primaryWorkspaceId:conversation.workspaceId},caps,async clientId=>{
+                        if(!associated){await associate(clientId);associated=true;}
+                        await refresh();node.close();
+                    },value.candidates);
+                }catch(cause){error(node,cause);}finally{create.disabled=false;}};
+            }catch{/* Existing-client assignment remains available when CRM permissions cannot be loaded. */}})();
+        }
+        await search();submit(node,async form=>{await associate(form.elements.client.value);await refresh();});
     }
     async function jobOptions(){const jobs=await api('/api/jobs');return (jobs.jobs||jobs).map(j=>`<option value="${esc(j.id)}">${esc(j.title)} · ${esc(j.clientName)}</option>`).join('');}
     async function createJob(id,conversation,refresh){
