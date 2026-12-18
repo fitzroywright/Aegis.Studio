@@ -99,16 +99,25 @@
 
 /* Prepare Booking and New Booking share the same form. */
 .studio-work-dialog.fd-prepare-booking[data-dialog-size=form]{--studio-dialog-width:690px}
-.fd-prepare-booking-intro{color:var(--theme-muted,#526579)}
-.fd-prepare-booking-section{display:grid;gap:8px;min-width:0;margin:0;padding:8px 10px 10px;border:1px solid var(--theme-border,#dce3eb);border-radius:6px}
-.fd-prepare-booking-section legend{padding-inline:4px;font-weight:700}
+.fd-prepare-booking>.studio-dialog-heading{background:color-mix(in srgb,var(--theme-info,#2c649b) 17%,var(--theme-surface,#fff))}
+.fd-prepare-booking>.studio-dialog-body{background:var(--theme-surface-2,#f3f6fa)}
+.fd-prepare-booking-intro{color:var(--theme-muted,#526579);padding:8px 10px;border-inline-start:3px solid var(--theme-info,#2c649b);border-radius:4px;background:var(--theme-info-surface,color-mix(in srgb,#2c649b 7%,var(--theme-surface,#fff)))}
+.fd-prepare-booking-section[data-booking-section=details]{--booking-section-accent:var(--theme-info,#2c649b)}
+.fd-prepare-booking-section[data-booking-section=customer]{--booking-section-accent:var(--theme-teal,#24776b)}
+.fd-prepare-booking-section[data-booking-section=pricing]{--booking-section-accent:var(--theme-warning,#a36b22)}
+.fd-prepare-booking-section{display:grid;gap:8px;min-width:0;margin:0;padding:8px 10px 10px;border:1px solid color-mix(in srgb,var(--booking-section-accent) 30%,var(--theme-border,#dce3eb));border-inline-start:3px solid var(--booking-section-accent);border-radius:6px;background:color-mix(in srgb,var(--booking-section-accent) 7%,var(--theme-surface,#fff))}
+.fd-prepare-booking-section legend{padding:4px 9px;border-radius:5px;background:color-mix(in srgb,var(--booking-section-accent) 17%,var(--theme-surface,#fff));color:var(--theme-text,#233e57);font-weight:750}
 .fd-prepare-booking-contact{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .fd-prepare-booking-template{display:grid;gap:8px;min-width:0}
 .fd-prepare-booking-template>button{justify-self:start}
-.fd-prepare-booking-services{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:6px;max-height:150px;overflow:auto;padding:7px;border:1px solid var(--theme-border,#dce3eb);border-radius:5px;background:var(--theme-surface-2,#f5f6f8);overflow-wrap:anywhere}
-.fd-prepare-booking-services [data-booking-item]{display:grid;gap:4px;align-content:start}
+.fd-prepare-booking-services{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:6px;max-height:150px;overflow:auto;padding:7px;border:1px solid var(--theme-border,#dce3eb);border-radius:5px;background:color-mix(in srgb,var(--booking-section-accent) 10%,var(--theme-surface-2,#f5f6f8));overflow-wrap:anywhere}
+.fd-prepare-booking-services [data-booking-item]{display:grid;gap:4px;align-content:start;min-width:0;padding:7px;border:1px solid var(--theme-border,#dce3eb);border-radius:5px;background:var(--theme-surface,#fff)}
+.fd-prepare-booking-services [data-booking-item]:has([data-service]:checked){border-color:var(--theme-accent,#1677ff);background:color-mix(in srgb,var(--theme-accent,#1677ff) 8%,var(--theme-surface,#fff))}
+.fd-prepare-booking-services [data-service]{accent-color:var(--theme-accent,#1677ff)}
 .fd-prepare-booking-services [data-booking-quantity]{max-width:6rem}
-.fd-prepare-booking [data-booking-price]{flex-basis:100%;min-width:0}
+.fd-prepare-booking [data-booking-price]{flex-basis:100%;min-width:0;padding:9px 10px;border:1px solid color-mix(in srgb,var(--booking-section-accent) 32%,var(--theme-border,#dce3eb));border-radius:5px;background:color-mix(in srgb,var(--booking-section-accent) 12%,var(--theme-surface,#fff));color:var(--theme-text,#233e57)}
+.fd-prepare-booking-notes{background:var(--theme-surface,#fff);border-color:var(--theme-border,#dce3eb)}
+.fd-prepare-booking .dialog-actions{background:var(--theme-surface-2,#f3f6fa)}
 .fd-prepare-booking [data-booking-roster]{margin-inline-end:auto}
 .fd-prepare-booking :is([role=alert],[role=status]){overflow-wrap:anywhere}
 @media(max-width:540px){.fd-prepare-booking-contact{grid-template-columns:minmax(0,1fr)}}
