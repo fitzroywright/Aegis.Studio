@@ -34,6 +34,36 @@ test('activation refreshes the server projection before opening the current acti
  assert.equal(actions[0][0],'session-plan');assert.equal(actions[0][1].jobId,'j');
  set(null);await assert.rejects(()=>w.StudioNextActions.activate(stale),/no outstanding action/);
 });
+test('Confirm requirements offers optional quotation or direct booking for the current enquiry',async t=>{
+ const {w,set,actions}=setup(t),current=row({kind:'enquiry',entityId:'c',jobId:null,action:{key:'requirements',title:'Confirm requirements',route:'requirements',reason:'Choose how to proceed'}});
+ set(current);
+ const opened=[];
+ w.openEnquiryBooking=async(id,clientId)=>opened.push(['booking',id,clientId]);
+ w.showClientQuotes=async clientId=>opened.push(['quotation',clientId]);
+ const booking=await w.StudioNextActions.activate(current);
+ assert.equal(booking.querySelector('h2').textContent,'Confirm requirements');
+ assert.equal(booking.querySelector('[data-next-quotation]').textContent,'Prepare Quotation');
+ assert.equal(booking.querySelector('[data-next-booking]').textContent,'Prepare Booking');
+ await booking.querySelector('[data-next-booking]').onclick();
+ assert.deepEqual(opened,[['booking','c','client']]);
+ assert.equal(booking.isConnected,false);
+ const quote=await w.StudioNextActions.activate(current);
+ await quote.querySelector('[data-next-quotation]').onclick();
+ assert.deepEqual(opened,[['booking','c','client'],['quotation','client']]);
+ assert.deepEqual(actions.map(action=>action[0]),['frontdesk','frontdesk']);
+ assert.equal(quote.isConnected,false);
+ const stale=await w.StudioNextActions.activate(current);
+ set(row({kind:'enquiry',entityId:'c',jobId:null,action:{key:'send-quote',route:'quotes'}}));
+ await stale.querySelector('[data-next-booking]').onclick();
+ assert.match(stale.textContent,/enquiry has changed/);
+ assert.equal(opened.length,2);
+});
+test('read-only staff cannot launch an enquiry progression chooser',async t=>{
+ const {w,set}=setup(t);
+ const current=row({kind:'enquiry',entityId:'c',jobId:null,canManage:false,action:{key:'requirements',route:'requirements'}});
+ set(current);
+ await assert.rejects(()=>w.StudioNextActions.activate(current),/do not have permission/);
+});
 test('assignment saves a versioned action-specific record with a Jamaica end-of-day deadline',async t=>{
  const {w,calls}=setup(t);const dialog=await w.StudioNextActions.edit(row());const form=dialog.querySelector('form');form.elements.due.value='2026-10-30';form.elements.waiting.value='Waiting for client';await form.onsubmit({preventDefault(){}});
  const save=calls.find(c=>c.options?.method==='PUT'),payload=JSON.parse(save.options.body);
