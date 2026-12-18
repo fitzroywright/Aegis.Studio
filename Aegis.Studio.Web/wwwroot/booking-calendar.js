@@ -53,7 +53,7 @@ window.StudioBookingCalendar = (() => {
                 </div>
                 <aside class="booking-cal-details" data-cal-details aria-label="Booking details" tabindex="-1"></aside>
             </div>
-            <footer class="booking-cal-legend"><span><i class="booking-cal-tack" aria-hidden="true"></i>Confirmed</span><span class="is-pending"><i class="booking-cal-tack" aria-hidden="true"></i>Pending confirmation</span><span class="booking-cal-zone">Jamaica time</span></footer>`});
+            <footer class="booking-cal-legend"><span><i class="booking-cal-dot" aria-hidden="true"></i>Confirmed</span><span class="is-pending"><i class="booking-cal-dot" aria-hidden="true"></i>Pending confirmation</span><span class="booking-cal-zone">Jamaica time</span></footer>`});
         const page = genericView.querySelector('.booking-calendar-page');
         StudioPage.bind(genericView);
         const live = () => current() && page.isConnected;
@@ -64,7 +64,7 @@ window.StudioBookingCalendar = (() => {
         function pinButton(pin, compact = false) {
             return `<button type="button" class="booking-cal-pin ${pin.confirmed?'':'is-pending'}${compact?' is-compact':''}" data-cal-pin="${esc(pin.id)}"
                 aria-pressed="${view.pin===pin.id}" aria-label="${esc(startTime(pin)+' '+pin.title+' · '+statusLabel(pin))}" title="${esc(pin.title)}">
-                <i class="booking-cal-tack" aria-hidden="true"></i><span><small>${esc(startTime(pin))}</small><strong>${esc(pin.title)}</strong></span>
+                <i class="booking-cal-dot" aria-hidden="true"></i><span><small>${esc(startTime(pin))}</small><strong>${esc(pin.title)}</strong></span>
             </button>`;
         }
 

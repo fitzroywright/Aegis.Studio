@@ -39,7 +39,7 @@
 .booking-grid th { position:sticky;top:0;z-index:1;padding:12px 10px;background:var(--catalog-header-surface,#f0f4f7);color:var(--catalog-header-ink,#172d4a);border-bottom:1px solid var(--studio-grid-border,#dce4ec);text-align:left;white-space:nowrap;font-size:12px; }
 .booking-grid td { padding:9px 10px;border-bottom:1px solid var(--studio-grid-border,#dce4ec);vertical-align:middle; }
 .booking-grid tr[aria-selected="true"] { background:color-mix(in srgb,var(--studio-card-bg,#fff) 90%,#b88635); }
-.booking-grid tr[aria-selected="true"] > td:first-child { border-left:3px solid #b88635; }
+
 .booking-grid td:first-child { min-width:210px; }
 .booking-grid td > input:not([type="checkbox"]) { width:100%;box-sizing:border-box;border-color:transparent;background:transparent;padding:4px 0; }
 .booking-grid input { font:inherit; }
@@ -160,7 +160,7 @@
 .catalog-page .catalog-product-workspace .pos-grid th{position:sticky;top:0;background:var(--catalog-header-surface,#f0f4f7)}
 .catalog-page .catalog-product-workspace .pos-grid td{padding:5px 8px}
 .catalog-page .catalog-product-workspace .pos-grid th{padding:7px 8px}
-.catalog-page .catalog-product-workspace .pos-grid tr[aria-selected="true"]{background:color-mix(in srgb,var(--studio-card-bg,#fff) 90%,var(--theme-warning,#b88635));box-shadow:inset 3px 0 var(--theme-warning,#b88635)}
+.catalog-page .catalog-product-workspace .pos-grid tr[aria-selected="true"]{background:color-mix(in srgb,var(--studio-card-bg,#fff) 90%,var(--theme-warning,#b88635))}
 .catalog-page .catalog-product-editor-heading{display:grid;gap:3px;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--studio-grid-border,#dce4ec)}
 .catalog-page .catalog-product-editor-heading strong{font-size:18px}
 .catalog-page .catalog-product-editor-heading small{font-size:11px;color:var(--theme-muted,#667383)}
@@ -173,7 +173,7 @@
 .catalog-page .booking-hours-location h3{margin:0 0 9px;font-size:14px}
 .catalog-page .booking-hour-choice{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;width:100%;padding:10px;border:0;border-bottom:1px solid var(--studio-grid-border,#dce4ec);background:transparent;text-align:left;cursor:pointer}
 .catalog-page .booking-hour-choice small{grid-column:2;font-size:11px;color:var(--theme-muted,#667383)}
-.catalog-page .booking-hour-choice[aria-pressed="true"]{background:#faf3e8;box-shadow:inset 3px 0 #b88635}
+.catalog-page .booking-hour-choice[aria-pressed="true"]{background:#faf3e8}
 .catalog-page .booking-hour-detail-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .catalog-page .booking-hour-detail-form label{display:grid;gap:5px;font-size:12px}
 .catalog-page .booking-hour-detail-form input,.catalog-page .booking-hour-detail-form select{width:100%;min-width:0;box-sizing:border-box;padding:8px;border:1px solid var(--studio-control-border,#cbd5df);border-radius:6px}

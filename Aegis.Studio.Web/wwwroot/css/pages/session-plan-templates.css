@@ -7,7 +7,7 @@
 .spt-page :is(input,select,button){font:inherit;box-sizing:border-box;border:1px solid var(--studio-control-border);border-radius:5px;background:var(--studio-card-surface);color:var(--theme-text);padding:8px;max-width:100%}
 .spt-page button{cursor:pointer;padding:8px 13px;white-space:nowrap}.spt-page button.primary{background:var(--studio-page-brown,#946033);color:#fff}.spt-page button:disabled{opacity:.5;cursor:default}
 .spt-page label{display:flex;flex-direction:column;gap:5px;font-weight:600}.spt-page label.spt-check{flex-direction:row;align-items:center;font-weight:400}.spt-check input{width:auto}
-.spt-editing-context{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--studio-grid-border);border-left:4px solid var(--studio-page-brown,#946033);border-radius:6px;background:var(--studio-card-surface);box-shadow:0 3px 10px #0001}
+.spt-editing-context{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--studio-grid-border);border-radius:6px;background:var(--theme-surface-2,var(--studio-card-surface));box-shadow:0 3px 10px #0001}
 .spt-editing-context span{color:var(--theme-muted);font-size:12px}
 .spt-page details>summary{cursor:pointer;font-weight:700;padding:4px}
 .spt-page footer.spt-actions{justify-content:flex-end}

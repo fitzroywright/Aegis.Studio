@@ -16,7 +16,7 @@ test('planning preserves work-order start dates and activity-only due dates and 
  f.orders[0].tasks=[{id:'sparse',title:'Sparse task',area:'Printing',status:'InProgress',scheduledAtUtc:'2026-10-19T09:00:00'}];
  f.activities=[{id:'sparse',dueAtUtc:'2026-10-21T12:00:00',blockedReason:'Awaiting source approval'}];
  await load(w);
- const chip=w.document.querySelector('.pp-track [data-pp-task="sparse"]');assert.ok(chip);assert.match(chip.textContent,/Planned/);assert.match(chip.textContent,/Awaiting source approval/);assert.equal(w.document.querySelectorAll('.pp-backlog [data-pp-task="sparse"]').length,0);
+ const chip=w.document.querySelector('.pp-track [data-pp-task="sparse"]');assert.equal(chip.querySelector('.pp-task-blocked').textContent,'Blocked');assert.ok(chip);assert.match(chip.textContent,/Planned/);assert.match(chip.textContent,/Awaiting source approval/);assert.equal(w.document.querySelectorAll('.pp-backlog [data-pp-task="sparse"]').length,0);
 });
 
 

@@ -101,11 +101,11 @@
 .studio-work-dialog.fd-prepare-booking[data-dialog-size=form]{--studio-dialog-width:690px}
 .fd-prepare-booking>.studio-dialog-heading{background:color-mix(in srgb,var(--theme-info,#2c649b) 17%,var(--theme-surface,#fff))}
 .fd-prepare-booking>.studio-dialog-body{background:var(--theme-surface-2,#f3f6fa)}
-.fd-prepare-booking-intro{color:var(--theme-muted,#526579);padding:8px 10px;border-inline-start:3px solid var(--theme-info,#2c649b);border-radius:4px;background:var(--theme-info-surface,color-mix(in srgb,#2c649b 7%,var(--theme-surface,#fff)))}
+.fd-prepare-booking-intro{color:var(--theme-muted,#526579);padding:8px 10px;border:1px solid var(--theme-border,#dce3eb);border-radius:4px;background:var(--theme-info-surface,color-mix(in srgb,#2c649b 7%,var(--theme-surface,#fff)))}
 .fd-prepare-booking-section[data-booking-section=details]{--booking-section-accent:var(--theme-info,#2c649b)}
 .fd-prepare-booking-section[data-booking-section=customer]{--booking-section-accent:var(--theme-teal,#24776b)}
 .fd-prepare-booking-section[data-booking-section=pricing]{--booking-section-accent:var(--theme-warning,#a36b22)}
-.fd-prepare-booking-section{display:grid;gap:8px;min-width:0;margin:0;padding:8px 10px 10px;border:1px solid color-mix(in srgb,var(--booking-section-accent) 30%,var(--theme-border,#dce3eb));border-inline-start:3px solid var(--booking-section-accent);border-radius:6px;background:color-mix(in srgb,var(--booking-section-accent) 7%,var(--theme-surface,#fff))}
+.fd-prepare-booking-section{display:grid;gap:8px;min-width:0;margin:0;padding:8px 10px 10px;border:1px solid color-mix(in srgb,var(--booking-section-accent) 30%,var(--theme-border,#dce3eb));border-radius:6px;background:color-mix(in srgb,var(--booking-section-accent) 7%,var(--theme-surface,#fff))}
 .fd-prepare-booking-section legend{padding:4px 9px;border-radius:5px;background:color-mix(in srgb,var(--booking-section-accent) 17%,var(--theme-surface,#fff));color:var(--theme-text,#233e57);font-weight:750}
 .fd-prepare-booking-contact{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .fd-prepare-booking-template{display:grid;gap:8px;min-width:0}
