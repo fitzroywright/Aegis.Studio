@@ -58,3 +58,17 @@ test('booking calendar groups pins, shows overflow and details, filters, and ope
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(find('[data-cal-month]').textContent,initial);
 });
+
+test('calendar pins use the same thin border on every edge', t => {
+    const dom = new JSDOM('<style></style>');
+    t.after(()=>dom.window.close());
+    const style = dom.window.document.querySelector('style');
+    style.textContent = readFileSync(resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/css/pages/booking-calendar.css'),'utf8');
+    const rules = [...style.sheet.cssRules];
+    const shared = rules.find(rule=>rule.selectorText==='.booking-cal-pin, .booking-cal-pill' && rule.style.getPropertyValue('border'));
+    assert.match(shared.style.getPropertyValue('border'),/^1px solid/);
+    const pin = rules.find(rule=>rule.selectorText==='.booking-cal-pin');
+    assert.ok(pin);
+    assert.equal(pin.style.getPropertyValue('border-inline-start'),'');
+    assert.equal(pin.style.getPropertyValue('border-left'),'');
+});
