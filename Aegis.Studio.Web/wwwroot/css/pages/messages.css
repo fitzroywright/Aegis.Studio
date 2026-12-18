@@ -142,7 +142,7 @@
   text-align:left;
   cursor:pointer;
 }
-.studio-inbox-message-row.selected {background:var(--inbox-info-surface);box-shadow:inset 3px 0 var(--inbox-info)}
+.studio-inbox-message-row.selected {background:var(--inbox-info-surface)}
 .studio-inbox-message-initials {
   display:grid;
   place-items:center;
