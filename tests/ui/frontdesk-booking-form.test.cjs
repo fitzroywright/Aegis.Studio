@@ -38,6 +38,7 @@ for(const workspaceId of ['workspace','unassigned']) test(`pending booking form 
  const form=w.document.querySelector('dialog form');
  assert.ok(form);
  assert.deepEqual([...form.querySelectorAll('legend')].map(legend=>legend.textContent),['Booking details','Customer','Services, products and deposit']);
+ assert.deepEqual([...form.querySelectorAll('[data-booking-section]')].map(section=>section.dataset.bookingSection),['details','customer','pricing']);
  assert.equal(form.querySelector('.fd-prepare-booking-notes').open,false);
  const services=form.querySelector('[data-template-services]');
  assert.equal(services.querySelectorAll('[data-service]:checked').length,0);
