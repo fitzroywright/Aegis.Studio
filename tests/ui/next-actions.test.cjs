@@ -6,7 +6,7 @@ function setup(t){
  w.esc=value=>String(value??'');
  w.eval(read('studio-email-body.js'));
  w.eval(read('studio-dialog.js'));
- w.studioDialog=(title,html,{size}={})=>{const dialog=w.document.createElement('dialog');dialog.innerHTML='<h2>'+title+'</h2>'+html;if(size)dialog.dataset.dialogSize=size;dialog.close=()=>{dialog.dispatchEvent(new w.Event('close'));dialog.remove();};w.document.body.append(dialog);return dialog;};
+ w.studioDialog=(title,html,{size}={})=>{const dialog=w.document.createElement('dialog');dialog.open=true;dialog.innerHTML='<h2>'+title+'</h2>'+html;if(size)dialog.dataset.dialogSize=size;dialog.close=()=>{dialog.dispatchEvent(new w.Event('close'));dialog.remove();};w.document.body.append(dialog);return dialog;};
  w.studioNavigate=async(...args)=>actions.push(args);w.json=async(url,options)=>{calls.push({url,options});if(url.startsWith('/api/work/next-actions'))return options?current:[current];if(url.startsWith('/api/studio-employees'))return[{userName:'lisa',displayName:'Lisa'}];throw Error(url);};w.eval(read('studio-next-actions.js'));
  return {w,calls,actions,host:w.document.querySelector('main'),set:value=>current=value};
 }
@@ -17,8 +17,8 @@ test('due labels use Jamaica time, preserve missing dates and identify overdue w
  assert.equal(w.StudioNextActions.due(row({dueAtUtc:'2026-10-30T15:00:00Z'}),now).overdue,true);
 });
 test('next action shows escaped reason, responsibility, due date and following step',t=>{
- const {w,host}=setup(t);w.StudioNextActions.mount(host,row({waitingReason:'Waiting for <client>',action:{title:'Reply <script>',reason:'<img src=x>',route:'reply',after:'Prepare quote'}}));
- assert.match(host.textContent,/Next required action.*Reply <script>.*<img src=x>.*Responsible: lisa.*No due date.*Waiting for <client>.*Prepare quote/s);
+ const {w,host}=setup(t);w.StudioNextActions.mount(host,row({waitingReason:'Waiting for <client>',action:{title:'Assign <script>',reason:'<img src=x>',route:'association',after:'Prepare quote'}}));
+ assert.match(host.textContent,/Next required action.*Assign <script>.*<img src=x>.*Responsible: lisa.*No due date.*Waiting for <client>.*Prepare quote/s);
  assert.equal(host.querySelector('script,img'),null);assert.ok(host.querySelector('[data-next-edit]'));
  w.StudioNextActions.mount(host,row({canManage:false}));assert.equal(host.querySelector('[data-next-edit]'),null);
 });
@@ -44,10 +44,11 @@ test('an assignment conflict preserves the entered details and enables retry',as
  const dialog=await w.StudioNextActions.edit(row()),form=dialog.querySelector('form');form.elements.waiting.value='Keep my draft';await form.onsubmit({preventDefault(){}});
  assert.equal(form.elements.waiting.value,'Keep my draft');assert.match(form.textContent,/This action changed/);assert.equal(form.querySelector('button').disabled,false);
 });
-test('enquiry popup keeps a failed reply draft and focuses its existing composer',async t=>{
- const {w,set}=setup(t);set(row({kind:'enquiry',entityId:'c',jobId:null,action:{key:'reply',route:'reply',title:'Reply to enquiry',reason:'New message'}}));
- const api=w.json;w.json=async(url,options)=>{if(url==='/api/conversations/c')return {id:'c',subject:'Graduation',contactName:'School',contactAddress:'school@example.com',channel:'Email',messages:[{author:'School',visibility:'External',body:'Pricing? [Event details](https://example.test/event?code=1)',createdAt:'2026-10-30T14:00:00Z'}]};if(url.endsWith('/sending-identities'))return{identities:[{type:'Workspace',label:'Graduations'}]};if(url.endsWith('/messages')&&options)throw Error('Delivery failed');return api(url,options);};
+test('unassigned enquiry can reply independently of Next Required Action and retains a failed draft',async t=>{
+ const {w,set,calls}=setup(t);set(row({kind:'enquiry',entityId:'c',jobId:null,clientId:null,action:{key:'match-client',route:'association',title:'Assign a client',reason:'No client'}}));
+ const api=w.json;w.json=async(url,options)=>{if(url==='/api/conversations/c')return {id:'c',subject:'Graduation',contactName:'School',contactAddress:'school@example.com',channel:'Email',messages:[{author:'School',visibility:'External',body:'Pricing? [Event details](https://example.test/event?code=1)',createdAt:'2026-10-30T14:00:00Z'}]};if(url.endsWith('/sending-identities'))return {canReply:true,canAttach:true,identities:[{type:'Workspace',label:'Graduations'}]};if(url.endsWith('/messages')&&options)throw Error('Delivery failed');return api(url,options);};
  const dialog=await w.StudioNextActions.openEnquiry('c',{focusReply:true});
+ assert.equal(calls.some(c=>c.url.startsWith('/api/work/next-actions')),false);
  assert.equal(dialog.dataset.dialogSize,'form');
  assert.equal(dialog.querySelector('h2').textContent,'Reply to client');
  assert.ok([...dialog.querySelectorAll('.studio-enquiry-disclosure')].every(section=>!section.open));
@@ -55,6 +56,25 @@ test('enquiry popup keeps a failed reply draft and focuses its existing composer
  const link=dialog.querySelector('.studio-enquiry-history a');assert.equal(link.textContent,'Event details');assert.equal(link.getAttribute('href'),'https://example.test/event?code=1');
  const form=dialog.querySelector('.studio-enquiry-reply');form.elements.body.value='Your reply draft';await form.onsubmit({preventDefault(){}});assert.equal(form.elements.body.value,'Your reply draft');assert.match(form.textContent,/Delivery failed/);
  assert.equal(w.document.querySelectorAll('dialog').length,1);
+});
+test('conversation reply permission is independent of a missing workflow action and remains fail closed',async t=>{
+ const {w,calls}=setup(t);let canReply=true;
+ const api=w.json;
+ w.json=async(url,options)=>{
+  if(url==='/api/conversations/c')return {id:'c',subject:'Closed enquiry',channel:'Email',isClosed:true,messages:[]};
+  if(url.endsWith('/sending-identities'))return {canReply,canAttach:false,identities:[{type:'Workspace',label:'Studio'}]};
+  if(url.startsWith('/api/work/next-actions'))throw Error('Workflow unavailable');
+  return api(url,options);
+ };
+ const allowed=await w.StudioNextActions.openEnquiry('c',{focusReply:true});
+ assert.ok(allowed.querySelector('textarea'));
+ assert.equal(allowed.querySelector('[name=files]'),null);
+ allowed.close();
+ canReply=false;
+ const denied=await w.StudioNextActions.openEnquiry('c',{focusReply:true});
+ assert.equal(denied.querySelector('textarea'),null);
+ assert.match(denied.textContent,/do not have permission/);
+ assert.equal(calls.some(c=>c.url.startsWith('/api/work/next-actions')),false);
 });
 test('Open Conversation keeps footer actions and opens Association History in the Client association dialog',async t=>{
  const {w,set}=setup(t);
@@ -67,7 +87,7 @@ test('Open Conversation keeps footer actions and opens Association History in th
     {author:'School',visibility:'External',body:'Can we book June?',createdAt:'2026-10-30T14:00:00Z'},
     {author:'Lisa',visibility:'Internal',body:'Check photographer availability',createdAt:'2026-10-30T15:00:00Z'}
    ]};
-  if(url.endsWith('/sending-identities'))return {identities:[{type:'Workspace',label:'Graduations'}]};
+  if(url.endsWith('/sending-identities'))return {canReply:true,canAttach:true,identities:[{type:'Workspace',label:'Graduations'}]};
   if(url.endsWith('/association'))return {clientId:null,clientName:null,reference:'G-100',canEdit:true,canCreateJob:true,
    history:[{action:'Assigned client',actor:'Lisa',at:'2026-10-30T15:00:00Z',previous:'Unassigned',next:'School'}]};
   return api(url,options);
@@ -100,7 +120,7 @@ test('conversation split Send preserves the selected mode and keeps note attachm
  const api=w.json,writes=[],uploads=[];
  w.json=async(url,options)=>{
   if(url==='/api/conversations/c')return {subject:'Graduation',channel:'Email',messages:[]};
-  if(url.endsWith('/sending-identities'))return {defaultIdentity:'Workspace',identities:[{type:'Workspace',label:'Graduations'}]};
+  if(url.endsWith('/sending-identities'))return {defaultIdentity:'Workspace',canReply:true,canAttach:true,identities:[{type:'Workspace',label:'Graduations'}]};
   if(url.includes('/attachments?')){uploads.push(url);return {};}
   if(url.endsWith('/messages')){
    writes.push(JSON.parse(options.body));
