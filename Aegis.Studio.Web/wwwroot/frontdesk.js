@@ -1319,7 +1319,7 @@ async function openPendingBookingForm(enquiry,client){
     const sources=frontDeskSources.map(source=>`<option ${source==='Staff Entry'?'selected':''}>${esc(source)}</option>`).join('');
     const dialog=frontDeskDialog(enquiry?'Prepare Booking':'New Booking',`
         <p class="fd-prepare-booking-intro">Create a pending job for Front Desk to review and confirm.</p>
-        <fieldset class="fd-prepare-booking-section">
+        <fieldset class="fd-prepare-booking-section" data-booking-section="details">
             <legend>Booking details</legend>
             <div class="studio-dialog-pair">
                 <label>Session title<input name="title" required maxlength="200" value="${esc(enquiry?.subject||'')}"></label>
@@ -1330,7 +1330,7 @@ async function openPendingBookingForm(enquiry,client){
                 ${enquiry?'':`<label>Source<select name="source">${sources}</select></label>`}
             </div>
         </fieldset>
-        <fieldset class="fd-prepare-booking-section">
+        <fieldset class="fd-prepare-booking-section" data-booking-section="customer">
             <legend>Customer</legend>
             <div class="fd-prepare-booking-contact">
                 <label>Client name<input name="client" required maxlength="200" value="${esc(enquiry?.contactName||client?.displayName||'')}"></label>
@@ -1338,7 +1338,7 @@ async function openPendingBookingForm(enquiry,client){
                 <label>Phone (international format)<input name="phone" type="tel" maxlength="80" value="${esc(client?.phone||'')}"></label>
             </div>
         </fieldset>
-        <fieldset class="fd-prepare-booking-section">
+        <fieldset class="fd-prepare-booking-section" data-booking-section="pricing">
             <legend>Services, products and deposit</legend>
             <div class="studio-dialog-pair">
                 <label>Job template<select name="jobTemplate"><option value="">Custom Job</option>${jobTemplates.map(t=>`<option value="${t.id}">${esc(t.definition.name)}</option>`).join('')}</select></label>
