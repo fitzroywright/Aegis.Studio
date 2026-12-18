@@ -951,8 +951,7 @@ function bindFrontDeskSelection(entry){
   const blocker=frontDeskDetails.get(String(entry.jobId))?.view?.bookingConfirmationBlocker;
   const displayedNext=frontDeskRepeatsDepositBlocker(next,blocker)?{...next,action:{...next.action,reason:blocker}}:next;
   const actionKey=next?.action?.key;
-  const hasDirectAction=(actionKey==='confirm-booking'&&host.querySelector('[data-fd-confirm]'))
-   ||(entry.kind==='enquiry'&&actionKey==='reply'&&next.canManage);
+  const hasDirectAction=actionKey==='confirm-booking'&&host.querySelector('[data-fd-confirm]');
   StudioNextActions.mount(nextHost,displayedNext,{
    compact:true,showAction:!hasDirectAction,showResponsibility:false,showDue:false,editHost:host.querySelector('[data-fd-due-edit]')
   });
