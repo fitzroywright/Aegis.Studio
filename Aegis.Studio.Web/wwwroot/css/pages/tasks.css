@@ -51,7 +51,7 @@
 .st-tasks-page .st-task-table th:nth-child(6){width:14%}
 .st-tasks-page .st-task-table td:first-child strong,.st-tasks-page .st-task-table td:first-child small,.st-tasks-page .st-task-table td:nth-child(2) strong,.st-tasks-page .st-task-table td:nth-child(2) small{display:block}
 .st-tasks-page .st-task-table td small{margin-top:3px;color:var(--theme-panel-muted,#707c89);font-size:11px}
-.st-tasks-page .st-task-row:hover,.st-tasks-page .st-task-row:focus-visible{background:var(--theme-surface-alt,#edf3f8);box-shadow:inset 3px 0 var(--theme-accent,#d97722)}
+.st-tasks-page .st-task-row:hover,.st-tasks-page .st-task-row:focus-visible{background:var(--theme-surface-alt,#edf3f8)}
 .st-tasks-page .st-task-count{flex:0 0 auto}
 
 
