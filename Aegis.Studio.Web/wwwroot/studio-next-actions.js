@@ -55,6 +55,7 @@
    const conversation=await json('/api/conversations/'+row.conversationId),dialog=studioDialog('Client association','<div data-association-host></div>');
    await StudioInquiryAssociation.mount(dialog.querySelector('[data-association-host]'),row.conversationId,conversation,async()=>{dialog.close();changed();});return dialog;
   }
+  if(a.route==='requirements')return chooseEnquiryProgress(row);
   if(a.route==='quotes'){
    if(!row.clientId)throw Error('Assign a client before preparing a quotation.');
    const dialog=await showClientQuotes(row.clientId);dialog?.addEventListener('close',()=>changed(),{once:true});return dialog;
@@ -70,6 +71,30 @@
   if(a.route==='task')return StudioJobGraph.launchTask(row.jobId,a.taskId,trigger);
   const dialog=await StudioWorkflow.open(row.jobId,a.selector||null);
   dialog?.addEventListener('close',()=>changed(),{once:true});return dialog;
+ }
+ async function chooseEnquiryProgress(row){
+  if(!row.canManage)throw Error('You do not have permission to progress this enquiry.');
+  if(!row.clientId)throw Error('Assign a client before progressing this enquiry.');
+  const dialog=studioDialog('Confirm requirements',`<p>Confirm the customer’s requirements, then choose how to proceed.</p>
+   <div class="studio-dialog-tools"><button type="button" class="action" data-next-quotation>Prepare Quotation</button>
+    <button type="button" class="primary" data-next-booking>Prepare Booking</button></div>
+   <p role="alert"></p>`,{size:'small'});
+  const buttons=[...dialog.querySelectorAll('[data-next-quotation],[data-next-booking]')];
+  const proceed=async (booking)=>{
+   buttons.forEach(button=>button.disabled=true);
+   try{
+    const current=await get('enquiry',row.entityId);
+    if(!current||current.action.key!==row.action.key||!current.clientId)throw Error('This enquiry has changed. Reopen it to see its current action.');
+    if(!current.canManage)throw Error('You do not have permission to progress this enquiry.');
+    if(document.body.dataset.studioView!=='frontdesk')await root.studioNavigate('frontdesk');
+    if(booking)await openEnquiryBooking(current.conversationId,current.clientId);
+    else await showClientQuotes(current.clientId);
+    dialog.close();changed();
+   }catch(error){dialog.querySelector('[role=alert]').textContent=error.message||String(error);buttons.forEach(button=>button.disabled=false);}
+  };
+  dialog.querySelector('[data-next-quotation]').onclick=()=>proceed(false);
+  dialog.querySelector('[data-next-booking]').onclick=()=>proceed(true);
+  return dialog;
  }
  async function edit(row){
   const people=await json('/api/studio-employees?assignable=true&limit=100');
