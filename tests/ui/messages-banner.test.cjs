@@ -8,6 +8,7 @@ async function environment(t,config={}){
   if(url==='/api/messages/attention'){if(config.attentionError)throw new Error('DatabaseHost=private');return config.attention||{items:[],hasMore:false};}
   if(url==='/api/conversations/conversation')return {subject:'Portrait booking',channel:'Email',workspaceId:'workspace',contactName:'Client',contactAddress:'client@example.invalid',messages:[]};
   if(url.endsWith('/sending-identities'))return {defaultIdentity:'Workspace',identities:config.identities||[]};
+  if(url==='/api/messages/inbox/workspaces')return config.workspaces||[];
   if(url.startsWith('/api/messages/inbox'))return {items:[{thread,message}],total:1};
   if(url==='/api/messages/threads')return [thread];if(url==='/api/messages/threads/thread')return [message];
   if(url==='/api/messages/identity')return {displayName:'Studio'};return [];
@@ -103,5 +104,22 @@ test('View All resets stale filters and shows personal messages across jobs',asy
  for(const key of ['workspace','unassigned']){
   selector.value=key;selector.dispatchEvent(new w.Event('change'));
   assert.ok(latest().includes('mailbox='+key));
+ }
+});
+
+test('individual workspace filters preserve the four categories and unread selection',async t=>{
+ const {w,calls}=await environment(t,{workspaces:[{id:'a',name:'Events & Portraits',unread:3},{id:'b',name:'Schools',unread:0}]});
+ const selector=w.document.querySelector('#studioInboxMailbox');
+ assert.deepEqual(Array.from(selector.options,o=>o.value),['all','mine','workspace','unassigned','workspace:a','workspace:b']);
+ assert.deepEqual(Array.from(selector.querySelectorAll('optgroup option'),o=>o.textContent),['Events & Portraits (3)','Schools (0)']);
+ w.document.querySelector('#studioInboxReadFilter [value="unread"]').click();
+ for(const key of ['workspace:b','workspace:a','workspace']){
+  selector.value=key;
+  selector.dispatchEvent(new w.Event('change'));
+  const request=calls.filter(c=>c.url.includes('/inbox?')&&c.url.includes('limit=100')).at(-1);
+  const params=new URL(request.url,'https://studio.test').searchParams;
+  assert.equal(params.get('mailbox'),key);
+  assert.equal(params.get('unreadOnly'),'true');
+  assert.equal(params.get('offset'),'0');
  }
 });

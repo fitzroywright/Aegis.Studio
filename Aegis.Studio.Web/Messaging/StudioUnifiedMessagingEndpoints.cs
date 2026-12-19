@@ -14,6 +14,7 @@ namespace Aegis.Studio.Web.Messaging;
 public sealed record StudioInboxThread(Guid Id, string ScopeType, Guid? ScopeId, string Title, string Kind);
 public sealed record StudioInboxRow(StudioInboxThread Thread, StudioInAppMessage Message, bool IsUnread=false, string? FirstReader=null, DateTimeOffset? FirstReadAtUtc=null, bool IsSystemMessage=false);
 public sealed record StudioSharedReadReceipt(string ReaderUserName, DateTimeOffset ReadAtUtc);
+public sealed record InboxWorkspace(Guid Id,string Name,long Unread);
 public sealed record StudioInboxPage(IReadOnlyList<StudioInboxRow> Items, long Total, int Offset, int Limit);
 public sealed record StudioMessageAttentionItem(Guid ConversationId, string Kind, string Title, string Recipient,
     string Summary, string NextStep, bool RequiresSupport);
@@ -90,11 +91,44 @@ public sealed class StudioUnifiedInbox(StudioDatabase database, WorkspaceAccessS
         return new(rows.Take(50).ToArray(), rows.Count > 50);
     }
 
+    private Guid[] VisibleWorkspaces(ClaimsPrincipal user) =>
+        workspaceAccess.GetAccessibleWorkspaceIds(user).Where(id=>workspaceAccess.HasPermission(user,id,"View")).ToArray();
+
+    public IReadOnlyList<InboxWorkspace> ListWorkspaceFilters(ClaimsPrincipal user)
+    {
+        using var c=database.OpenConnection();
+        using var q=new NpgsqlCommand("""
+            with unread as (
+                select t.scope_id as workspace_id
+                from studio_message_threads t join studio_inapp_messages m on m.thread_id=t.id
+                left join studio_message_reads r on r.thread_id=t.id and lower(r.user_name)=lower($1)
+                where t.scope_type='Workspace' and t.scope_id=any($2)
+                  and lower(m.sender_user_name)<>lower($1)
+                  and m.created_at_utc>coalesce(r.last_read_at_utc,'epoch'::timestamptz)
+                union all
+                select c.workspace_id
+                from studio_conversations c join studio_messages m on m.conversation_id=c.id
+                left join studio_shared_message_reads r on r.message_id=m.id
+                where c.job_id is null and c.workspace_id=any($2)
+                  and m.external_message_id is not null and r.message_id is null
+            )
+            select w.id,w.name,count(u.workspace_id)
+            from studio_workspaces w left join unread u on u.workspace_id=w.id
+            where w.id=any($2) and w.id<>$3 and w.is_enabled
+            group by w.id,w.name order by lower(w.name),w.id
+            """,c);
+        Add(q,CurrentUser(user),VisibleWorkspaces(user),Workflow.WorkflowRules.UnassignedWorkspaceId);
+        using var reader=q.ExecuteReader();
+        List<InboxWorkspace> rows=[];
+        while(reader.Read())rows.Add(new(reader.GetGuid(0),reader.GetString(1),reader.GetInt64(2)));
+        return rows;
+    }
+
     public StudioInboxPage Get(ClaimsPrincipal user, int offset, int limit, string? query, Guid? jobId, bool unreadOnly=false, string? mailbox=null)
     {
         offset=Math.Max(0,offset);limit=Math.Clamp(limit,1,200);
         string current=CurrentUser(user);
-        Guid[] workspaces=workspaceAccess.GetAccessibleWorkspaceIds(user).Where(id=>workspaceAccess.HasPermission(user,id,"View")).ToArray();
+        Guid[] workspaces=VisibleWorkspaces(user);
         var permissions=jobAccess.GetPermissionMap(user);
         Guid[] jobs=permissions.Where(p=>p.Value.ViewJob).Select(p=>p.Key).ToArray();
         Guid[] conversations=permissions.Where(p=>p.Value.ViewConversation).Select(p=>p.Key).ToArray();
@@ -137,7 +171,7 @@ public sealed class StudioUnifiedInbox(StudioDatabase database, WorkspaceAccessS
                     when 'mine' then scope_type='Direct' and lower(sender_user_name)<>lower($1)
                     when 'workspace' then scope_type='Workspace' and scope_id<>$11
                     when 'unassigned' then scope_type='Workspace' and scope_id=$11
-                    else false
+                    else scope_type='Workspace' and scope_id<>$11 and $10=('workspace:'||scope_id::text)
                   end
             order by i.created_at_utc desc,i.id desc limit $7 offset $8
             """,c);
@@ -194,6 +228,7 @@ public static class StudioUnifiedMessagingEndpoints
         group.MapGet("/address-book",(ClaimsPrincipal user,StudioAddressBook book)=>Results.Ok(book.GetAll(user)));
         group.MapPost("/contacts",(CreateMessagingContact request,ClaimsPrincipal user,StudioAddressBook book)=>Execute(()=>Results.Ok(book.Get(book.GetOrCreateExternal(request.DisplayName,request.EmailAddress).Id,user))));
         group.MapGet("/identity",(ClaimsPrincipal user,StudioAddressBook book)=>Results.Ok(book.GetAll(user).FirstOrDefault(e=>string.Equals(e.UserName,CurrentUser(user),StringComparison.OrdinalIgnoreCase))));
+        group.MapGet("/inbox/workspaces",(ClaimsPrincipal user,StudioUnifiedInbox inbox)=>Results.Ok(inbox.ListWorkspaceFilters(user)));
         group.MapGet("/inbox",(int? offset,int? limit,string? query,Guid? jobId,bool? unreadOnly,string? mailbox,ClaimsPrincipal user,StudioUnifiedInbox inbox)=>Results.Ok(inbox.Get(user,offset??0,limit??100,query,jobId,unreadOnly??false,mailbox)));
         group.MapGet("/email/{id:guid}/classification",(Guid id,ClaimsPrincipal user,StudioSystemMessages messages)=>
             Execute(()=>Results.Ok(messages.GetSettings(id,user))));
