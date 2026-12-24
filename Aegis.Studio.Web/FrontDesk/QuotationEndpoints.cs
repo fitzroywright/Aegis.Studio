@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Messaging.WhatsApp;
 using System.Security.Claims;
 using Aegis.Studio.Web.Crm;
 using Aegis.Studio.Web.Finance;
@@ -38,13 +39,13 @@ public static class QuotationEndpoints
             Edit(db, user, id, request, false));
         group.MapPost("/{id:guid}/revise", (Guid id, QuotationEdit request, ClaimsPrincipal user, StudioDatabase db) =>
             Edit(db, user, id, request, true));
-        group.MapGet("/{id:guid}", (Guid id, ClaimsPrincipal user, StudioDatabase db) => PricingEndpoints.Run(() =>
+        group.MapGet("/{id:guid}", (Guid id, ClaimsPrincipal user, StudioDatabase db, StudioWhatsAppSettings whatsapp) => PricingEndpoints.Run(() =>
         {
             var store = new StudioQuoteStore(db);
             var quote = store.GetCommercial(id);
             var access = Scope(db, user, quote.Content);
             return Results.Ok(new { Quote = quote, Revisions = store.ListCommercial(access.Workspaces, series: quote.SeriesId),
-                Communications = store.Communications(id) });
+                Communications = store.Communications(id), canWhatsApp = whatsapp.RealEnabled });
         }));
         group.MapGet("/{id:guid}/pdf", (Guid id, ClaimsPrincipal user, StudioDatabase db, IWebHostEnvironment env) =>
             PricingEndpoints.Run(() =>
@@ -53,6 +54,23 @@ public static class QuotationEndpoints
                 Scope(db, user, quote.Content);
                 return Pdf(quote, env);
             }));
+        group.MapPost("/{id:guid}/whatsapp", (Guid id, StudioWhatsAppConversations.WorkflowRequest request,
+            ClaimsPrincipal user, StudioDatabase db, IWebHostEnvironment env, StudioWhatsAppConversations whatsapp,
+            CancellationToken token) => StudioWhatsAppConversations.ExecuteWorkflow(async () =>
+        {
+            Demand(db, user, SendQuotes);
+            var quote = new StudioQuoteStore(db).GetCommercial(id);
+            Scope(db, user, quote.Content);
+            if (!quote.Current || request.EditVersion != quote.EditVersion ||
+                quote.Status is not (QuotationStatus.Issued or QuotationStatus.AwaitingAcceptance) ||
+                quote.Content.ExpiresAt <= DateTimeOffset.UtcNow)
+                throw new ArgumentException("Select the current issued quotation before sending it.");
+            string subject = $"Quotation {quote.Reference}";
+            Guid messageId = await whatsapp.QueueWorkflowAsync(new(request.RequestId, quote.Content.ClientId, quote.Content.WorkspaceId,
+                null, "Quotation", subject, $"Hello {quote.Customer.Name}, your {subject} is attached.",
+                QuotationPdf.Render(quote, env.WebRootPath), $"{quote.Reference}-R{quote.Revision}.pdf", QuotationId: quote.Id), user, token);
+            return Results.Ok(new { messageId, status = "Queued" });
+        }));
         group.MapPost("/{id:guid}/approve", (Guid id, QuotationDecision decision, ClaimsPrincipal user, StudioDatabase db) =>
             PricingEndpoints.Run(() =>
             {

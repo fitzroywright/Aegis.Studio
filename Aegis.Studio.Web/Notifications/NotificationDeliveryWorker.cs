@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Messaging.WhatsApp;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Profiles;
 using Common.Messaging;
@@ -20,6 +21,7 @@ public sealed class NotificationDeliveryWorker : BackgroundService, IAsyncDispos
     private readonly HttpClient[] ownedHttpClients;
     private readonly StudioOperationsFlowPublisher operationsFlows;
     private readonly ILogger<NotificationDeliveryWorker> logger;
+    private readonly IConfiguration configuration;
 
     public NotificationDeliveryWorker(
         StudioDatabase database,
@@ -29,6 +31,7 @@ public sealed class NotificationDeliveryWorker : BackgroundService, IAsyncDispos
         ILogger<NotificationDeliveryWorker> logger, IEnumerable<IExternalMessageChannel> configuredChannels)
     {
         this.database = database;
+        this.configuration = configuration;
         this.operationsFlows = operationsFlows;
         this.logger = logger;
         this.recipientDirectory = new StudioMessageRecipientDirectory(profiles);
@@ -234,6 +237,24 @@ public sealed class NotificationDeliveryWorker : BackgroundService, IAsyncDispos
             return;
         }
 
+        if (channel == MessageChannel.WhatsApp && externalChannels.OfType<StudioWhatsAppChannel>().FirstOrDefault() is { } whatsapp)
+        {
+            try
+            {
+                if (!whatsapp.QueueStaff(item.Id, item.UserName, item.Destination, item.Subject, item.Body, configuration))
+                    Update(item.Id, "Cancelled", "WhatsApp staff preference or recipient no longer permits this notification.", false, false);
+            }
+            catch (WhatsAppDispatchException error)
+            {
+                Update(item.Id, "WaitingForConfiguration", error.Message, false, false);
+            }
+            catch (ArgumentException error)
+            {
+                Update(item.Id, "Failed", error.Message, false, false);
+            }
+            return;
+        }
+
         IReadOnlyList<MessageRecipient> resolved = await this.recipientDirectory.ResolveAsync([item.UserName], cancellationToken);
         MessageRecipient? recipient = resolved.FirstOrDefault();
         // Quotes use an explicitly selected persisted client and the destination captured at send time.
@@ -328,6 +349,20 @@ public sealed class NotificationDeliveryWorker : BackgroundService, IAsyncDispos
                 detail: status == "ProviderAccepted" ? "ProviderAccepted" : "DeadLetter",
                 failed: status == "Failed");
         }
+        reader.Close();
+        using var whatsapp = new NpgsqlCommand("""
+            update studio_notifications n set
+              status=case when e.status='Sent' then 'ProviderAccepted' when e.status in ('Delivered','Read') then 'Delivered'
+                          when e.status='Attention' then 'Failed' else e.status end,
+              attempts=greatest(n.attempts,e.attempts),
+              last_error=e.last_error,
+              delivered_at_utc=case when e.status in ('Delivered','Read') then coalesce(n.delivered_at_utc,now()) else n.delivered_at_utc end
+            from studio_outbound_email e
+            where e.id=n.id and e.kind='StaffWhatsApp' and n.channel='WhatsApp'
+              and e.status in ('Sent','Delivered','Read','Attention','Failed')
+              and n.status in ('Queued','ProviderAccepted','Failed')
+            """, connection);
+        whatsapp.ExecuteNonQuery();
     }
 
     private static string CorrelationId(PendingNotification item) =>

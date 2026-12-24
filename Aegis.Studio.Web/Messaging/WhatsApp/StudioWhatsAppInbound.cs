@@ -8,7 +8,7 @@ using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
 internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhatsAppSettings settings,
-    StudioWhatsAppConversations conversations, StudioWhatsAppImages images)
+    StudioWhatsAppConversations conversations, StudioWhatsAppMedia images)
 {
     public async Task EnqueueAsync(IReadOnlyList<WhatsAppEvent> events, CancellationToken token)
     {
@@ -54,8 +54,10 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
             {
                 var incoming = ReadIncoming(item, DateTimeOffset.UtcNow);
                 var (conversationId, messageId) = Import(sender, item, incoming);
-                if (incoming.Type == "image")
-                    await images.ImportAsync(sender, item, incoming, conversationId, messageId, token);
+                if (StudioWhatsAppMedia.Supports(incoming.Type))
+                    await images.ImportAsync(sender, item, incoming, conversationId, messageId, token,
+                        sender.IsSimulation && Text(item.Payload, "simulationMedia") is { } encoded
+                            ? Convert.FromBase64String(encoded) : null);
             }
             else if (!ApplyStatus(item)) throw new WhatsAppDispatchException("AwaitingOutboundCorrelation");
         }
@@ -75,7 +77,7 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
                 completed_at=case when $3::text is null then now() else null end,failure_code=$3
             where provider_scope=$1 and event_key=$2
             """, c, tx);
-        Add(save, item.Scope, item.Key, failure, Math.Min(3600, 5 * (1 << Math.Min(10, attempts))), StudioWhatsAppImages.RejectedCode);
+        Add(save, item.Scope, item.Key, failure, Math.Min(3600, 5 * (1 << Math.Min(10, attempts))), StudioWhatsAppMedia.RejectedCode);
         await save.ExecuteNonQueryAsync(token);
         await tx.CommitAsync(token);
         return true;
@@ -98,7 +100,7 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
             set state='Pending', attempts=0, next_attempt_at=now(), completed_at=null
             from studio_whatsapp_messages m
             where e.provider_scope=$1 and e.provider_scope=m.provider_scope and e.kind='message'
-              and e.state='Complete' and e.payload->'message'->>'type'='image'
+              and e.state='Complete' and e.payload->'message'->>'type' in ('image','audio','video','document')
               and (cardinality($2::text[])=0 or e.participant=any($2))
               and e.event_key='message:'||m.provider_message_id and not (m.metadata ? 'attachmentId')
             """, c);
@@ -140,6 +142,15 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         Guid conversation = conversations.GetOrCreate(c, tx, sender, item.Participant, incoming.Name, incoming.Sender, incoming.At);
+        if (Text(Field(Field(item.Payload, "message"), "referral"), "ctwa_clid") is { Length: > 0 })
+        {
+            using var referral = new NpgsqlCommand("""
+                update studio_whatsapp_contacts set last_free_entry_at=greatest(last_free_entry_at,$2)
+                where conversation_id=$1
+                """, c, tx);
+            Add(referral, conversation, incoming.At);
+            referral.ExecuteNonQuery();
+        }
         using var prior = new NpgsqlCommand("""
             select m.conversation_id,m.id from studio_whatsapp_messages w join studio_messages m on m.id=w.message_id
             where w.provider_scope=$1 and w.provider_message_id=$2
@@ -199,9 +210,14 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         string previous = r.GetString(1);
         DateTimeOffset previousAt = r.GetFieldValue<DateTimeOffset>(2);
         r.Close();
-        if (previous == "Read" || previous == "Delivered" && status != "Read" ||
-            previous == "Failed" && status == "Sent" && at <= previousAt ||
-            previous == "Sent" && status == "Failed" && at < previousAt) status = previous;
+        if (previous == "Read" && status != "Read" ||
+            previous == "Delivered" && status is "Sent" or "Failed" ||
+            previous == "Failed" && status == "Sent" ||
+            previous == "Sent" && status == "Failed" && at < previousAt)
+        {
+            tx.Commit();
+            return true;
+        }
 
         using var update = new NpgsqlCommand("""
             with recorded as (
@@ -216,6 +232,19 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
             """, c, tx);
         Add(update, delivery, provider, status, at);
         update.ExecuteNonQuery();
+        var pricing = Field(item.Payload, "pricing");
+        StudioWhatsAppBudget.Observe(c, tx, delivery, item.Scope, status, pricing);
+        if (status is "Delivered" or "Read" && Text(pricing, "type") == "free_entry_point")
+        {
+            using var grant = new NpgsqlCommand("""
+                update studio_whatsapp_contacts set free_entry_until=$3+interval '72 hours'
+                where provider_scope=$1 and participant=$2 and last_free_entry_at<=$3
+                  and last_free_entry_at>$3-interval '24 hours'
+                  and (free_entry_until is null or free_entry_until<last_free_entry_at)
+                """, c, tx);
+            Add(grant, item.Scope, item.Participant, at);
+            grant.ExecuteNonQuery();
+        }
         tx.Commit();
         return true;
     }

@@ -25,7 +25,10 @@ test('shared drawer adds global tasks on pages whose own attention area is empty
 });
 test('booking instructions endpoint scopes both stores to the authorized job',()=>{
  const source=fs.readFileSync(path.resolve(root,'../WorkspaceJobs/WorkspaceJobStore.cs'),'utf8');assert.match(source,/booking-instructions[^\n]*HasPermission\(user,jobId,"ViewJob"\)/);assert.match(source,/studio_frontdesk_requests where job_id=\$1/);assert.match(source,/studio_bookings where job_id=\$1/);
- assert.match(read('frontdesk.js'),/Special instructions<textarea name="notes"/);
+ const instructions=read('frontdesk.js').match(/<details class="studio-dialog-disclosure fd-prepare-booking-notes">([\s\S]*?)<\/details>/);
+ assert.ok(instructions);
+ assert.match(instructions[1],/<summary>Special instructions<\/summary>/);
+ assert.match(instructions[1],/<textarea name="notes"/);
 });
 test('exception attention projects gallery requests and overdue invoices separately from canonical next actions',t=>{
  const w=environment(t);const items=w.StudioAttention.project([],[],{},{},Date.now(),[{conversationId:'g',request:{clientName:'Campbell'},status:'ReadyToPublish'}],[{id:'i',invoiceNumber:'INV-9',status:'Overdue'},{id:'paid',status:'Paid'}]);

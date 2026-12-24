@@ -235,7 +235,7 @@ public sealed class StudioWhatsAppTests
         var lease = Guid.NewGuid();
         Assert.Equal(key, f.Outbox.ClaimNext(["WhatsApp"], lease)!.Id);
         var fake = new FakeMeta();
-        var transport = new StudioWhatsAppChannel(Settings, conversations, db, fake, new TestSecrets());
+        var transport = new StudioWhatsAppChannel(Settings, conversations, db, fake, new TestSecrets(), new(db, new ConfigurationBuilder().Build()));
         var send = new MessageRequest { Body = queued.Body, Metadata = JsonSerializer.Deserialize<Dictionary<string, string>>(queued.DeliveryMetadata) };
         await Assert.ThrowsAsync<WhatsAppDispatchException>(() =>
             transport.DispatchAsync(new("other", "Unapproved", Mobile: "+18765550103"), send, key, default));
@@ -247,16 +247,53 @@ public sealed class StudioWhatsAppTests
         Assert.Contains("wamid.one", fake.Body);
         f.Outbox.MarkWhatsAppAccepted(key, lease, result.ProviderId);
 
-        string timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
-        foreach (string state in new[] { "read", "delivered", "sent", "failed" })
+        long providerTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        async Task ApplyStatus(string state, int offset)
         {
-            await inbound.EnqueueAsync([new(Options.Scope, $"status:{state}", "status", Recipient, JsonSerializer.SerializeToElement(new
+            await inbound.EnqueueAsync([new(Options.Scope, $"status:{state}:{offset}", "status", Recipient, JsonSerializer.SerializeToElement(new
             {
-                id = "wamid.reply", status = state, timestamp
+                id = "wamid.reply", status = state,
+                timestamp = (providerTime + offset).ToString(System.Globalization.CultureInfo.InvariantCulture)
             }))], default);
             Assert.True(await inbound.ProcessNextAsync(default));
         }
+
+        await ApplyStatus("failed", 0);
+        await ApplyStatus("sent", 1);
+        Assert.Equal("Failed", f.Outbox.GetDelivery(key)!.Status);
+        await ApplyStatus("read", 2);
+        foreach (string state in new[] { "delivered", "sent", "failed" }) await ApplyStatus(state, 3);
         Assert.Equal("Read", f.Outbox.GetDelivery(key)!.Status);
+    }
+
+    [StudioPostgresFact]
+    public async Task EmailEnquiryCanStartWhatsAppWithItsClientAndAnApprovedTemplate()
+    {
+        await using var f = await Fixture.Create();
+        Guid clientId = new CrmStore(f.Database, f.Administrator).Save(null,
+            new("Email customer", Email: "customer@example.test", Phone: Recipient));
+        Guid emailId = f.CreateEmailEnquiry(clientId);
+        var input = new StudioWhatsAppConversations.StartRequest(Recipient, OriginConversationId: emailId);
+
+        Assert.Throws<UnauthorizedAccessException>(() => f.Conversations.Compose(input, f.Other));
+        Assert.Equal(Recipient, f.Conversations.Compose(input, f.Administrator).Number);
+        Assert.Throws<ArgumentException>(() => f.Conversations.Start(input with { Number = Unknown }, f.Administrator));
+        Guid whatsappId = f.Conversations.Start(input, f.Administrator);
+        Assert.NotEqual(emailId, whatsappId);
+        Assert.Equal(whatsappId, f.Conversations.Start(input, f.Administrator));
+        Assert.Equal("Email", f.Studio.GetConversation(emailId)!.Channel);
+        var whatsapp = f.Studio.GetConversation(whatsappId)!;
+        Assert.Equal("WhatsApp", whatsapp.Channel);
+        Assert.Equal(f.Studio.GetConversation(emailId)!.WorkspaceId, whatsapp.WorkspaceId);
+        Assert.Equal(clientId, f.Associations.Get(whatsappId, f.Administrator).ClientId);
+
+        var freeText = f.Conversations.Queue(whatsapp, new("Free text", false, RequestId: Guid.NewGuid()), f.Administrator);
+        Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(freeText).StatusCode);
+        Assert.Empty(f.Outbox.GetPending());
+        var approved = f.Conversations.Queue(whatsapp,
+            new("", false, RequestId: Guid.NewGuid(), WhatsAppTemplate: "hello_world", WhatsAppTemplateLanguage: "en_US"), f.Administrator);
+        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(approved).StatusCode);
+        Assert.Equal(whatsappId, Assert.Single(f.Outbox.GetPending()).ConversationId);
     }
 
     [StudioPostgresFact]
@@ -316,7 +353,7 @@ public sealed class StudioWhatsAppTests
             Assert.Equal(sender.Scope, metadata["WhatsApp.Scope"]);
             var recipient = new MessageRecipient("fixture", "Fixture", Mobile: Recipient);
             using var provider = new FakeMeta(sender.PhoneNumberId, token);
-            var transport = new StudioWhatsAppChannel(settings, conversations, f.Database, provider, new TestSecrets());
+            var transport = new StudioWhatsAppChannel(settings, conversations, f.Database, provider, new TestSecrets(), new(f.Database, new ConfigurationBuilder().Build()));
             var wrongScope = sender == Options ? Second.Scope : Options.Scope;
 
             await Assert.ThrowsAsync<WhatsAppDispatchException>(() => transport.DispatchAsync(recipient,
@@ -388,8 +425,303 @@ public sealed class StudioWhatsAppTests
         var conversation = Assert.Single(fixture.Studio.GetConversations(null));
         Assert.Single(conversation.Messages);
         Assert.Empty(fixture.Attachments.GetForConversation(conversation.Id));
-        Assert.Equal("ImageRejected", fixture.EventFailure("message:wamid.badimage"));
+        Assert.Equal("MediaRejected", fixture.EventFailure("message:wamid.badimage"));
         Assert.False(await fixture.Inbound.ProcessNextAsync(default));
+    }
+
+    [Fact]
+    public void MediaRequiresMatchingContentAndUsesSafeNames()
+    {
+        Assert.True(StudioWhatsAppMedia.Matches("%PDF-1.4\n%%EOF"u8.ToArray(), "application/pdf"));
+        Assert.False(StudioWhatsAppMedia.Matches("<script>bad</script>"u8.ToArray(), "application/pdf"));
+        Assert.Equal("Reference.pdf", StudioWhatsAppMedia.SafeName(@"../../Inbound\Reference.txt", "pdf", "document"));
+        Assert.Equal("audio/ogg", StudioWhatsAppMedia.Describe("audio/ogg; codecs=opus")!.Mime);
+    }
+
+    [StudioPostgresFact]
+    public async Task QueuedDocumentUploadsOnceAndChecksConversationOwnership()
+    {
+        await using var f = await Fixture.Create();
+        using var webhook = JsonDocument.Parse(Envelope("100", "200", Inbound("wamid.upload", Recipient, "Please send the PDF.")));
+        await f.Inbound.EnqueueAsync(StudioWhatsAppWebhook.Parse(webhook.RootElement, Settings)!, default);
+        Assert.True(await f.Inbound.ProcessNextAsync(default));
+        var thread = Assert.Single(f.Studio.GetConversations(null));
+        var pdf = await f.Attachments.AddBytesAsync(thread.Id, "Quotation.pdf", "application/pdf",
+            "%PDF-1.4\n%%EOF"u8.ToArray(), "External", "staff", default);
+        var internalFile = await f.Attachments.AddBytesAsync(thread.Id, "Private.pdf", "application/pdf",
+            "%PDF-1.4\n%%EOF"u8.ToArray(), "Internal", "staff", default);
+        Guid id = Guid.NewGuid();
+        var reply = new AddMessageRequest("The quotation is attached.", false, RequestId:id, WhatsAppAttachmentId:pdf.Id);
+        Assert.Equal(400, ((IStatusCodeHttpResult)f.Conversations.Queue(thread, reply with
+            { WhatsAppAttachmentId = internalFile.Id }, f.Administrator)).StatusCode);
+        Assert.Equal(200, ((IStatusCodeHttpResult)f.Conversations.Queue(thread, reply, f.Administrator)).StatusCode);
+
+        var queued = f.Outbox.GetDelivery(id)!;
+        using var graph = new FakeMeta();
+        var transport = new StudioWhatsAppChannel(Settings, f.Conversations, f.Database, graph, new TestSecrets(),
+            new(f.Database, new ConfigurationBuilder().Build()), f.Images);
+        MessageRequest request = new() { Body=queued.Body, Metadata=JsonSerializer.Deserialize<Dictionary<string,string>>(queued.DeliveryMetadata) };
+        var destination = new MessageRecipient("customer","Customer",Mobile:Recipient);
+        var receipt = await transport.DispatchAsync(destination, request, id, default);
+        Assert.Equal(receipt, await transport.DispatchAsync(destination, request, id, default));
+        Assert.Equal(1, graph.Uploads);
+        Assert.Equal(1, graph.Submissions);
+        using var submitted = JsonDocument.Parse(graph.Body);
+        Assert.Equal("document", submitted.RootElement.GetProperty("type").GetString());
+        var media = submitted.RootElement.GetProperty("document");
+        Assert.Equal("Quotation.pdf", media.GetProperty("filename").GetString());
+        Assert.Equal("991", media.GetProperty("id").GetString());
+        Assert.Equal("The quotation is attached.", media.GetProperty("caption").GetString());
+    }
+
+    [StudioPostgresFact]
+    public async Task WorkflowDocumentsUseTheExistingWhatsAppConversationAndQueue()
+    {
+        await using var f = await Fixture.Create();
+        Guid clientId = new CrmStore(f.Database, f.Administrator).Save(null, new("Quotation customer", Phone: Recipient));
+        using var notification = JsonDocument.Parse(Envelope("100", "200", Inbound("wamid.quote", Recipient, "Please send it.")));
+        await f.Inbound.EnqueueAsync(StudioWhatsAppWebhook.Parse(notification.RootElement, Settings)!, default);
+        Assert.True(await f.Inbound.ProcessNextAsync(default));
+        var conversation = Assert.Single(f.Studio.GetConversations(null));
+
+        Guid id = Guid.NewGuid();
+        var quote = new StudioWhatsAppConversations.WorkflowMessage(id, clientId, f.SecondWorkspace, null,
+            "Quotation", "Quotation Q-01", "Please find the quotation attached.", "%PDF-1.4\n%%EOF"u8.ToArray(), "Q-01.pdf");
+        Assert.Equal(id, await f.Conversations.QueueWorkflowAsync(quote, f.Administrator, default));
+        Assert.Equal(id, await f.Conversations.QueueWorkflowAsync(quote, f.Administrator, default));
+        var queued = Assert.Single(f.Outbox.GetPending());
+        Assert.Equal(conversation.Id, queued.ConversationId);
+        Assert.Equal("WhatsAppWorkflow", queued.Kind);
+        Assert.Single(f.Attachments.GetForConversation(conversation.Id));
+    }
+
+    [StudioPostgresFact]
+    public async Task MonthlyReservationsBlockPaidSendsAndAllowConfirmedFreeMessages()
+    {
+        await using var f = await Fixture.Create();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Messaging:WhatsApp:Budget:MonthlyLimitUsd"] = "0.10",
+            ["Messaging:WhatsApp:Budget:Rates:0:Category"] = "utility",
+            ["Messaging:WhatsApp:Budget:Rates:0:Prefix"] = "+1876",
+            ["Messaging:WhatsApp:Budget:Rates:0:EffectiveFrom"] = "2025-07-01",
+            ["Messaging:WhatsApp:Budget:Rates:0:Usd"] = "0.06",
+            ["Messaging:WhatsApp:Budget:Rates:1:Category"] = "utility",
+            ["Messaging:WhatsApp:Budget:Rates:1:Prefix"] = "*",
+            ["Messaging:WhatsApp:Budget:Rates:1:EffectiveFrom"] = "2025-07-01",
+            ["Messaging:WhatsApp:Budget:Rates:1:Usd"] = "0.25"
+        }).Build();
+        var budget = new StudioWhatsAppBudget(f.Database, config);
+        Guid first = Guid.NewGuid();
+        void Reserve(Guid id, bool free = false)
+        {
+            using var c = f.Database.OpenConnection();
+            using var tx = c.BeginTransaction();
+            budget.Reserve(c, tx, id, Options.Scope, Recipient, "utility", freeEntryUntil:free ? DateTimeOffset.UtcNow.AddMinutes(1) : null);
+            tx.Commit();
+        }
+        Reserve(first);
+        using (var report = JsonDocument.Parse(JsonSerializer.Serialize(budget.Summary())))
+        {
+            Assert.Equal(0.06m, report.RootElement.GetProperty("Reserved").GetDecimal());
+            Assert.Equal(50, report.RootElement.GetProperty("warningPercent").GetInt32());
+        }
+        Assert.Throws<WhatsAppDispatchException>(() => Reserve(Guid.NewGuid()));
+        Reserve(Guid.NewGuid(), free:true);
+        using (var c = f.Database.OpenConnection())
+        using (var tx = c.BeginTransaction())
+        {
+            StudioWhatsAppBudget.Observe(c, tx, first, Options.Scope, "Delivered", JsonSerializer.SerializeToElement(
+                new { billable = false, category = "utility", type = "free_entry_point" }));
+            tx.Commit();
+        }
+        Reserve(Guid.NewGuid());
+        Assert.Equal(3L, f.Count("studio_whatsapp_spending"));
+    }
+
+    [StudioPostgresFact]
+    public async Task HundredDollarBudgetSerializesConcurrentReservationsAtTheLimit()
+    {
+        await using var f = await Fixture.Create();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Messaging:WhatsApp:Budget:Rates:0:Category"] = "utility",
+            ["Messaging:WhatsApp:Budget:Rates:0:Prefix"] = "+1876",
+            ["Messaging:WhatsApp:Budget:Rates:0:EffectiveFrom"] = "2025-07-01",
+            ["Messaging:WhatsApp:Budget:Rates:0:Usd"] = "0.01"
+        }).Build();
+        var budget = new StudioWhatsAppBudget(f.Database, config);
+        var now = DateTimeOffset.UtcNow;
+        var firstDay = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
+        var month = DateOnly.FromDateTime(firstDay.UtcDateTime);
+        budget.RecordBilling(Options.Scope, month.AddMonths(-1), firstDay, 100m, "fixture-admin");
+        void Check(decimal committed, int warning)
+        {
+            var report = JsonSerializer.SerializeToElement(budget.Summary());
+            Assert.Equal(100m, report.GetProperty("monthlyLimit").GetDecimal());
+            Assert.Equal(committed, report.GetProperty("Committed").GetDecimal());
+            Assert.Equal(warning, report.GetProperty("warningPercent").GetInt32());
+        }
+        void Bill(decimal usd) => budget.RecordBilling(Options.Scope, month, now, usd, "fixture-admin");
+        Guid Reserve(DateTimeOffset? freeEntryUntil = null)
+        {
+            using var c = f.Database.OpenConnection();
+            using var tx = c.BeginTransaction();
+            Guid id = Guid.NewGuid();
+            budget.Reserve(c, tx, id, Options.Scope, Recipient, "utility", freeEntryUntil: freeEntryUntil);
+            tx.Commit();
+            return id;
+        }
+
+        Check(0m, 0);
+        foreach (var (usd, warning) in new[] { (50m, 50), (75m, 75), (90m, 90), (99.99m, 90) })
+        {
+            Bill(usd);
+            Check(usd, warning);
+        }
+        using var start = new Barrier(2);
+        Task<Guid?> Submit() => Task.Run<Guid?>(() =>
+        {
+            Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(10)));
+            try { return Reserve(); }
+            catch (WhatsAppDispatchException) { return null; }
+        });
+        Guid accepted = Assert.Single((await Task.WhenAll(Submit(), Submit())).OfType<Guid>());
+        Check(100m, 100);
+        using (var c = f.Database.OpenConnection())
+        using (var tx = c.BeginTransaction())
+        {
+            StudioWhatsAppBudget.Observe(c, tx, accepted, Options.Scope, "Failed", default);
+            tx.Commit();
+        }
+        Check(99.99m, 90);
+        Bill(100m);
+        Check(100m, 100);
+        Assert.Throws<WhatsAppDispatchException>(() => Reserve());
+        Reserve(now.AddMinutes(1));
+        Bill(100.01m);
+        Check(100.01m, 100);
+        Assert.Throws<WhatsAppDispatchException>(() => Reserve());
+    }
+
+    [StudioPostgresFact]
+    public async Task StaffNotificationsUseTheSameOutboxAndBudget()
+    {
+        var sender = Options with { Templates = [new("staff_notice", "en_US", 1, "utility")] };
+        var settings = new StudioWhatsAppSettings([sender]);
+        await using var f = await Fixture.Create(settings);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Messaging:WhatsApp:StaffTemplateName"] = "staff_notice",
+            ["Messaging:WhatsApp:Budget:Rates:0:Category"] = "utility",
+            ["Messaging:WhatsApp:Budget:Rates:0:Prefix"] = "+1876",
+            ["Messaging:WhatsApp:Budget:Rates:0:EffectiveFrom"] = "2025-07-01",
+            ["Messaging:WhatsApp:Budget:Rates:0:Usd"] = "0.04"
+        }).Build();
+        Guid notification=Guid.NewGuid();
+        using (var connection=f.Database.OpenConnection())
+        {
+            using var profile = new Npgsql.NpgsqlCommand("""
+              insert into studio_user_profiles(id,user_name,display_name,email_enabled,in_app_enabled,slack_enabled,teams_enabled,
+                whatsapp_enabled,whatsapp_mobile,new_workspace_message,job_assigned,booking_changed,payment_changed,job_status_changed,
+                mentions_and_replies,delivery_mode,created_at_utc,updated_at_utc)
+              values(gen_random_uuid(),'operator','Operator',false,true,false,false,true,$1,false,true,false,false,false,false,'Immediate',now(),now())
+              """, connection);
+            StudioUnifiedMessaging.Add(profile, Recipient);
+            profile.ExecuteNonQuery();
+            using var pending = new Npgsql.NpgsqlCommand("""
+              insert into studio_notifications(id,user_name,channel,event_type,subject,body,status,destination,created_at_utc)
+              values($1,'operator','WhatsApp','Assignment','New job','Review your job.','Pending',$2,now())
+              """, connection);
+            StudioUnifiedMessaging.Add(pending, notification, Recipient);
+            pending.ExecuteNonQuery();
+        }
+        using var graph = new FakeMeta();
+        var transport = new StudioWhatsAppChannel(settings, f.Conversations, f.Database, graph, new TestSecrets(), new(f.Database, config));
+        Assert.True(transport.QueueStaff(notification, "operator", Recipient, "New job", "Review your job.", config));
+        Assert.True(transport.QueueStaff(notification, "operator", Recipient, "New job", "Review your job.", config));
+        Assert.Null(f.Outbox.ClaimNext(["WhatsApp"], Guid.NewGuid(), whatsappSimulationOnly:true));
+        var lease = Guid.NewGuid();
+        var delivery = f.Outbox.ClaimNext(["WhatsApp"], lease)!;
+        Assert.Equal(notification, delivery.Id);
+        var receipt = await transport.DispatchAsync(new("operator","Operator",Mobile:Recipient),
+            new() { Body=delivery.Body, Metadata=JsonSerializer.Deserialize<Dictionary<string,string>>(delivery.DeliveryMetadata) },
+            delivery.Id, default);
+        f.Outbox.MarkWhatsAppAccepted(delivery.Id, lease, receipt.ProviderId);
+        Assert.Equal("Sent", f.Outbox.GetDelivery(notification)!.Status);
+        Assert.Equal(1L, f.Count("studio_whatsapp_spending"));
+        Assert.Contains("staff_notice", graph.Body);
+    }
+
+    [StudioPostgresFact]
+    public async Task SimulatedConversationUsesTheInboxAndCannotReachGraph()
+    {
+        var sender = StudioWhatsAppSimulator.Sender;
+        var settings = new StudioWhatsAppSettings([Options, sender]);
+        await using var f = await Fixture.Create(settings);
+        string participant = Assert.Single(sender.AllowedParticipants);
+        var item = new WhatsAppEvent(sender.Scope, "message:wamid.simulated.test", "message", participant,
+            JsonSerializer.SerializeToElement(new { message = Inbound("wamid.simulated.test", participant, "Synthetic enquiry") }));
+        await f.Inbound.EnqueueAsync([item, item], default);
+        Assert.True(await f.Inbound.ProcessNextAsync(default));
+        Assert.False(await f.Inbound.ProcessNextAsync(default));
+        var thread = Assert.Single(f.Studio.GetConversations(null));
+        Assert.Contains("Simulated", thread.Subject);
+        Assert.Throws<ArgumentException>(() => f.Conversations.Start(new(Recipient, OriginConversationId: thread.Id), f.Administrator));
+        var absentFixture = new WhatsAppEvent(sender.Scope, "message:wamid.simulated.media", "message", participant,
+            JsonSerializer.SerializeToElement(new { message = Image("wamid.simulated.media") }));
+        await f.Inbound.EnqueueAsync([absentFixture], default);
+        Assert.True(await f.Inbound.ProcessNextAsync(default));
+        Assert.Empty(f.Attachments.GetForConversation(thread.Id));
+        Assert.Equal(0, f.ImageProvider.Requests);
+        Assert.False(await f.Inbound.ProcessNextAsync(default));
+        var reply = new AddMessageRequest("Synthetic reply", false, RequestId:Guid.NewGuid());
+        Assert.Equal(200, ((IStatusCodeHttpResult)f.Conversations.Queue(thread, reply, f.Administrator)).StatusCode);
+        var queued = f.Outbox.GetDelivery(reply.RequestId!.Value)!;
+        using var graph = new FakeMeta();
+        var channel = new StudioWhatsAppChannel(settings, f.Conversations, f.Database, graph, new TestSecrets(),
+            new(f.Database, new ConfigurationBuilder().Build()));
+        var receipt = await channel.DispatchAsync(new("simulation","Simulation",Mobile:participant),
+            new() { Body=queued.Body, Metadata=JsonSerializer.Deserialize<Dictionary<string,string>>(queued.DeliveryMetadata) },
+            queued.Id, default);
+        Assert.StartsWith("wamid.simulated.", receipt.ProviderId);
+        Assert.Equal(0, graph.Submissions);
+        Assert.Equal(0, graph.Uploads);
+    }
+
+    [StudioWhatsAppVoiceFact]
+    public async Task VoiceNotePreservesOpusAndStoresAnMp3AndDuration()
+    {
+        string codec = Environment.GetEnvironmentVariable("STUDIO_TEST_WHATSAPP_CODECS")!;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+        {
+            ["Messaging:WhatsApp:FFmpegPath"] = Path.Combine(codec, "ffmpeg"),
+            ["Messaging:WhatsApp:FFprobePath"] = Path.Combine(codec, "ffprobe")
+        }).Build();
+        var sender = StudioWhatsAppSimulator.Sender;
+        var participant = Assert.Single(sender.AllowedParticipants);
+        var settings = new StudioWhatsAppSettings([sender]);
+        await using var f = await Fixture.Create(settings, new StudioWhatsAppAudio(configuration));
+        byte[] voice = await File.ReadAllBytesAsync(Path.Combine(codec,"silence.ogg"));
+        var item = new WhatsAppEvent(sender.Scope, "message:wamid.voice", "message", participant,
+            JsonSerializer.SerializeToElement(new
+            {
+                message = new { id="wamid.voice", from=participant[1..], type="audio", audio=new { id="1", mime_type="audio/ogg", voice=true } },
+                simulationMedia=Convert.ToBase64String(voice)
+            }));
+        await f.Inbound.EnqueueAsync([item], default);
+        Assert.True(await f.Inbound.ProcessNextAsync(default));
+        Assert.False(await f.Inbound.ProcessNextAsync(default));
+        var thread = Assert.Single(f.Studio.GetConversations(null));
+        var files = f.Attachments.GetForConversation(thread.Id);
+        var original = Assert.Single(files, file => file.ContentType=="audio/ogg");
+        var mp3 = Assert.Single(files, file => file.ContentType=="audio/mpeg");
+        Assert.Equal(voice.Length, original.Size);
+        Assert.Equal(mp3.Id, f.LinkedAttachment(thread.Messages.Single().Id));
+        var reencoded = await f.Images.LoadOutboundAsync(mp3.Id, thread.Id, voice:true, default);
+        Assert.Equal("audio/ogg", reencoded.Format.Mime);
+        Assert.True(StudioWhatsAppMedia.Matches(reencoded.Bytes, "audio/ogg"));
+        Assert.InRange(f.LinkedDuration(thread.Messages.Single().Id), 0.25, 2.0);
     }
 
     private static object Image(string id) => new
@@ -410,12 +742,12 @@ public sealed class StudioWhatsAppTests
         public StudioWhatsAppConversations Conversations { get; }
         public StudioWhatsAppInbound Inbound { get; }
         public AttachmentStore Attachments { get; }
-        public StudioWhatsAppImages Images { get; }
+        public StudioWhatsAppMedia Images { get; }
         public FakeImageProvider ImageProvider { get; } = new();
         public ClaimsPrincipal Administrator { get; } = CrmFixture.User("admin", administrator: true);
         public ClaimsPrincipal Other { get; } = CrmFixture.User("outside");
 
-        private Fixture(CrmFixture crm, StudioWhatsAppSettings settings)
+        private Fixture(CrmFixture crm, StudioWhatsAppSettings settings, StudioWhatsAppAudio? audio)
         {
             this.crm = crm;
             var workspaces = new WorkspaceStore(Database);
@@ -425,18 +757,18 @@ public sealed class StudioWhatsAppTests
             StudioUnifiedMessaging.EnsureSchema(Database);
             Associations.EnsureSchema();
             Outbox = new(Database, workspaces);
-            Conversations = new(Database, settings, Studio, workspaces, new(Database), new(Database));
             Attachments = new(new MediaEnvironment(storage.FullName), new ConfigurationBuilder().Build(),
                 Database, new LocalFileStorage(storage.FullName));
-            Images = new(ImageProvider, new TestSecrets(), Attachments, Database);
+            Conversations = new(Database, settings, Studio, workspaces, new(Database), new(Database), attachments: Attachments);
+            Images = new(ImageProvider, new TestSecrets(), Attachments, Database, audio);
             Inbound = new(Database, settings, Conversations, Images);
             crm.Sql("create or replace function studio_client_reminder_dispatchable(uuid) returns boolean language sql as 'select false'");
         }
 
-        public static async Task<Fixture> Create(StudioWhatsAppSettings? settings = null)
+        public static async Task<Fixture> Create(StudioWhatsAppSettings? settings = null, StudioWhatsAppAudio? audio = null)
         {
             var crm = await CrmFixture.Create();
-            try { return new(crm, settings ?? Settings); }
+            try { return new(crm, settings ?? Settings, audio); }
             catch
             {
                 await crm.DisposeAsync();
@@ -458,6 +790,16 @@ public sealed class StudioWhatsAppTests
         public void MoveEnquiryToBusinessWorkspace(Guid conversation) =>
             crm.Sql("update studio_conversations set workspace_id=$2 where id=$1", conversation, crm.Workspace);
 
+        public Guid CreateEmailEnquiry(Guid client)
+        {
+            Guid id = Guid.NewGuid();
+            crm.Sql("""
+                insert into studio_conversations(id,workspace_id,subject,contact_name,contact_address,channel,created_at_utc,client_id)
+                values($1,$2,'Email enquiry','Email customer','customer@example.test','Email',now(),$3)
+                """, id, crm.Workspace, client);
+            return id;
+        }
+
         public void SimulateLegacyWebhookNamespace() =>
             crm.Sql("update studio_whatsapp_events set provider_scope='Test:'||substr(provider_scope,6)");
 
@@ -469,6 +811,9 @@ public sealed class StudioWhatsAppTests
 
         public Guid LinkedAttachment(Guid messageId) => (Guid)crm.Scalar(
             "select (metadata->>'attachmentId')::uuid from studio_whatsapp_messages where message_id=$1", messageId)!;
+
+        public double LinkedDuration(Guid messageId) => (double)crm.Scalar(
+            "select (metadata->>'durationSeconds')::double precision from studio_whatsapp_messages where message_id=$1", messageId)!;
 
         public string? EventFailure(string eventKey) => crm.Scalar(
             "select failure_code from studio_whatsapp_events where event_key=$1 and state='Failed'", eventKey) as string;
@@ -542,6 +887,7 @@ public sealed class StudioWhatsAppTests
         public static byte[] ImageBytes { get; } = Convert.FromBase64String(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAZsAAAAASUVORK5CYII=");
         public static string Checksum => Convert.ToBase64String(SHA256.HashData(ImageBytes));
+        public int Requests { get; private set; }
         public int Lookups { get; private set; }
         public string ExpectedPhoneNumberId { get; set; } = "100";
         public string ExpectedAccessToken { get; set; } = "fixture-access-token";
@@ -551,6 +897,7 @@ public sealed class StudioWhatsAppTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Requests++;
             Assert.Equal(ExpectedAccessToken, request.Headers.Authorization!.Parameter);
             if (request.RequestUri!.Host == "graph.facebook.com")
             {
@@ -584,15 +931,33 @@ public sealed class StudioWhatsAppTests
     private sealed class FakeMeta(string phoneNumberId = "100", string accessToken = "fixture-access-token") : HttpMessageHandler, IHttpClientFactory
     {
         public int Submissions { get; private set; }
+        public int Uploads { get; private set; }
         public string Body { get; private set; } = "";
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Assert.Equal($"/v23.0/{phoneNumberId}/messages", request.RequestUri!.AbsolutePath);
             Assert.Equal(accessToken, request.Headers.Authorization!.Parameter);
+            if (request.RequestUri!.AbsolutePath == $"/v23.0/{phoneNumberId}/media")
+            {
+                Assert.IsType<MultipartFormDataContent>(request.Content);
+                Uploads++;
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = "991" }) };
+            }
+            Assert.Equal($"/v23.0/{phoneNumberId}/messages", request.RequestUri.AbsolutePath);
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
             Submissions++;
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { messages = new[] { new { id = "wamid.reply" } } }) };
         }
+    }
+}
+
+
+public sealed class StudioWhatsAppVoiceFactAttribute : FactAttribute
+{
+    public StudioWhatsAppVoiceFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("STUDIO_TEST_POSTGRES")) ||
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("STUDIO_TEST_WHATSAPP_CODECS")))
+            Skip = "Set the disposable PostgreSQL connection and WhatsApp FFmpeg fixture directory.";
     }
 }

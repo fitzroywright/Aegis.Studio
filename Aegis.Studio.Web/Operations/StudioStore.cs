@@ -445,7 +445,8 @@ public sealed record EmailIngestResult(StudioConversation Conversation, bool Cre
 public sealed record IncomingInteractionRequest(Guid? WorkspaceId, string? Destination, string ContactName, string ContactAddress, string Subject, string Body, string? Channel,string? Source=null);
 public sealed record AddMessageRequest(string Body, bool IsInternal, string? SendingIdentity = null,
     Guid? RequestId = null, string? WhatsAppTemplate = null, string? WhatsAppTemplateLanguage = null,
-    string[]? WhatsAppTemplateParameters = null, Guid? ReplyToMessageId = null);
+    string[]? WhatsAppTemplateParameters = null, Guid? ReplyToMessageId = null,
+    Guid? WhatsAppAttachmentId = null, bool WhatsAppVoice = false);
 public sealed record CreateJobRequest(string Title, DateOnly? EventDate);
 public sealed record UpdateJobRequest(string? Status, string? AssignedTo, DateOnly? EventDate,long? ExpectedRevision=null);
 public sealed record PipelineJobTransitionRequest(string? Status, Guid? WorkspaceId, string? Reason,long ExpectedRevision=0,Guid OperationId=default);

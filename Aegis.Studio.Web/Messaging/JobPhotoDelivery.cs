@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Messaging.WhatsApp;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Aegis.Studio.Web.Finance;
@@ -40,9 +41,9 @@ public static class JobPhotoDelivery
             throw new ArgumentException($"Select between 1 and {maximum} distinct photographs.");
     }
 
-    public static async Task<JobPhotoSendResult> SendAsync(Guid jobId, JobPhotoSendRequest request, ClaimsPrincipal user,
+    internal static async Task<JobPhotoSendResult> SendAsync(Guid jobId, JobPhotoSendRequest request, ClaimsPrincipal user,
         StudioDatabase db, JobAccessService access, StudioAddressBook book, StudioUnifiedMessaging router,
-        StudioInAppMessageStore messages, IFileStorage storage, IWebHostEnvironment environment, IConfiguration configuration, CancellationToken token)
+        StudioInAppMessageStore messages, IFileStorage storage, IWebHostEnvironment environment, IConfiguration configuration, CancellationToken token, StudioWhatsAppConversations? whatsapp = null)
     {
         if(!access.HasPermission(user,jobId,"ManageProduction") || !access.HasPermission(user,jobId,"ViewAttachments")
             || !access.HasPermission(user,jobId,"ReplyRequester")) throw new UnauthorizedAccessException();
@@ -52,15 +53,15 @@ public static class JobPhotoDelivery
         if(request.RequestId==Guid.Empty || string.IsNullOrWhiteSpace(request.Subject) || request.Subject.Length>200
             || request.Subject.Contains('\r') || request.Subject.Contains('\n') || string.IsNullOrWhiteSpace(request.Body) || request.Body.Length>10000)
             throw new ArgumentException("Supply a subject and message.");
-        Guid clientId; string email; string? galleryUrl=null;
+        Guid clientId, workspaceId; string email; string? galleryUrl=null;
         using(var c=db.OpenConnection())
         {
-            using(var q=new NpgsqlCommand("select c.id,coalesce(c.email,'') from studio_jobs j join studio_clients c on c.id=j.client_id where j.id=$1",c))
+            using(var q=new NpgsqlCommand("select c.id,coalesce(c.email,''), j.workspace_id from studio_jobs j join studio_clients c on c.id=j.client_id where j.id=$1",c))
             {
                 q.Parameters.AddWithValue(jobId);
                 using var r=q.ExecuteReader();
                 if(!r.Read())throw new ArgumentException("Link the Job to a client before sending photographs.");
-                clientId=r.GetGuid(0);email=StudioAddressBook.ValidateAddress(r.GetString(1));
+                clientId=r.GetGuid(0);email=r.GetString(1);workspaceId=r.GetGuid(2);
             }
             if(request.Method=="Link" || (request.Method=="Email" && request.Quality!="Proof"))FinanceReleaseStore.Require(c,null,jobId);
             using(var q=new NpgsqlCommand("""
@@ -93,6 +94,17 @@ public static class JobPhotoDelivery
                 galleryUrl=GalleryUrl(configuration["PublicSite:WebBaseUrl"]);
             }
         }
+        if (request.Method == "WhatsApp")
+        {
+            var jobThread = messages.GetOrCreateScoped(user,"Job",jobId);
+            router.AssertSendAccess(jobThread.Id,user);
+            var service = whatsapp ?? throw new ArgumentException("Configure WhatsApp gallery delivery first.");
+            string body = request.Body.Trim() + "\n\nOpen your private gallery and sign in with your verified client account: " + galleryUrl;
+            Guid message = await service.QueueWorkflowAsync(new(request.RequestId, clientId, workspaceId, jobId,
+                "Gallery", request.Subject, body), user, token);
+            return new(message, jobThread.Id, "Queued", DeliveryMethod:"WhatsApp");
+        }
+        email = StudioAddressBook.ValidateAddress(email);
         var destination=book.Get(clientId,user);
         if(destination.ContactType!="Client" || destination.DeliveryMode!="ExternalOnly" || destination.Status!="Active"
             || StudioAddressBook.Normalize(destination.EmailAddress)!=email)
@@ -130,11 +142,6 @@ public static class JobPhotoDelivery
         if(galleryUrl is not null)
         {
             string body=request.Body.Trim()+"\n\nOpen your private gallery and sign in with your verified client account: "+galleryUrl;
-            if(request.Method=="WhatsApp")
-            {
-                var audit=messages.AddMessage(thread.Id,user,"WhatsApp share prepared (not sent or delivered by Studio).\n"+request.Subject+"\n"+body,request.RequestId);
-                return new(audit.Id,thread.Id,"SharePrepared","https://wa.me/?text="+Uri.EscapeDataString(request.Subject+"\n"+body));
-            }
             var sent=await router.SendAsync(new UnifiedSendRequest(request.RequestId,thread.Id,request.Subject,body,[clientId]),new FormFileCollection(),user,token);
             return new(sent.MessageId,sent.ThreadId,sent.Status);
         }

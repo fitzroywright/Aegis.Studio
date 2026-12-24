@@ -60,9 +60,10 @@ public sealed class OutboundEmailWorker : BackgroundService
             {
                 using var operation = database is null ? null : Aegis.Studio.Web.Operations.DemoMaintenance.TryEnterOperation(database);
                 if (database is not null && operation is null) { await Task.Delay(1000, stoppingToken); continue; }
+                bool simulationOnly=channels.GetValueOrDefault("WhatsApp") is StudioWhatsAppChannel whatsapp && !whatsapp.RealEnabled;
                 for(int n=0;n<25&&!stoppingToken.IsCancellationRequested;n++)
                 {
-                    Guid lease=Guid.NewGuid();var message=outbox.ClaimNext(channels.Keys.ToArray(),lease);if(message is null)break;
+                    Guid lease=Guid.NewGuid();var message=outbox.ClaimNext(channels.Keys.ToArray(),lease,simulationOnly);if(message is null)break;
                     if (channels[message.DeliveryChannel] is StudioWhatsAppChannel whatsApp)
                     {
                         await DispatchWhatsAppAsync(whatsApp, message, lease, stoppingToken);

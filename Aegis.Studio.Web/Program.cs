@@ -213,14 +213,16 @@ if (graphEmailEnabled)
     global::Common.Messaging.Hosting.ChannelServiceCollectionExtensions
         .AddMicrosoftGraphEmailMessagingChannel(builder.Services, graphOptions);
 }
-var whatsAppSettings = StudioWhatsAppSettings.Load(builder.Configuration);
+var whatsAppSettings = StudioWhatsAppSettings.Load(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(whatsAppSettings);
 // Hosting Diagnostics includes the query string in its request-start event.
 if (whatsAppSettings.Enabled)
     builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 builder.Services.AddSingleton<StudioWhatsAppInbound>();
 builder.Services.AddSingleton<StudioWhatsAppConversations>();
-builder.Services.AddSingleton<StudioWhatsAppImages>();
+builder.Services.AddSingleton<StudioWhatsAppBudget>();
+builder.Services.AddSingleton<StudioWhatsAppAudio>();
+builder.Services.AddSingleton<StudioWhatsAppMedia>();
 builder.Services.AddHttpClient(StudioWhatsAppChannel.ClientName, client => client.Timeout = TimeSpan.FromSeconds(45))
     .RemoveAllLoggers()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -288,7 +290,7 @@ builder.Services.AddSingleton<UnroutedEmailStore>();
 builder.Services.AddSingleton<GraphEmailDeltaStateStore>();
 builder.Services.AddSingleton<IInboundEmailRouter, ConfiguredEmailRouter>();
 if (graphInboundEnabled) builder.Services.AddHostedService<InboundEmailWorker>();
-if (!externalIntegrationsIsolated || graphEmailEnabled) builder.Services.AddHostedService<OutboundEmailWorker>();
+if (!externalIntegrationsIsolated || graphEmailEnabled || whatsAppSettings.Simulator is not null) builder.Services.AddHostedService<OutboundEmailWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.WebsiteIntakeWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.GalleryPushWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.GallerySelectionWorker>();
@@ -459,6 +461,7 @@ app.MapStudioClients();
 app.MapStudioUnifiedMessaging();
 StudioWhatsAppWebhook.Map(app);
 StudioWhatsAppConversations.Map(app);
+StudioWhatsAppSimulator.Map(app);
 app.MapStudioEmailAssociations();
 new FrontDeskIntakeStore(app.Services.GetRequiredService<StudioDatabase>()).EnsureSchema();
 app.MapStudioFulfillment();
@@ -867,14 +870,18 @@ app.MapPost("/api/conversations/{id:guid}/attachments", async (Guid id, IFormFil
         throw;
     }
 }).DisableAntiforgery();
-app.MapGet("/api/attachments/{id:guid}", (Guid id, ClaimsPrincipal user, AttachmentStore attachments, StudioStore store, WorkspaceAccessService workspaceAccess, JobAccessService jobAccess) =>
+app.MapGet("/api/attachments/{id:guid}", (Guid id, bool? inline, ClaimsPrincipal user, AttachmentStore attachments, StudioStore store, WorkspaceAccessService workspaceAccess, JobAccessService jobAccess) =>
 {
     StudioAttachment? attachment = attachments.Get(id); if (attachment is null) return Results.NotFound();
     StudioConversation? conversation = store.GetConversation(attachment.ConversationId); if (conversation is null) return Results.NotFound();
     bool allowed = workspaceAccess.HasPermission(user, conversation.WorkspaceId, "ViewAttachments") || (conversation.JobId.HasValue && jobAccess.HasPermission(user, conversation.JobId.Value, "ViewAttachments"));
     if (!allowed) return Results.Forbid();
     string path = attachments.GetPhysicalPath(attachment);
-    return File.Exists(path) ? Results.File(path, attachment.ContentType, attachment.FileName, enableRangeProcessing: true) : Results.NotFound();
+    bool playable = WhatsAppInlineAllowed(attachment.ContentType);
+    return File.Exists(path) ? Results.File(path, attachment.ContentType, inline == true && playable ? null : attachment.FileName,
+        enableRangeProcessing: true) : Results.NotFound();
+
+    static bool WhatsAppInlineAllowed(string mime) => mime is "audio/mpeg" or "audio/ogg" or "audio/mp4" or "audio/aac" or "video/mp4" or "image/jpeg" or "image/png";
 });
 
 app.MapGet("/api/accounts/summary", (StudioStore store) => Results.Ok(store.GetAccountsSummary()));

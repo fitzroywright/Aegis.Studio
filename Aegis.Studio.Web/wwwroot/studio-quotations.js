@@ -219,6 +219,8 @@
                 add('issue','Issue',['Draft'].includes(status)&&can('send'));
                 add('send','Send Quotation',['Draft','Issued'].includes(status)&&can('send'));
                 add('resend','Resend Quotation',status==='AwaitingAcceptance'&&can('send'));
+                add('whatsapp','Send PDF via WhatsApp',record.canWhatsApp&&['Issued','AwaitingAcceptance'].includes(status)&&can('send'));
+                const whatsappRequestId=record.canWhatsApp?crypto.randomUUID():null;
                 add('revise','Revise Quotation',!['Draft','ConvertedToBooking','Cancelled'].includes(status)&&can('revise'));
                 add('accept','Record Acceptance',['Issued','AwaitingAcceptance'].includes(status)&&can('accept'));
                 add('decline','Record Decline',['Issued','AwaitingAcceptance'].includes(status)&&can('accept'));
@@ -282,7 +284,11 @@
                         if(key==='edit'||key==='revise')await editor({
                             quote:q,revise:key==='revise',done:saved=>load(saved.id)
                         });
-                        else{
+                        else if(key==='whatsapp'){
+                            await json(`${route}/${q.id}/whatsapp`,{method:'POST',headers:{'Content-Type':'application/json'},
+                                body:JSON.stringify({requestId:whatsappRequestId,editVersion:q.editVersion})});
+                            detail.querySelector('[role=alert]').textContent='Quotation queued via WhatsApp. Check Unified Inbox for delivery status.';
+                        }else{
                             const changed=await act(q,key);
                             if(changed)await load(changed.id);
                         }

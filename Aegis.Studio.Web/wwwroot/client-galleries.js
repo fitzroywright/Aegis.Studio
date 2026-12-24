@@ -37,7 +37,7 @@ window.StudioClientGalleries = (() => {
             ['open',compact?'Open Gallery':'View Live Gallery',gallery.canOpen],
             ['copy',compact?'Copy Client Link':'Copy Customer Link',gallery.canCopy],
             ['email',compact?'Send Gallery Link by Email':'Send Gallery Link',gallery.canSend],
-            ['whatsapp','Share via WhatsApp',compact&&gallery.canWhatsApp],
+            ['whatsapp','Send via WhatsApp',compact&&gallery.canWhatsApp],
             ['instructions','Resend Access Instructions',compact&&gallery.canSend],
             ['manage','Manage Gallery',gallery.canManage],
             ['withdraw','Withdraw Gallery',gallery.canWithdraw]
@@ -153,7 +153,12 @@ window.StudioClientGalleries = (() => {
             revision++;
             try{
                 studioReportError(feedback,null);
-                if(['open','preview','whatsapp'].includes(action))await openTab(run);
+                if(['open','preview'].includes(action))await openTab(run);
+                else if(action==='whatsapp'){
+                    confirm('Send Gallery Link',`<p>Send the private sign-in link for <strong>${esc(gallery.title)}</strong> to the client on WhatsApp?</p>`,async()=>{
+                        await run();changed('WhatsApp message queued. Check Unified Inbox for delivery status.');
+                    });
+                }
                 else if(action==='copy'){
                     const link=run();
                     try{
