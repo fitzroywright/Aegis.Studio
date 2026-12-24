@@ -210,9 +210,14 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         string previous = r.GetString(1);
         DateTimeOffset previousAt = r.GetFieldValue<DateTimeOffset>(2);
         r.Close();
-        if (previous == "Read" || previous == "Delivered" && status != "Read" ||
-            previous == "Failed" && status == "Sent" && at <= previousAt ||
-            previous == "Sent" && status == "Failed" && at < previousAt) status = previous;
+        if (previous == "Read" && status != "Read" ||
+            previous == "Delivered" && status is "Sent" or "Failed" ||
+            previous == "Failed" && status == "Sent" ||
+            previous == "Sent" && status == "Failed" && at < previousAt)
+        {
+            tx.Commit();
+            return true;
+        }
 
         using var update = new NpgsqlCommand("""
             with recorded as (

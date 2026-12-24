@@ -134,6 +134,8 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
         {
             var conversation = store.GetConversation(conversationId) ?? throw new KeyNotFoundException();
             if (!Can(conversation, user, "ReplyRequester")) throw new UnauthorizedAccessException();
+            if (conversation.Channel == "WhatsApp")
+                throw new ArgumentException("Reply within the existing WhatsApp conversation.");
             using var source = new NpgsqlCommand("""
                 select coalesce(j.workspace_id,v.workspace_id),v.job_id,coalesce(j.client_id,v.client_id)
                 from studio_conversations v left join studio_jobs j on j.id=v.job_id where v.id=$1

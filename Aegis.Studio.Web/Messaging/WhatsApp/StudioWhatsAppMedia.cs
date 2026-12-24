@@ -31,9 +31,9 @@ internal sealed class StudioWhatsAppMedia(IHttpClientFactory clients,
         var original = attachments.GetBySourceKey(sourceKey);
         if (original is null)
         {
-            var (bytes, format) = simulatedBytes is null
-                ? await DownloadAsync(sender, mediaId!, incoming.Type, media, token)
-                : ValidateSimulation(incoming.Type, media, simulatedBytes);
+            var (bytes, format) = sender.IsSimulation
+                ? ValidateSimulation(incoming.Type, media, simulatedBytes ?? throw Rejected())
+                : await DownloadAsync(sender, mediaId!, incoming.Type, media, token);
             original = await attachments.AddBytesAsync(conversationId, SafeName(Text(media, "filename"), format.Extension, incoming.Type),
                 format.Mime, bytes, "External", "WhatsApp", token, sourceKey, messageId.ToString("D"));
         }

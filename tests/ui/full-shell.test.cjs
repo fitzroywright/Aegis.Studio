@@ -48,10 +48,10 @@ test('the full shell loads every operational screen with a shared data graph',as
  await w.studioNavigate('workspace-management');w.document.querySelector('[data-create-workspace]').click();const routeField=w.document.getElementById('workspaceRouteKey');assert.ok(routeField.closest('details'));assert.equal(routeField.closest('details').open,false);
  await w.studioNavigate('about');let finishDemo;const held=new Promise(r=>finishDemo=r),writes=[];w.studioDialogDecision=async()=>({confirmation:'REMOVE STUDIO DEMO DATA'});
  const loader=w.studioLoadDemoData;w.studioLoadDemoData=async(progress,options)=>{writes.push(options);await held;return {message:'Full demo generated.'};};
- const demoButton=w.document.querySelector('[data-load-demo]'),loadingDemo=demoButton.onclick();await new Promise(resolve=>setImmediate(resolve));assert.equal(demoButton.disabled,true);assert.match(w.document.querySelector('[data-demo-status]').textContent,/Starting full demo reset/);
+ const demoButton=w.document.querySelector('[data-load-demo]'),loadingDemo=demoButton.onclick();await new Promise(resolve=>setImmediate(resolve));assert.equal(demoButton.disabled,true);assert.match(w.document.querySelector('[data-demo-status]').textContent,/Starting demo generation/);
  finishDemo();await loadingDemo;assert.equal(demoButton.disabled,false);assert.deepEqual(JSON.parse(JSON.stringify(writes)),[{reset:true}]);assert.match(w.document.querySelector('[data-demo-status]').textContent,/demo generated/);
  w.studioLoadDemoData=async()=>{throw Error('Rolled back');};await demoButton.onclick();assert.equal(demoButton.disabled,false);assert.match(w.document.querySelector('[data-demo-status]').textContent,/Rolled back/);w.studioLoadDemoData=loader;
- try{await w.openWorkspaceJob('j0');await new Promise(r=>setTimeout(r,25));assert.ok(w.document.querySelector('.job-detail-board'),w.document.getElementById('detailPane').textContent);assert.equal(w.document.querySelectorAll('.jd-photo').length,12)}catch(e){errors.push('job: '+e.message)}
+ try{await w.openWorkspaceJob('j0');await new Promise(r=>setTimeout(r,25));assert.ok(w.document.querySelector('.job-detail-board'),w.document.getElementById('detailPane').textContent);assert.equal(w.document.querySelectorAll('.jd-photo').length,media('j0').assets.length)}catch(e){errors.push('job: '+e.message)}
  dom.window.close();assert.deepEqual(errors,[]);});
 
 test('cold workspace opening loads server permissions and presents actual denial in the shared view',async()=>{
