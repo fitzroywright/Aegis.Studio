@@ -197,7 +197,29 @@
 .studio-payment-fields { display: grid; gap: 10px; }
 .studio-payment-register-line { display: flex; flex: 1 0 100%; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
 .studio-payment-register { margin-inline-end: auto; font-size: .85em; }
-.studio-payment-register-line a.action { display: inline-flex; align-items: center; min-height: 30px; padding-inline: 8px; }
+.studio-payment-register-line .action:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 5px 12px;
+    border: 1px solid var(--theme-border);
+    border-radius: 6px;
+    background: var(--theme-surface);
+    color: var(--theme-text);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: none;
+}
+.studio-payment-register-line .action:not(:disabled):hover {
+    border-color: var(--theme-info, var(--theme-accent));
+    background: var(--theme-info-surface, var(--theme-accent-soft));
+}
+.studio-payment-register-line .action:focus-visible {
+    outline: 2px solid var(--theme-info, var(--theme-accent));
+    outline-offset: 2px;
+}
+.studio-payment-register-line[hidden],
+.studio-payment-register-line .action[hidden] { display: none; }
 .studio-payment-dialog .studio-payment-form .dialog-actions { margin-inline: -16px; padding-inline: 16px; }
 .studio-payment-form > [role=alert]:not(:empty) {
     padding: 7px 9px;

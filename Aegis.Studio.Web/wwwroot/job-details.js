@@ -23,12 +23,14 @@
   const minutes=Math.floor(Math.max(0,now-started)/60000),days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60);
   return days?`${days}d ${hours}h`:minutes>=60?`${hours}h ${minutes%60}m`:minutes?`${minutes}m`:'Less than a minute';
  }
- const photoPreview=(job,asset)=>`/api/jobs/${encodeURIComponent(job.id)}/versions/by-id/${encodeURIComponent(asset.versionId)}/preview`;
-  function bindImages(container,{recover=false}={}){
+ const photoVersionUrl=(job,asset)=>`/api/jobs/${encodeURIComponent(job.id)}/versions/by-id/${encodeURIComponent(asset.versionId)}`;
+ const photoPreview=(job,asset)=>photoVersionUrl(job,asset)+'/preview';
+  function bindImages(container,{recover=false,onUnavailable}={}){
    container.querySelectorAll('img').forEach(img=>{
     const unavailable=()=>{
      img.hidden=true;
      if(img.nextElementSibling)img.nextElementSibling.hidden=false;
+     onUnavailable?.(img);
     };
     img.onerror=recover?()=>{
      img.onerror=unavailable;
@@ -334,7 +336,7 @@
      q('[data-photo-next]').disabled=busy||index<0||(!more&&index>=items.length-1);
      q('[data-photo-position]').textContent=error||(busy?'Loading photos…':index<0?'Photo unavailable in this job':`${shown.fileName} · Photo ${index+1}${more?'':' of '+items.length}`);
      q('[data-photo-retry]').hidden=!error;
-     q('[data-photo-download]').href=`/api/jobs/${job.id}/versions/by-id/${shown.versionId}/content`;
+     q('[data-photo-download]').href=photoVersionUrl(job,shown)+'/content';
      q('[data-photo-download]').download=shown.fileName;
      q('[data-photo-favourite]').setAttribute('aria-pressed',String(favourites.has(shown.id)));
      q('[data-photo-favourite]').textContent=favourites.has(shown.id)?'♥ Favourite':'♡ Favourite';
@@ -493,8 +495,16 @@
    const query=mediaSearch.trim().toLocaleLowerCase();
    const assets=data.assets.filter(asset=>!query||asset.fileName.toLocaleLowerCase().includes(query));
    const grid=host.querySelector('.jd-contact-sheet');grid.classList.toggle('list',list);grid.dataset.thumbnailSize=thumbnailSize;
-   grid.innerHTML=assets.map(asset=>`<button type="button" class="jd-photo ${selected.has(asset.id)?'selected':''}" data-jd-asset="${escape(asset.id)}" aria-pressed="${selected.has(asset.id)}"><span class="jd-photo-image">${picture(asset)}</span><strong>${escape(asset.fileName)}</strong><small>${escape(asset.collection||'Unclassified')}</small><span class="jd-photo-status">${escape(asset.status||'Needs sorting')}</span></button>`).join('')||'<p class="jd-empty">'+(query?'No photographs match this page search.':submitted?'No photographs available in the current submission.':'No media here. Drop photos or use Upload to add them.')+'</p>';
-   bindImages(grid,{recover:submitted});
+   grid.innerHTML=assets.map(asset=>{
+    const tile=`<button type="button" class="jd-photo ${selected.has(asset.id)?'selected':''}" data-jd-asset="${escape(asset.id)}" aria-pressed="${selected.has(asset.id)}"><span class="jd-photo-image">${picture(asset)}</span><strong>${escape(asset.fileName)}</strong><small>${escape(asset.collection||'Unclassified')}</small><span class="jd-photo-status">${escape(asset.status||'Needs sorting')}</span></button>`;
+    if(!submitted||!isPreviewable(asset))return tile;
+    const original=photoVersionUrl(job,asset)+'/content';
+    return `<div class="jd-contact-sheet-item">${tile}<a class="jd-link jd-contact-sheet-download" href="${original}" download data-submitted-original hidden>Download original</a></div>`;
+   }).join('')||'<p class="jd-empty">'+(query?'No photographs match this page search.':submitted?'No photographs available in the current submission.':'No media here. Drop photos or use Upload to add them.')+'</p>';
+   bindImages(grid,{recover:submitted,onUnavailable:img=>{
+    const download=img.closest('.jd-contact-sheet-item')?.querySelector('[data-submitted-original]');
+    if(download)download.hidden=false;
+   }});
    grid.querySelectorAll('[data-jd-asset]').forEach(tile=>{const asset=data.assets.find(a=>a.id===tile.dataset.jdAsset);tile.onclick=()=>{selectedId=asset.id;if(selected.has(asset.id))selected.delete(asset.id);else selected.add(asset.id);syncSelection();};tile.ondblclick=()=>openPreview(asset);tile.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();openPreview(asset);}};});
    syncSelection();
   }
