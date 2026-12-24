@@ -10,8 +10,10 @@ using Aegis.Studio.Web.Messaging;
 using Aegis.Studio.Web.Messaging.WhatsApp;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.Storage;
 using Common.Messaging;
 using Common.Secrets;
+using Common.Storage;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -19,6 +21,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 using Xunit;
 using CrmFixture = Aegis.Studio.Web.Tests.CrmTests.Fixture;
 
@@ -118,7 +121,7 @@ public sealed class StudioWhatsAppTests
 
         f.SimulateLegacyWebhookNamespace();
         StudioUnifiedMessaging.EnsureSchema(db);
-        var restarted = new StudioWhatsAppInbound(db, Options, conversations);
+        var restarted = new StudioWhatsAppInbound(db, Options, conversations, f.Images);
         Assert.True(await restarted.ProcessNextAsync(default));
         Assert.True(await restarted.ProcessNextAsync(default));
         Assert.False(await restarted.ProcessNextAsync(default));
@@ -181,15 +184,79 @@ public sealed class StudioWhatsAppTests
         Assert.Equal("Read", f.Outbox.GetDelivery(key)!.Status);
     }
 
+    [StudioPostgresFact]
+    public async Task ReceivedImageUsesTheExistingAttachmentStoreAndRecoversAnOlderMessage()
+    {
+        await using var fixture = await Fixture.Create();
+        using var webhook = JsonDocument.Parse(Envelope("100", "200", Image("wamid.image")));
+        await fixture.Inbound.EnqueueAsync(StudioWhatsAppWebhook.Parse(webhook.RootElement, Options)!, default);
+        fixture.ImageProvider.Unavailable = true;
+        Assert.True(await fixture.Inbound.ProcessNextAsync(default));
+
+        var conversation = Assert.Single(fixture.Studio.GetConversations(null));
+        var message = Assert.Single(conversation.Messages);
+        Assert.Equal("Here is the reference", message.Body);
+        Assert.Empty(fixture.Attachments.GetForConversation(conversation.Id));
+
+        fixture.SimulateCompletedImageFromEarlierRelease(message.Id);
+        fixture.ImageProvider.Unavailable = false;
+        fixture.Inbound.Maintain();
+        Assert.True(await fixture.Inbound.ProcessNextAsync(default));
+        Assert.False(await fixture.Inbound.ProcessNextAsync(default));
+
+        var attachment = Assert.Single(fixture.Attachments.GetForConversation(conversation.Id));
+        Assert.Equal("Image.png", attachment.FileName);
+        Assert.Equal("image/png", attachment.ContentType);
+        Assert.Equal(FakeImageProvider.ImageBytes.Length, attachment.Size);
+        Assert.Equal(attachment.Id, fixture.LinkedAttachment(message.Id));
+        await using var read = await fixture.Attachments.OpenReadAsync(attachment);
+        using var bytes = new MemoryStream();
+        await read.CopyToAsync(bytes);
+        Assert.Equal(FakeImageProvider.ImageBytes, bytes.ToArray());
+        Assert.Single(fixture.Studio.GetConversation(conversation.Id)!.Messages);
+
+        await fixture.Inbound.EnqueueAsync(StudioWhatsAppWebhook.Parse(webhook.RootElement, Options)!, default);
+        fixture.Inbound.Maintain();
+        Assert.False(await fixture.Inbound.ProcessNextAsync(default));
+        Assert.Equal(2, fixture.ImageProvider.Lookups);
+        Assert.Single(fixture.Attachments.GetForConversation(conversation.Id));
+    }
+
+    [StudioPostgresFact]
+    public async Task ImageHashMismatchDoesNotStoreAnAttachmentOrHideTheMessage()
+    {
+        await using var fixture = await Fixture.Create();
+        fixture.ImageProvider.Corrupt = true;
+        using var webhook = JsonDocument.Parse(Envelope("100", "200", Image("wamid.badimage")));
+        await fixture.Inbound.EnqueueAsync(StudioWhatsAppWebhook.Parse(webhook.RootElement, Options)!, default);
+
+        Assert.True(await fixture.Inbound.ProcessNextAsync(default));
+        var conversation = Assert.Single(fixture.Studio.GetConversations(null));
+        Assert.Single(conversation.Messages);
+        Assert.Empty(fixture.Attachments.GetForConversation(conversation.Id));
+        Assert.Equal("ImageRejected", fixture.EventFailure("message:wamid.badimage"));
+        Assert.False(await fixture.Inbound.ProcessNextAsync(default));
+    }
+
+    private static object Image(string id) => new
+    {
+        id, from = Recipient.TrimStart('+'), type = "image",
+        image = new { id = "300", mime_type = "image/png", sha256 = FakeImageProvider.Checksum, caption = "Here is the reference" }
+    };
+
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly CrmFixture crm;
+        private readonly DirectoryInfo storage = Directory.CreateTempSubdirectory("studio-wa-media-");
         public StudioDatabase Database => crm.Db;
         public StudioStore Studio { get; }
         public StudioInquiryAssociations Associations { get; }
         public OutboundEmailStore Outbox { get; }
         public StudioWhatsAppConversations Conversations { get; }
         public StudioWhatsAppInbound Inbound { get; }
+        public AttachmentStore Attachments { get; }
+        public StudioWhatsAppImages Images { get; }
+        public FakeImageProvider ImageProvider { get; } = new();
         public Guid FrontDesk { get; }
         public ClaimsPrincipal Administrator { get; } = CrmFixture.User("admin", administrator: true);
         public ClaimsPrincipal Other { get; } = CrmFixture.User("outside");
@@ -206,7 +273,10 @@ public sealed class StudioWhatsAppTests
             Associations.EnsureSchema();
             Outbox = new(Database, workspaces);
             Conversations = new(Database, Options, Studio, workspaces, new(Database), new(Database));
-            Inbound = new(Database, Options, Conversations);
+            Attachments = new(new MediaEnvironment(storage.FullName), new ConfigurationBuilder().Build(),
+                Database, new LocalFileStorage(storage.FullName));
+            Images = new(Options, ImageProvider, new TestSecrets(), Attachments, Database);
+            Inbound = new(Database, Options, Conversations, Images);
             crm.Sql("create or replace function studio_client_reminder_dispatchable(uuid) returns boolean language sql as 'select false'");
         }
 
@@ -226,7 +296,25 @@ public sealed class StudioWhatsAppTests
         public void SimulateLegacyWebhookNamespace() =>
             crm.Sql("update studio_whatsapp_events set provider_scope='Test:'||substr(provider_scope,6)");
 
-        public ValueTask DisposeAsync() => crm.DisposeAsync();
+        public void SimulateCompletedImageFromEarlierRelease(Guid messageId)
+        {
+            crm.Sql("update studio_whatsapp_events set state='Complete',completed_at=now() where kind='message'");
+            crm.Sql("update studio_messages set body='WhatsApp image (open in WhatsApp). Here is the reference' where id=$1", messageId);
+        }
+
+        public Guid LinkedAttachment(Guid messageId) => (Guid)crm.Scalar(
+            "select (metadata->>'attachmentId')::uuid from studio_whatsapp_messages where message_id=$1", messageId)!;
+
+        public string? EventFailure(string eventKey) => crm.Scalar(
+            "select failure_code from studio_whatsapp_events where event_key=$1 and state='Failed'", eventKey) as string;
+
+        public async ValueTask DisposeAsync()
+        {
+            await crm.DisposeAsync();
+            ImageProvider.Dispose();
+            storage.Delete(recursive: true);
+        }
+
     }
 
     private static object Inbound(string id, string from, string body) => new
@@ -264,6 +352,58 @@ public sealed class StudioWhatsAppTests
         });
         public async Task<string> GetRequiredAsync(string name, CancellationToken token = default) => (await GetAsync(name, token))!;
         public Task<string?> GetSecretAsync(string name, CancellationToken cancellationToken = default) => GetAsync(name, cancellationToken);
+    }
+
+    private sealed class MediaEnvironment(string path) : IWebHostEnvironment
+    {
+        public string ApplicationName { get; set; } = "Studio WhatsApp tests";
+        public string EnvironmentName { get; set; } = "Test";
+        public string ContentRootPath { get; set; } = path;
+        public string WebRootPath { get; set; } = path;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class FakeImageProvider : HttpMessageHandler, IHttpClientFactory
+    {
+        public static byte[] ImageBytes { get; } = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAZsAAAAASUVORK5CYII=");
+        public static string Checksum => Convert.ToBase64String(SHA256.HashData(ImageBytes));
+        public int Lookups { get; private set; }
+        public bool Unavailable { get; set; }
+        public bool Corrupt { get; set; }
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("fixture-access-token", request.Headers.Authorization!.Parameter);
+            if (request.RequestUri!.Host == "graph.facebook.com")
+            {
+                Assert.Equal("/v23.0/300?phone_number_id=100", request.RequestUri.PathAndQuery);
+                Lookups++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        id = "300", url = $"https://lookaside.fbsbx.com/images/?version={Lookups}",
+                        mime_type = "image/png", file_size = ImageBytes.Length,
+                        sha256 = Convert.ToHexString(SHA256.HashData(ImageBytes))
+                    })
+                });
+            }
+
+            Assert.Equal("lookaside.fbsbx.com", request.RequestUri.Host);
+            if (Unavailable) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            var bytes = ImageBytes.ToArray();
+            if (Corrupt) bytes[8] ^= 1;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(bytes)
+                {
+                    Headers = { ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png") }
+                }
+            });
+        }
     }
 
     private sealed class FakeMeta : HttpMessageHandler, IHttpClientFactory

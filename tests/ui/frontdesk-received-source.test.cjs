@@ -28,8 +28,16 @@ test('The unified grid retains intake metadata and the Enquiries filter selects 
 test('WhatsApp Source selects received WhatsApp enquiries in Front Desk',async t=>{
  const {w,fixture,render,settle}=setup(t);
  intake(fixture);
- fixture.enquiries.push({id:'wa',channel:'WhatsApp',subject:'WhatsApp question',contactName:'WhatsApp client'});
+ fixture.enquiries.push({id:'wa',channel:'WhatsApp',subject:'WhatsApp · Customer',contactName:'Customer'});
  fixture.intake.push({conversationId:'wa',source:'WhatsApp',receivedAtUtc:'2026-10-29T14:00:00Z'});
+ fixture.custom=url=>{
+  if(url==='/api/conversations/wa')return {channel:'WhatsApp',messages:[
+   {body:'Earlier enquiry',externalMessageId:'wamid.one'},
+   {body:'Here is the reference',externalMessageId:'wamid.two'},
+   {body:'An internal note',visibility:'Internal'}
+  ]};
+  if(url==='/api/conversations/wa/attachments')return [{id:'photo',fileName:'Image.jpg'}];
+ };
  await render();
  change(w,'[data-fd-type]','enquiries');
  change(w,'[data-fd-source]','WhatsApp');
@@ -38,6 +46,14 @@ test('WhatsApp Source selects received WhatsApp enquiries in Front Desk',async t
  const rows=[...w.document.querySelectorAll('[data-fd-row-open]')];
  assert.deepEqual(rows.map(row=>row.dataset.fdRowOpen),['wa']);
  assert.equal(rows[0].querySelector('.fd-source').textContent,'WhatsApp');
+ rows[0].click();
+ await settle();
+ const sidebar=w.document.querySelector('.fd-enquiry-panel');
+ assert.equal(sidebar.querySelector('.fd-context-subject h3').textContent,'Enquiry · Customer');
+ assert.equal(sidebar.querySelector('.fd-context-tags').textContent.trim(),'Enquiry');
+ assert.match(sidebar.querySelector('.fd-message-body').textContent,/Here is the reference/);
+ assert.equal(sidebar.querySelector('[data-fd-message-files] a').getAttribute('href'),'/api/attachments/photo');
+ assert.equal(sidebar.querySelector('[data-studio-attachment-name]').dataset.studioAttachmentName,'Image.jpg');
 });
 test('unknown metadata displays dashes without inventing a received or appointment date',async t=>{
  const {w,fixture,render}=setup(t);intake(fixture);fixture.intake[0].source='Unknown';fixture.intake[0].receivedAtUtc=null;await render();change(w,'[data-fd-type]','all');const row=w.document.querySelector('[data-fd-row-open="booking-expected"]');assert.equal(row.querySelector('.fd-received').textContent,'—');assert.equal(row.querySelector('.fd-type').textContent,'Appointment');assert.equal(row.querySelector('.fd-source').textContent,'—');assert.equal(w.document.querySelector('select option[value="Unknown"]'),null);

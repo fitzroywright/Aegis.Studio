@@ -246,16 +246,19 @@
             const selected = inboxSelection === message.id;
             const job = inboxJob(thread);
             const recipient = inboxRecipient(message,thread);
+            const whatsapp = thread.channel === 'WhatsApp';
+            const showChannelIcon = whatsapp && inboxChannel === 'WhatsApp';
+            const subject = whatsapp ? StudioWhatsAppReply.subject(inboxSubject(message)) : inboxSubject(message);
             return `<button type="button" data-inbox-thread="${esc(thread.id)}" data-inbox-message="${esc(message.id)}"
                 class="studio-inbox-message-row${isUnread?' is-unread':''}${selected?' selected':''}" aria-current="${selected}">
-                <span class="studio-inbox-message-initials" ${thread.channel==='WhatsApp'?'role="img" aria-label="WhatsApp"':'aria-hidden="true"'}>${thread.channel==='WhatsApp'?whatsappIcon:esc(initials)}</span>
+                <span class="studio-inbox-message-initials" ${showChannelIcon?'role="img" aria-label="WhatsApp"':'aria-hidden="true"'}>${showChannelIcon?whatsappIcon:esc(initials)}</span>
                 <span class="studio-inbox-message-content">
                     <span class="studio-inbox-message-top">
                         <strong class="studio-inbox-message-sender" title="${esc(sender)}">${esc(sender)}</strong>
                         <time title="${esc(message.createdAtUtc ? new Date(message.createdAtUtc).toLocaleString() : '')}">${esc(inboxDate(message.createdAtUtc))}</time>
                         ${isUnread?'<span class="studio-inbox-unread-dot" role="img" aria-label="Unread"></span>':''}
                     </span>
-                    <span class="studio-inbox-message-subject" title="${esc(inboxSubject(message))}">${isSystemMessage?systemTag+' ':''}${esc(inboxSubject(message))}</span>
+                    <span class="studio-inbox-message-subject" title="${esc(subject)}">${isSystemMessage?systemTag+' ':''}${esc(subject)}</span>
                     <span class="studio-inbox-message-preview">${esc(inboxMessagePreview(message))}</span>
                     <span class="studio-inbox-message-recipient" title="${esc(job==='—'?'To: '+recipient:job+' · To: '+recipient)}">${job==='—'?'':esc(job)+' · '}To: ${esc(recipient)}</span>
                 </span>
@@ -634,17 +637,20 @@
         const target=document.getElementById('messageConversationPane');
         const conversation=await json('/api/conversations/'+id);
         const whatsapp=conversation.channel==='WhatsApp';
-        const [identities,files,state]=await Promise.all(whatsapp
-            ? [null,[],json('/api/conversations/'+id+'/whatsapp')]
-            : [json('/api/conversations/'+id+'/sending-identities').catch(()=>null),json('/api/conversations/'+id+'/attachments').catch(()=>[]),null]);
+        const [identities,files,state]=await Promise.all([
+            whatsapp ? null : json('/api/conversations/'+id+'/sending-identities').catch(()=>null),
+            json('/api/conversations/'+id+'/attachments').catch(()=>[]),
+            whatsapp ? json('/api/conversations/'+id+'/whatsapp') : null
+        ]);
+        const subject=whatsapp?StudioWhatsAppReply.subject(conversation.subject):conversation.subject;
         const messageStates=new Map((state?.messages||[]).map(message=>[message.messageId,message]));
         const providerMessages=new Map(conversation.messages.map(message=>[message.externalMessageId||messageStates.get(message.id)?.providerMessageId,message]));
         const pane=document.getElementById('messageConversationPane');if(!pane||pane!==target||revision!==threadRevision)return false;
-        setConversationContext(conversation.subject,'Client conversation',identities?.identities?.find(i=>i.isDefault)?.label||'Workspace',conversation.contactName);
+        setConversationContext(subject,'Client conversation',identities?.identities?.find(i=>i.isDefault)?.label||'Workspace',conversation.contactName);
         const senders=(identities?.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
-        const replyChoices=whatsapp?[{type:'WhatsApp',label:'WhatsApp'}]:senders.length?senders:[{type:'Workspace',label:'Reply'}];
+        const replyChoices=whatsapp?[{type:'WhatsApp',label:'Reply'}]:senders.length?senders:[{type:'Workspace',label:'Reply'}];
         const defaultSender=senders.find(identity=>identity.type===identities?.defaultIdentity)?.type||senders.find(identity=>identity.isDefault)?.type||senders[0]?.type||'Workspace';
-        renderInboxReader(pane, conversation.subject, [conversation.contactName, conversation.contactAddress, conversation.channel,
+        renderInboxReader(pane, subject, [conversation.contactName, conversation.contactAddress, whatsapp?null:conversation.channel,
             state?StudioWhatsAppReply.windowLabel(state):null].filter(Boolean).join(' · '),
             `<div class="studio-message-history">${conversation.messages.map(m=>{
                 const outbound=messageStates.get(m.id);
@@ -702,7 +708,7 @@
         const updateReplyMode=()=>{
             const internal=replyMode.value==='Internal';
             const identity=senders.find(identity=>identity.type===replyMode.value);
-            sendButton.textContent=internal?'Add internal note':whatsapp?'Send WhatsApp':identity?'Send as '+(identity.type==='Self'?'Myself':'Workspace'):'Send';
+            sendButton.textContent=internal?'Add internal note':identity?'Send as '+(identity.type==='Self'?'Myself':'Workspace'):'Send';
             sendButton.title=internal?'Add an internal note':identity?.label||'Send reply';
             replyMode.title=replyMode.selectedOptions[0]?.textContent||'Choose reply action';
             const canSend=whatsappReply?.update()??true;

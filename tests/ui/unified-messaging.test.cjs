@@ -287,6 +287,7 @@ test('WhatsApp Inbox filters, marks messages read and queues text replies in the
    return base(url,options);
   };
   await w.showStudioMessages();
+  assert.equal(w.document.querySelector('[aria-label="WhatsApp"] svg'),null);
   const mailbox=w.document.getElementById('studioInboxMailbox');
   mailbox.value='workspace';mailbox.dispatchEvent(new w.Event('change'));
   await new Promise(resolve=>setImmediate(resolve));

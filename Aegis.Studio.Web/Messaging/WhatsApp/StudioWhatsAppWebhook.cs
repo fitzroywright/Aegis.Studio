@@ -162,7 +162,7 @@ internal static class StudioWhatsAppWebhook
         {
             "text" => Text(data, "body") ?? "Empty WhatsApp message",
             "audio" => IsVoice(data) ? "WhatsApp voice note (open in WhatsApp)" : "WhatsApp audio (open in WhatsApp)",
-            "image" => "WhatsApp image (open in WhatsApp). " + Text(data, "caption"),
+            "image" => ImageBody(data),
             "video" => "WhatsApp video (open in WhatsApp). " + Text(data, "caption"),
             "document" => "WhatsApp document (open in WhatsApp). " + Text(data, "caption"),
             "location" => string.Join("\n", new[] { Text(data, "name"), Text(data, "address"), Coordinates(data) }.Where(x => !string.IsNullOrEmpty(x))),
@@ -174,6 +174,9 @@ internal static class StudioWhatsAppWebhook
             type, body, Timestamp(message, now), Text(Field(message, "context"), "id"),
             Text(message, "from_user_id") ?? Text(contact, "user_id"));
     }
+
+    private static string ImageBody(JsonElement image) =>
+        Text(image, "caption")?.Trim() is { Length: > 0 } caption ? caption : "Image attachment";
 
     internal static bool IsVoice(JsonElement media) => Field(media, "voice").ValueKind == JsonValueKind.True;
     internal static string? Text(JsonElement value, string key) => Field(value, key) is { ValueKind: JsonValueKind.String } element ? element.GetString() : null;

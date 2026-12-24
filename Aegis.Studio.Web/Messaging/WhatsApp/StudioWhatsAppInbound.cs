@@ -8,7 +8,7 @@ using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
 internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhatsAppOptions options,
-    StudioWhatsAppConversations conversations)
+    StudioWhatsAppConversations conversations, StudioWhatsAppImages images)
 {
     public async Task EnqueueAsync(IReadOnlyList<WhatsAppEvent> events, CancellationToken token)
     {
@@ -49,7 +49,13 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         {
             if (options.Enabled && !options.Allows(item.Participant))
                 throw new WhatsAppDispatchException("ParticipantNotApproved");
-            if (item.Kind == "message") Import(item);
+            if (item.Kind == "message")
+            {
+                var incoming = ReadIncoming(item, DateTimeOffset.UtcNow);
+                var (conversationId, messageId) = Import(item, incoming);
+                if (incoming.Type == "image")
+                    await images.ImportAsync(item, incoming, conversationId, messageId, token);
+            }
             else if (!ApplyStatus(item)) throw new WhatsAppDispatchException("AwaitingOutboundCorrelation");
         }
         catch (Exception ex) when (!token.IsCancellationRequested)
@@ -63,12 +69,12 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         }
         using var save = new NpgsqlCommand("""
             update studio_whatsapp_events set attempts=attempts+1,
-                state=case when $3::text is null then 'Complete' when attempts+1>=12 then 'Failed' else 'Pending' end,
+                state=case when $3::text is null then 'Complete' when $3=$5 or attempts+1>=12 then 'Failed' else 'Pending' end,
                 next_attempt_at=now()+$4 * interval '1 second',
                 completed_at=case when $3::text is null then now() else null end,failure_code=$3
             where provider_scope=$1 and event_key=$2
             """, c, tx);
-        Add(save, options.Scope, item.Key, failure, Math.Min(3600, 5 * (1 << Math.Min(10, attempts))));
+        Add(save, options.Scope, item.Key, failure, Math.Min(3600, 5 * (1 << Math.Min(10, attempts))), StudioWhatsAppImages.RejectedCode);
         await save.ExecuteNonQueryAsync(token);
         await tx.CommitAsync(token);
         return true;
@@ -77,13 +83,26 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
     public void Maintain()
     {
         using var c = database.OpenConnection();
-        using var cmd = new NpgsqlCommand("""
+        using var retention = new NpgsqlCommand("""
             update studio_whatsapp_events set payload=null
             where provider_scope=$1 and payload is not null and received_at<now()-$2 * interval '1 day'
-            and state in ('Complete','Failed');
+              and state in ('Complete','Failed')
             """, c);
-        Add(cmd, options.Scope, 30);
-        cmd.ExecuteNonQuery();
+        Add(retention, options.Scope, 30);
+        retention.ExecuteNonQuery();
+
+        // Older releases retained incoming image events without saving their attachments.
+        using var backfill = new NpgsqlCommand("""
+            update studio_whatsapp_events e
+            set state='Pending', attempts=0, next_attempt_at=now(), completed_at=null
+            from studio_whatsapp_messages m
+            where e.provider_scope=$1 and e.provider_scope=m.provider_scope and e.kind='message'
+              and e.state='Complete' and e.payload->'message'->>'type'='image'
+              and (cardinality($2::text[])=0 or e.participant=any($2))
+              and e.event_key='message:'||m.provider_message_id and not (m.metadata ? 'attachmentId')
+            """, c);
+        Add(backfill, options.Scope, options.AllowedParticipants);
+        backfill.ExecuteNonQuery();
     }
 
     public void RetryFailed()
@@ -111,35 +130,44 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         return rows;
     }
 
-    private void Import(WhatsAppEvent item)
+    private (Guid ConversationId, Guid MessageId) Import(WhatsAppEvent item, WhatsAppIncoming incoming)
     {
-        var incoming = ReadIncoming(item, DateTimeOffset.UtcNow);
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         Guid conversation = conversations.GetOrCreate(c, tx, item.Participant, incoming.Name, incoming.Sender, incoming.At);
         using var prior = new NpgsqlCommand("""
-            select exists(select 1 from studio_whatsapp_messages where provider_scope=$1 and provider_message_id=$2)
+            select m.conversation_id,m.id from studio_whatsapp_messages w join studio_messages m on m.id=w.message_id
+            where w.provider_scope=$1 and w.provider_message_id=$2
             """, c, tx);
         Add(prior, options.Scope, incoming.Id);
-        if (!(bool)prior.ExecuteScalar()!)
+        using var existing = prior.ExecuteReader();
+        if (existing.Read())
         {
-            using var insert = new NpgsqlCommand("""
-                with created as (
-                    insert into studio_messages(id,conversation_id,author_display_name,visibility,body,created_at_utc,external_message_id)
-                    values($1,$2,$3,'External',$4,$5,$6) returning id
-                )
-                insert into studio_whatsapp_messages(message_id,provider_scope,provider_message_id,provider_type,reply_to_provider_id,metadata)
-                select id,$7,$6,$8,$9,$10::jsonb from created
-                """, c, tx);
-            Add(insert, Guid.NewGuid(), conversation, incoming.Name, incoming.Body, incoming.At, incoming.Id, options.Scope,
-                incoming.Type, incoming.ReplyTo, JsonSerializer.Serialize(new
-                {
-                    sender = incoming.Sender, recipient = item.Participant, phoneNumberId = options.PhoneNumberId,
-                    messagingAccountId = options.MessagingAccountId, businessScopedUserId = incoming.BusinessScopedUserId
-                }));
-            insert.ExecuteNonQuery();
+            var match = (existing.GetGuid(0), existing.GetGuid(1));
+            existing.Close();
+            tx.Commit();
+            return match;
         }
+        existing.Close();
+
+        Guid message = Guid.NewGuid();
+        using var insert = new NpgsqlCommand("""
+            with created as (
+                insert into studio_messages(id,conversation_id,author_display_name,visibility,body,created_at_utc,external_message_id)
+                values($1,$2,$3,'External',$4,$5,$6) returning id
+            )
+            insert into studio_whatsapp_messages(message_id,provider_scope,provider_message_id,provider_type,reply_to_provider_id,metadata)
+            select id,$7,$6,$8,$9,$10::jsonb from created
+            """, c, tx);
+        Add(insert, message, conversation, incoming.Name, incoming.Body, incoming.At, incoming.Id, options.Scope,
+            incoming.Type, incoming.ReplyTo, JsonSerializer.Serialize(new
+            {
+                sender = incoming.Sender, recipient = item.Participant, phoneNumberId = options.PhoneNumberId,
+                messagingAccountId = options.MessagingAccountId, businessScopedUserId = incoming.BusinessScopedUserId
+            }));
+        insert.ExecuteNonQuery();
         tx.Commit();
+        return (conversation, message);
     }
 
     private bool ApplyStatus(WhatsAppEvent item)

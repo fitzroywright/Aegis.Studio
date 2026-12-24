@@ -220,6 +220,7 @@ if (whatsAppOptions.Enabled)
     builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 builder.Services.AddSingleton<StudioWhatsAppInbound>();
 builder.Services.AddSingleton<StudioWhatsAppConversations>();
+builder.Services.AddSingleton<StudioWhatsAppImages>();
 builder.Services.AddHttpClient(StudioWhatsAppChannel.ClientName, client => client.Timeout = TimeSpan.FromSeconds(45))
     .RemoveAllLoggers()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });

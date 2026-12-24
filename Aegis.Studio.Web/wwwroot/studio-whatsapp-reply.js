@@ -11,8 +11,8 @@
             : 'Service window closed';
     }
 
-    function fields(state) {
-        return `<div data-whatsapp-fields>
+    function fields(state, { showTemplatesWhileOpen = true } = {}) {
+        return `<div data-whatsapp-fields ${!showTemplatesWhileOpen && windowOpen(state) ? 'hidden' : ''}>
             <label>Message type<select name="template">
                 <option value="">${windowOpen(state) ? 'Text reply' : 'Choose an approved template'}</option>
                 ${state.templates.map((template, index) => `<option value="${index}">${esc(template.name)} · ${esc(template.language)}</option>`).join('')}
@@ -21,7 +21,7 @@
         </div>`;
     }
 
-    function bind(form, state, { replyToMessageId, bodyLabel, isInternal, onChange }) {
+    function bind(form, state, { replyToMessageId, bodyLabel, isInternal, onChange, showTemplatesWhileOpen = true }) {
         const { body, template } = form.elements;
         const requestId = crypto.randomUUID();
         const templateFields = form.querySelector('[data-whatsapp-fields]');
@@ -32,7 +32,7 @@
             const internal = isInternal();
             const open = windowOpen(state);
             const selected = selection();
-            templateFields.hidden = internal;
+            templateFields.hidden = internal || (open && !showTemplatesWhileOpen);
             template.options[0].textContent = open ? 'Text reply' : 'Choose an approved template';
             body.hidden = !internal && (!open || !!selected);
             bodyLabel.hidden = body.hidden;
@@ -65,5 +65,6 @@
         };
     }
 
-    root.StudioWhatsAppReply = { fields, bind, windowLabel };
+    const subject = value => String(value ?? '').replace(/^WhatsApp · /, 'Enquiry · ');
+    root.StudioWhatsAppReply = { fields, bind, windowLabel, subject };
 })(window);

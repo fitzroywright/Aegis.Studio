@@ -36,7 +36,7 @@ module.exports=function setup(t){
  }
  if(url.endsWith('/access'))return {permissions:{viewFinancials:true,usePos:true,refundVoidPos:true}};
  if(url.endsWith('/connected-workflow'))return{canManage:true,data:{owner:'Lisa Brown',sessions:[{crew:[{user_name:'Daniel'}]}]}};if(url.endsWith('/session-plan'))return[{name:'Alicia Campbell',isSystem:false}];if(url.endsWith('/operations/audit'))return[{action:'FrontDeskCheckIn',detail:'Client checked in',createdAtUtc:'2026-10-29T13:04:00Z'}];if(url.endsWith('/check-in'))return{};throw Error('Unexpected '+url);};
- for(const file of ['studio-dialog.js','studio-payment.js','commercial-finance.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
+ for(const file of ['studio-dialog.js','studio-payment.js','commercial-finance.js','studio-whatsapp-reply.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
  w.studioNavigate=async(view,options)=>fixture.actions.push(['navigate',view,options]);w.studioLaunchNewBooking=async()=>fixture.actions.push(['booking']);w.launchFrontDeskPos=async(action,context)=>fixture.actions.push(['pos',action,context]);w.pickFrontDeskFinancialAction=async action=>fixture.actions.push(['financial',action]);w.StudioWorkflow={open:async(job,selector)=>{fixture.actions.push(['workflow',job,selector]);return w.studioDialog('Report','');}};
  w.takeFrontDeskPayment=entry=>w.launchFrontDeskPos('TakePayment',{jobId:entry.jobId});
  w.eval(fs.readFileSync(path.join(root,'client-galleries.js'),'utf8'));

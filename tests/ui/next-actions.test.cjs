@@ -108,7 +108,8 @@ test('Front Desk WhatsApp replies retain their identifier and context across a r
  };
  const dialog=await w.StudioNextActions.openEnquiry('c',{focusReply:true});
  const form=dialog.querySelector('form'),send=form.querySelector('[type=submit]');
- assert.equal(send.textContent,'Send WhatsApp');
+ assert.equal(send.textContent,'Send');
+ assert.equal(form.querySelector('[data-whatsapp-fields]').hidden,true);
  assert.equal(form.elements.files,undefined);
  assert.equal(form.querySelector('button[value=Workspace]'),null);
  form.elements.body.value='Friday works.';
@@ -138,7 +139,7 @@ test('Front Desk requires an approved template when the WhatsApp service window 
  };
  let dialog=await w.StudioNextActions.openEnquiry('c',{focusReply:true});
  let form=dialog.querySelector('form'),send=form.querySelector('[type=submit]');
- assert.match(dialog.textContent,/Service window closed/);
+ assert.match(dialog.textContent,/Choose an approved template/);
  assert.equal(send.disabled,true);
  assert.equal(form.elements.body.hidden,true);
  assert.equal(w.document.activeElement,form.elements.template);

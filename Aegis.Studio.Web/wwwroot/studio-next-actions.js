@@ -138,7 +138,7 @@
    host.innerHTML=`
     <${contentTag} class="studio-enquiry-content${canReply?' studio-enquiry-reply':''}"${canReply?' aria-label="Message composer"':''}>
     <header class="studio-enquiry-recipient">
-     <h3>${esc(conversation.subject)}</h3>
+     <h3>${esc(whatsapp?StudioWhatsAppReply.subject(conversation.subject):conversation.subject)}</h3>
      <p>${esc(contact||'Contact not supplied')}</p>
     </header>
     <section class="studio-enquiry-thread" aria-label="Messages and reply">
@@ -157,9 +157,8 @@
      </details>
      ${canReply?`<div class="studio-compact-form studio-enquiry-composer">
       <h3>Reply</h3>
-      ${whatsapp?`<p>${esc(StudioWhatsAppReply.windowLabel(whatsapp))}</p>`:''}
       <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="${whatsapp?4096:10000}" placeholder="Write your reply…"></textarea></label>
-      ${whatsapp?StudioWhatsAppReply.fields(whatsapp):''}
+      ${whatsapp?StudioWhatsAppReply.fields(whatsapp,{showTemplatesWhileOpen:false}):''}
       <p role="alert"></p>
      </div>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
     </section>
@@ -168,11 +167,11 @@
      ${canReply?`<div class="studio-enquiry-reply-actions">
         ${!whatsapp&&identities.canAttach===true?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
         <div class="studio-enquiry-send" role="group" aria-label="Send message">
-         <button type="submit" class="primary studio-enquiry-button"${defaultSender?` title="${esc(defaultSender.label)}"`:''}>${whatsapp?'Send WhatsApp':'Send'}</button>
+         <button type="submit" class="primary studio-enquiry-button"${defaultSender?` title="${esc(defaultSender.label)}"`:''}>Send</button>
          <details class="studio-enquiry-send-options">
           <summary class="studio-enquiry-button" aria-label="More send options" title="More send options"><span aria-hidden="true">▾</span></summary>
           <div class="studio-enquiry-send-choices">
-           <button type="button" value=""${defaultSender?` title="${esc(defaultSender.label)}"`:''}>${whatsapp?'Send WhatsApp':'Send'}</button>
+           <button type="button" value=""${defaultSender?` title="${esc(defaultSender.label)}"`:''}>Send</button>
            ${workspaceSender?`<button type="button" value="Workspace" title="${esc(workspaceSender.label)}">Send as Workspace</button>`:''}
            ${selfSender?`<button type="button" value="Self" title="${esc(selfSender.label)}">Send as Myself</button>`:''}
            <button type="button" value="Internal">Send as Internal Note</button>
@@ -209,7 +208,8 @@
      replyToMessageId:messages.findLast(message=>message.externalMessageId)?.id,
      bodyLabel:form.elements.body.closest('label'),
      isInternal:()=>mode==='Internal',
-     onChange:()=>updateSend()
+     onChange:()=>updateSend(),
+     showTemplatesWhileOpen:false
     }):null;
     const updateSend=()=>{
      const canSend=whatsappReply?.update()??true;

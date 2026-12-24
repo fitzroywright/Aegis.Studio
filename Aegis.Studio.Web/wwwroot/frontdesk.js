@@ -325,7 +325,7 @@ function frontDeskFilterEntries(entries){
 function frontDeskEntryType(entry){return entry.systemMessage?'System Message':entry.kind==='enquiry'?'Enquiry':entry.startsAtUtc||entry.date?'Appointment':entry.kind==='request'?'Booking':'Job';}
 function frontDeskEntryTypeLabel(entry){
  const type=frontDeskEntryType(entry),source=entry.source?.trim();
- if(!source||source.toLowerCase()==='unknown')return type;
+ if(!source||['unknown','whatsapp'].includes(source.toLowerCase()))return type;
  const label=/^web ?site$/i.test(source)?'Web Site':source;
  return label+' '+type;
 }
@@ -353,7 +353,7 @@ function renderFrontDesk(bookingId){
  if(!['all','today','enquiries','bookings','jobs','sales','system'].includes(frontDeskTab))frontDeskTab='today';
  const search=genericView.querySelector('#frontDeskSearch'),focused=search===document.activeElement,range=search?[search.selectionStart,search.selectionEnd]:null;
  const bookedConversations=new Set(frontDeskRequests.map(booking=>booking.request?.conversationId));
- const enquiries=frontDeskEnquiries.filter(e=>e&&!bookedConversations.has(e.id)).map(e=>({kind:'enquiry',id:e.id,name:e.contactName||'New inquiry',title:e.subject||'Inquiry',conversationId:e.id,reference:e.intakeReference||'',contact:e.contactAddress,created:e.createdAtUtc,source:e.channel,location:frontDeskLocationName(e.location),enquiry:e}));
+ const enquiries=frontDeskEnquiries.filter(e=>e&&!bookedConversations.has(e.id)).map(e=>({kind:'enquiry',id:e.id,name:e.contactName||'New inquiry',title:(e.channel==='WhatsApp'?StudioWhatsAppReply.subject(e.subject):e.subject)||'Inquiry',conversationId:e.id,reference:e.intakeReference||'',contact:e.contactAddress,created:e.createdAtUtc,source:e.channel,location:frontDeskLocationName(e.location),enquiry:e}));
  const appointments=frontDeskEntries(['all','bookings','jobs'].includes(frontDeskTab));
  const locationEntries=appointments;
  const systemEntries=frontDeskIntake.filter(item=>item.systemMessage&&(!frontDeskDashboardWorkspace||String(item.systemMessage.workspaceId)===frontDeskDashboardWorkspace)).map(intake=>({
@@ -751,7 +751,10 @@ function frontDeskSelectedMarkup(entry){
  const nextMarkup='<div data-fd-selected-next></div>';
  if(entry.kind==='enquiry'){
   const enquiryDetail=frontDeskDetails.get('enquiry:'+entry.id),conversation=enquiryDetail?.conversation;
-  const original=conversation?.messages?.find(message=>message.visibility!=='Internal'&&message.body)
+  const isWhatsApp=conversation?.channel==='WhatsApp'||entry.source==='WhatsApp';
+  const messages=conversation?.messages||[];
+  const original=(isWhatsApp?messages.findLast(message=>message.externalMessageId&&message.body):
+    messages.find(message=>message.visibility!=='Internal'&&message.body))
    ||{body:entry.enquiry?.body||entry.enquiry?.message||entry.enquiry?.preview};
   const isEmail=String(conversation?.channel||entry.source).toLowerCase()==='email';
   const recipients=Array.isArray(original.recipientAddresses)?original.recipientAddresses.join(', '):'';
