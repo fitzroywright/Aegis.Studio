@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Messaging.WhatsApp;
 using Common.Messaging;
 using Common.Messaging.Channels.MicrosoftGraph;
 using System.Text.Json;
@@ -24,6 +25,32 @@ public sealed class OutboundEmailWorker : BackgroundService
         foreach(var channel in externalChannels)
             if(channel.Channel is MessageChannel.MsEmail or MessageChannel.WhatsApp)channels.TryAdd(channel.Channel==MessageChannel.MsEmail?"Email":"WhatsApp",channel);
     }
+    private async Task DispatchWhatsAppAsync(StudioWhatsAppChannel channel, OutboundEmail message, Guid lease, CancellationToken token)
+    {
+        try
+        {
+            var metadata = JsonSerializer.Deserialize<Dictionary<string, string>>(message.DeliveryMetadata) ?? new();
+            var receipt = await channel.DispatchAsync(
+                new MessageRecipient(message.ToAddress, "", Mobile: message.ToAddress, PreferredChannels: MessageChannel.WhatsApp),
+                new MessageRequest { Body = message.Body, Channels = MessageChannel.WhatsApp, Metadata = metadata },
+                message.Id, token);
+            outbox.MarkWhatsAppAccepted(message.Id, lease, receipt.ProviderId);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (ExternalDeliveryOutcomeUnknownException)
+        {
+            outbox.MarkAttention(message.Id, lease, "ProviderOutcomeUncertain: reconcile WhatsApp delivery.");
+        }
+        catch (WhatsAppDispatchException ex)
+        {
+            outbox.MarkAttention(message.Id, lease, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            outbox.MarkFailure(message.Id, ex.GetType().Name, DateTimeOffset.UtcNow.AddMinutes(1), lease);
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         TimeSpan interval=TimeSpan.FromSeconds(Math.Max(5,configuration.GetValue<int?>("Messaging:DeliveryPollSeconds")??30));
@@ -36,6 +63,11 @@ public sealed class OutboundEmailWorker : BackgroundService
                 for(int n=0;n<25&&!stoppingToken.IsCancellationRequested;n++)
                 {
                     Guid lease=Guid.NewGuid();var message=outbox.ClaimNext(channels.Keys.ToArray(),lease);if(message is null)break;
+                    if (channels[message.DeliveryChannel] is StudioWhatsAppChannel whatsApp)
+                    {
+                        await DispatchWhatsAppAsync(whatsApp, message, lease, stoppingToken);
+                        continue;
+                    }
                     bool providerAccepted=false;
                     logger.LogInformation(new EventId(22110, "OutboundDeliveryAttemptStarted"), "Outbound delivery attempt started. DeliveryId={DeliveryId} Channel={Channel} Recipient={Recipient} Attempt={Attempt} Sender={Sender} ConversationId={ConversationId} StudioMessageId={StudioMessageId} CorrelationId={CorrelationId}", message.Id, message.DeliveryChannel, message.ToAddress, message.Attempts, message.FromAddress, message.ConversationId, message.StudioMessageId, message.Id.ToString("D"));
                     try

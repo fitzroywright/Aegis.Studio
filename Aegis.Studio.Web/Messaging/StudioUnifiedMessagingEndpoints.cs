@@ -11,7 +11,7 @@ using static Aegis.Studio.Web.Messaging.StudioUnifiedMessaging;
 
 namespace Aegis.Studio.Web.Messaging;
 
-public sealed record StudioInboxThread(Guid Id, string ScopeType, Guid? ScopeId, string Title, string Kind);
+public sealed record StudioInboxThread(Guid Id, string ScopeType, Guid? ScopeId, string Title, string Kind, string? Channel = null);
 public sealed record StudioInboxRow(StudioInboxThread Thread, StudioInAppMessage Message, bool IsUnread=false, string? FirstReader=null, DateTimeOffset? FirstReadAtUtc=null, bool IsSystemMessage=false);
 public sealed record StudioSharedReadReceipt(string ReaderUserName, DateTimeOffset ReadAtUtc);
 public sealed record StudioInboxPage(IReadOnlyList<StudioInboxRow> Items, long Total, int Offset, int Limit);
@@ -90,7 +90,7 @@ public sealed class StudioUnifiedInbox(StudioDatabase database, WorkspaceAccessS
         return new(rows.Take(50).ToArray(), rows.Count > 50);
     }
 
-    public StudioInboxPage Get(ClaimsPrincipal user, int offset, int limit, string? query, Guid? jobId, bool unreadOnly=false)
+    public StudioInboxPage Get(ClaimsPrincipal user, int offset, int limit, string? query, Guid? jobId, bool unreadOnly=false, string? channel=null)
     {
         offset=Math.Max(0,offset);limit=Math.Clamp(limit,1,200);
         string current=CurrentUser(user);
@@ -104,7 +104,8 @@ public sealed class StudioUnifiedInbox(StudioDatabase database, WorkspaceAccessS
                        t.scope_type,t.scope_id,t.title,'Thread'::text as kind,
                        (m.created_at_utc>coalesce(read_state.last_read_at_utc,'epoch'::timestamptz)
                            and lower(m.sender_user_name)<>lower($1)) as is_unread,
-                       null::text as first_reader,null::timestamptz as first_read_at
+                       null::text as first_reader,null::timestamptz as first_read_at,
+                       case when m.internet_message_id is null then 'Internal' else 'Email' end as channel
                 from studio_inapp_messages m join studio_message_threads t on t.id=m.thread_id
                 left join studio_message_reads read_state on read_state.thread_id=t.id and lower(read_state.user_name)=lower($1)
                 where (t.scope_type='Direct' and exists(select 1 from studio_message_thread_members tm where tm.thread_id=t.id and lower(tm.user_name)=lower($1)))
@@ -114,7 +115,7 @@ public sealed class StudioUnifiedInbox(StudioDatabase database, WorkspaceAccessS
                        array[c.contact_address],m.external_message_id,case when c.job_id is null then 'Workspace' else 'Job' end,
                        coalesce(c.job_id,c.workspace_id),coalesce(j.title,c.subject),'Conversation',
                        (m.external_message_id is not null and shared_read.message_id is null) as is_unread,
-                       shared_read.reader_user_name as first_reader,shared_read.read_at_utc as first_read_at
+                       shared_read.reader_user_name as first_reader,shared_read.read_at_utc as first_read_at,c.channel
                 from studio_messages m join studio_conversations c on c.id=m.conversation_id left join studio_jobs j on j.id=c.job_id
                 left join studio_shared_message_reads shared_read on shared_read.message_id=m.id
                 where (c.job_id is null and c.workspace_id=any($2)) or c.job_id=any($4)
@@ -124,21 +125,21 @@ public sealed class StudioUnifiedInbox(StudioDatabase database, WorkspaceAccessS
                    i.created_at_utc,case when s.classification->>'subtype'='Verification' then 'Verification message' else coalesce(r.original_subject,i.subject) end,
                    i.recipient_addresses,i.internet_message_id,i.scope_type,i.scope_id,
                    case when s.classification->>'subtype'='Verification' and i.kind='Conversation' then 'Verification message' else i.title end,i.kind,i.is_unread,i.first_reader,i.first_read_at,
-                   count(*) over(),s.classification is not null
+                   count(*) over(),s.classification is not null,i.channel
             from inbox i left join studio_system_message_classifications s on s.message_id=i.id
             left join studio_email_intake_receipts r on i.kind='Conversation' and s.classification is not null and r.external_message_id=i.internet_message_id
             where ($5::uuid is null or (scope_type='Job' and scope_id=$5))
               and ($6='' or strpos(lower(case when s.classification->>'subtype'='Verification' then 'verification message '||sender_user_name
                     else coalesce(r.original_subject,subject)||' '||body||' '||sender_user_name||' '||title||' '||array_to_string(recipient_addresses,' ') end
                     || case when s.classification is not null then ' system message' else '' end),$6)>0)
-              and (not $9::boolean or is_unread)
+              and (not $9::boolean or is_unread) and ($10='' or lower(i.channel)=$10)
             order by i.created_at_utc desc,i.id desc limit $7 offset $8
             """,c);
-        Add(q,current,workspaces,jobs,conversations,jobId,query?.Trim().ToLowerInvariant()??"",limit,offset,unreadOnly);
+        Add(q,current,workspaces,jobs,conversations,jobId,query?.Trim().ToLowerInvariant()??"",limit,offset,unreadOnly,channel?.Trim().ToLowerInvariant()??"");
         using var r=q.ExecuteReader();List<StudioInboxRow> rows=[];long total=0;
         while(r.Read())
         {
-            rows.Add(new(new(r.GetGuid(1),r.GetString(8),r.IsDBNull(9)?null:r.GetGuid(9),r.GetString(10),r.GetString(11)),
+            rows.Add(new(new(r.GetGuid(1),r.GetString(8),r.IsDBNull(9)?null:r.GetGuid(9),r.GetString(10),r.GetString(11),r.GetString(17)),
                 new(r.GetGuid(0),r.GetGuid(1),r.GetString(2),r.GetString(3),r.GetFieldValue<DateTimeOffset>(4),r.GetString(5),r.GetFieldValue<string[]>(6),r.IsDBNull(7)?null:r.GetString(7)),
                 r.GetBoolean(12),r.IsDBNull(13)?null:r.GetString(13),r.IsDBNull(14)?null:r.GetFieldValue<DateTimeOffset>(14),r.GetBoolean(16)));total=r.GetInt64(15);
         }
@@ -187,7 +188,7 @@ public static class StudioUnifiedMessagingEndpoints
         group.MapGet("/address-book",(ClaimsPrincipal user,StudioAddressBook book)=>Results.Ok(book.GetAll(user)));
         group.MapPost("/contacts",(CreateMessagingContact request,ClaimsPrincipal user,StudioAddressBook book)=>Execute(()=>Results.Ok(book.Get(book.GetOrCreateExternal(request.DisplayName,request.EmailAddress).Id,user))));
         group.MapGet("/identity",(ClaimsPrincipal user,StudioAddressBook book)=>Results.Ok(book.GetAll(user).FirstOrDefault(e=>string.Equals(e.UserName,CurrentUser(user),StringComparison.OrdinalIgnoreCase))));
-        group.MapGet("/inbox",(int? offset,int? limit,string? query,Guid? jobId,bool? unreadOnly,ClaimsPrincipal user,StudioUnifiedInbox inbox)=>Results.Ok(inbox.Get(user,offset??0,limit??100,query,jobId,unreadOnly??false)));
+        group.MapGet("/inbox",(int? offset,int? limit,string? query,Guid? jobId,bool? unreadOnly,string? channel,ClaimsPrincipal user,StudioUnifiedInbox inbox)=>Results.Ok(inbox.Get(user,offset??0,limit??100,query,jobId,unreadOnly??false,channel)));
         group.MapGet("/email/{id:guid}/classification",(Guid id,ClaimsPrincipal user,StudioSystemMessages messages)=>
             Execute(()=>Results.Ok(messages.GetSettings(id,user))));
         group.MapPut("/email/{id:guid}/classification",(Guid id,SystemMessageEdit edit,ClaimsPrincipal user,StudioSystemMessages messages)=>

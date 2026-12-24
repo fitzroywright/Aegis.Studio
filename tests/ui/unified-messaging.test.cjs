@@ -264,3 +264,48 @@ test('New Message autocompletes clients and staff into removable recipient token
  assert.equal(requests[1].get('files').name,'gallery.pdf');
  assert.equal(dialog.isConnected,false);
 });
+
+test('WhatsApp Inbox filters, marks messages read and queues text replies in the existing conversation',async()=>{
+ const {dom,w,requests}=fixture();
+ try{
+  const base=w.json;
+  const id='whatsapp-thread', sender='+18765550101', inbound='wa-incoming', posts=[];
+  const time=new Date().toISOString();
+  w.json=async(url,options)=>{
+   if(url.startsWith('/api/messages/inbox')) {
+    requests.push(url);
+    return {total:1,items:[{thread:{id,scopeType:'Workspace',title:'WhatsApp',kind:'Conversation',channel:'WhatsApp'},
+     message:{id:inbound,senderUserName:'Test customer',body:'Can we book?',createdAtUtc:time,recipientAddresses:[sender]},isUnread:true}]};
+   }
+   if(url==='/api/conversations/'+id) return {id,contactName:'Test customer',contactAddress:sender,channel:'WhatsApp',
+    subject:'WhatsApp enquiry',messages:[{id:inbound,author:'Test customer',body:'Can we book?',createdAt:time,externalMessageId:'wamid.fixture'}]};
+   if(url==='/api/conversations/'+id+'/whatsapp') return {windowCloses:new Date(Date.now()+3600000).toISOString(),
+    messages:[{messageId:inbound}],canSend:true,templates:[]};
+   if(url.endsWith('/displayed')){requests.push(url);return {};}
+   if(url==='/api/conversations/'+id+'/messages'){posts.push(JSON.parse(options.body));return {messageId:'wa-sent'};}
+   if(url==='/api/messages/whatsapp/compose') throw new Error('Unavailable in this fixture');
+   return base(url,options);
+  };
+  await w.showStudioMessages();
+  const channel=w.document.getElementById('studioInboxChannel');
+  channel.value='WhatsApp';channel.dispatchEvent(new w.Event('change'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert(requests.some(url=>url.includes('channel=WhatsApp')));
+  assert(w.document.querySelector('[aria-label="WhatsApp"] svg'));
+  await w.document.querySelector('[data-inbox-message]').onclick();
+  const pane=w.document.getElementById('messageConversationPane');
+  assert.match(pane.textContent,/Can we book\?/);
+  assert.match(pane.textContent,/\+18765550101/);
+  assert.match(pane.textContent,/Service window closes/);
+  assert.equal(pane.querySelector('[data-email-classification]'),null);
+  assert(requests.some(url=>url.endsWith('/'+inbound+'/displayed')));
+  const form=w.document.getElementById('legacyMessageComposer');
+  form.elements.body.value='Friday works.';
+  await form.onsubmit({preventDefault(){},target:form});
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].body,'Friday works.');
+  assert.equal(posts[0].isInternal,false);
+  assert.equal(posts[0].replyToMessageId,inbound);
+  assert.match(posts[0].requestId,/^[a-f0-9-]{36}$/);
+ } finally {dom.window.close();}
+});

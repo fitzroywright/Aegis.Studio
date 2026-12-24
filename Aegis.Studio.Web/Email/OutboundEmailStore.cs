@@ -127,6 +127,21 @@ public sealed class OutboundEmailStore
         return values;
     }
 
+    internal void MarkWhatsAppAccepted(Guid id, Guid lease, string? providerId)
+    {
+        using var connection = database.OpenConnection();
+        using var command = new NpgsqlCommand("""
+            update studio_outbound_email e set provider_message_id=$3,
+                status=case when w.status='Accepted' then 'Sent' else w.status end,
+                provider_accepted_at_utc=coalesce(e.provider_accepted_at_utc,now()),
+                last_error=case when w.status='Failed' then 'WhatsAppDeliveryFailed' end,
+                lease_id=null,lease_until_utc=null,next_attempt_at_utc=null
+            from studio_whatsapp_dispatch w where e.id=$1 and e.lease_id=$2 and w.delivery_id=e.id
+            """, connection);
+        Messaging.StudioUnifiedMessaging.Add(command, id, lease, providerId);
+        command.ExecuteNonQuery();
+    }
+
     public OutboundEmail? MarkProviderAccepted(Guid id, string? providerMessageId,Guid? leaseId=null)
     {
         using NpgsqlConnection connection = database.OpenConnection();

@@ -67,7 +67,7 @@ public sealed class StudioInquiryAssociations(StudioDatabase database,StudioStor
         using var c=database.OpenConnection();using var tx=c.BeginTransaction();
         using var q=new NpgsqlCommand("select case when j.id is null then v.client_id else j.client_id end,cl.display_name from studio_conversations v left join studio_jobs j on j.id=v.job_id left join studio_clients cl on cl.id=case when j.id is null then v.client_id else j.client_id end where v.id=$1",c,tx);
         Add(q,id);using var r=q.ExecuteReader();r.Read();Guid? client=r.IsDBNull(0)?null:r.GetGuid(0);string? name=r.IsDBNull(1)?null:r.GetString(1);r.Close();
-        var candidates=Candidates(c,tx,conversation.ContactAddress);var history=ReadHistory(c,tx,id);
+        var candidates=conversation.Channel=="WhatsApp" ? PhoneCandidates(c,tx,conversation.ContactAddress) : Candidates(c,tx,conversation.ContactAddress);var history=ReadHistory(c,tx,id);
         tx.Commit();return new(client,name,StudioEmailRouting.GetEmailReference(c,id),candidates,CanAccess(id,user,true),history,conversation.JobId is null && workspaces.HasPermission(user,conversation.WorkspaceId,"CreateJob"));
     }
     public InquiryClient[] Search(Guid id,ClaimsPrincipal user,string? query)
@@ -118,6 +118,7 @@ public sealed class StudioInquiryAssociations(StudioDatabase database,StudioStor
         if(target.HasValue)AssertAccess(target.Value,user,true);
         else if(!request.NewInquiry)throw new InvalidOperationException("Choose an inquiry, a job, or new work.");
         var original=studio.GetConversation(source)!;
+        if (original.Channel == "WhatsApp") throw new InvalidOperationException("Use the conversation association to link WhatsApp messages to a job.");
         if(!target.HasValue && !workspaces.HasPermission(user,original.WorkspaceId,"ReplyRequester"))throw new UnauthorizedAccessException();
         using var c=database.OpenConnection();using var tx=c.BeginTransaction();
         using var find=new NpgsqlCommand("select external_message_id,coalesce(author_user_name,''),author_display_name,body,created_at_utc from studio_messages where id=$1 and conversation_id=$2 for update",c,tx);Add(find,message,source);
@@ -141,6 +142,21 @@ public sealed class StudioInquiryAssociations(StudioDatabase database,StudioStor
         using var q=new NpgsqlCommand("insert into studio_email_association_history(conversation_id,external_message_id,action,actor,previous_value,new_value) values($1,$2,$3,$4,$5::jsonb,$6::jsonb)",c,tx);
         Add(q,conversation,external,action,actor,JsonSerializer.Serialize(previous),JsonSerializer.Serialize(next));q.ExecuteNonQuery();
     }
+    internal static InquiryClient[] PhoneCandidates(NpgsqlConnection c, NpgsqlTransaction tx, string number)
+    {
+        using var cmd = new NpgsqlCommand("""
+            select id,display_name,email from studio_clients
+            where archived_at_utc is null and merged_into_id is null
+                and studio_crm_normalize_phone(phone)=substring($1 from 2)
+            order by display_name
+            """, c, tx);
+        Add(cmd, number);
+        using var r = cmd.ExecuteReader();
+        List<InquiryClient> matches = [];
+        while (r.Read()) matches.Add(new(r.GetGuid(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2)));
+        return matches.ToArray();
+    }
+
     private static InquiryClient[] Candidates(NpgsqlConnection c,NpgsqlTransaction tx,string address)
     {
         using var q=new NpgsqlCommand("select id,display_name,email from studio_clients where studio_normalize_email(email)=$1 and $1<>'' order by display_name",c,tx);Add(q,StudioEmailRouting.NormalizeAddress(address));using var r=q.ExecuteReader();List<InquiryClient> rows=[];

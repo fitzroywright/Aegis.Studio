@@ -1,0 +1,220 @@
+using Aegis.Studio.Web.Operations;
+using Aegis.Studio.Web.Persistence;
+using Npgsql;
+using System.Text.Json;
+using static Aegis.Studio.Web.Messaging.StudioUnifiedMessaging;
+using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
+
+namespace Aegis.Studio.Web.Messaging.WhatsApp;
+
+internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhatsAppOptions options,
+    StudioWhatsAppConversations conversations)
+{
+    public async Task EnqueueAsync(IReadOnlyList<WhatsAppEvent> events, CancellationToken token)
+    {
+        using var c = database.OpenConnection();
+        using var tx = c.BeginTransaction();
+        foreach (var item in events.OrderBy(item => item.Key, StringComparer.Ordinal))
+        {
+            using var command = new NpgsqlCommand("""
+                insert into studio_whatsapp_events(provider_scope,event_key,kind,participant,payload)
+                values($1,$2,$3,$4,$5::jsonb) on conflict do nothing
+                """, c, tx);
+            Add(command, options.Scope, item.Key, item.Kind, item.Participant, item.Payload.GetRawText());
+            await command.ExecuteNonQueryAsync(token);
+        }
+        await tx.CommitAsync(token);
+    }
+
+    public async Task<bool> ProcessNextAsync(CancellationToken token)
+    {
+        // The transaction owns the row lock until processing finishes. A crash releases it.
+        using var c = database.OpenConnection();
+        using var tx = c.BeginTransaction();
+        using var next = new NpgsqlCommand("""
+            select event_key,kind,participant,payload::text,attempts from studio_whatsapp_events
+            where provider_scope=$1 and state='Pending' and next_attempt_at<=now()
+            order by case when kind='message' then 0 else 1 end,next_attempt_at,received_at
+            for update skip locked limit 1
+            """, c, tx);
+        Add(next, options.Scope);
+        using var row = await next.ExecuteReaderAsync(token);
+        if (!await row.ReadAsync(token)) return false;
+        using var payload = JsonDocument.Parse(row.GetString(3));
+        var item = new WhatsAppEvent(row.GetString(0), row.GetString(1), row.GetString(2), payload.RootElement);
+        int attempts = row.GetInt32(4);
+        await row.CloseAsync();
+        string? failure = null;
+        try
+        {
+            if (options.UsesMeta && !options.Allows(item.Participant))
+                throw new WhatsAppDispatchException("ParticipantNotApproved");
+            if (item.Kind == "message") Import(item);
+            else if (!ApplyStatus(item)) throw new WhatsAppDispatchException("AwaitingOutboundCorrelation");
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            failure = ex switch
+            {
+                WhatsAppDispatchException => ex.Message,
+                PostgresException postgres => "PostgreSQL:" + postgres.SqlState,
+                _ => ex.GetType().Name
+            };
+        }
+        using var save = new NpgsqlCommand("""
+            update studio_whatsapp_events set attempts=attempts+1,
+                state=case when $3::text is null then 'Complete' when attempts+1>=12 then 'Failed' else 'Pending' end,
+                next_attempt_at=now()+$4 * interval '1 second',
+                completed_at=case when $3::text is null then now() else null end,failure_code=$3
+            where provider_scope=$1 and event_key=$2
+            """, c, tx);
+        Add(save, options.Scope, item.Key, failure, Math.Min(3600, 5 * (1 << Math.Min(10, attempts))));
+        await save.ExecuteNonQueryAsync(token);
+        await tx.CommitAsync(token);
+        return true;
+    }
+
+    public void Maintain()
+    {
+        using var c = database.OpenConnection();
+        using var cmd = new NpgsqlCommand("""
+            update studio_whatsapp_events set payload=null
+            where provider_scope=$1 and payload is not null and received_at<now()-$2 * interval '1 day'
+            and state in ('Complete','Failed');
+            """, c);
+        Add(cmd, options.Scope, 30);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void RetryFailed()
+    {
+        using var c = database.OpenConnection();
+        using var cmd = new NpgsqlCommand("""
+            update studio_whatsapp_events set attempts=0,state='Pending',next_attempt_at=now(),failure_code=null
+            where provider_scope=$1 and state='Failed' and payload is not null
+            """, c);
+        Add(cmd, options.Scope);
+        cmd.ExecuteNonQuery();
+    }
+
+    public object Failures()
+    {
+        using var c = database.OpenConnection();
+        using var cmd = new NpgsqlCommand("""
+            select kind,failure_code,count(*) from studio_whatsapp_events where provider_scope=$1 and state='Failed'
+            group by kind,failure_code order by kind,failure_code
+            """, c);
+        Add(cmd, options.Scope);
+        using var r = cmd.ExecuteReader();
+        List<object> rows = [];
+        while (r.Read()) rows.Add(new { kind = r.GetString(0), code = r.GetString(1), count = r.GetInt64(2) });
+        return rows;
+    }
+
+    private void Import(WhatsAppEvent item)
+    {
+        var incoming = ReadIncoming(item, DateTimeOffset.UtcNow);
+        using var c = database.OpenConnection();
+        using var tx = c.BeginTransaction();
+        Guid conversation = conversations.GetOrCreate(c, tx, item.Participant, incoming.Name, incoming.Sender, incoming.At);
+        using var prior = new NpgsqlCommand("""
+            select exists(select 1 from studio_whatsapp_messages where provider_scope=$1 and provider_message_id=$2)
+            """, c, tx);
+        Add(prior, options.Scope, incoming.Id);
+        if (!(bool)prior.ExecuteScalar()!)
+        {
+            using var insert = new NpgsqlCommand("""
+                with created as (
+                    insert into studio_messages(id,conversation_id,author_display_name,visibility,body,created_at_utc,external_message_id)
+                    values($1,$2,$3,'External',$4,$5,$6) returning id
+                )
+                insert into studio_whatsapp_messages(message_id,provider_scope,provider_message_id,provider_type,reply_to_provider_id,metadata)
+                select id,$7,$6,$8,$9,$10::jsonb from created
+                """, c, tx);
+            Add(insert, Guid.NewGuid(), conversation, incoming.Name, incoming.Body, incoming.At, incoming.Id, options.Scope,
+                incoming.Type, incoming.ReplyTo, JsonSerializer.Serialize(new
+                {
+                    sender = incoming.Sender, recipient = item.Participant, phoneNumberId = options.PhoneNumberId,
+                    messagingAccountId = options.MessagingAccountId, businessScopedUserId = incoming.BusinessScopedUserId
+                }));
+            insert.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    private bool ApplyStatus(WhatsAppEvent item)
+    {
+        string? provider = Text(item.Payload, "id");
+        string? state = Text(item.Payload, "status");
+        string? opaque = Text(item.Payload, "biz_opaque_callback_data");
+        Guid? callback = Guid.TryParseExact(opaque, "D", out Guid id) ? id : null;
+        DateTimeOffset at = Timestamp(item.Payload, DateTimeOffset.UtcNow);
+        string status = state switch { "read" => "Read", "delivered" => "Delivered", "failed" => "Failed", _ => "Sent" };
+
+        using var c = database.OpenConnection();
+        using var tx = c.BeginTransaction();
+        using var find = new NpgsqlCommand("""
+            select delivery_id,status,status_at from studio_whatsapp_dispatch
+            where provider_scope=$1 and participant=$2 and
+                (provider_message_id=$3 or (delivery_id=$4::uuid and provider_message_id is null and status in ('Submitting','Uncertain')))
+            for update
+            """, c, tx);
+        Add(find, options.Scope, item.Participant, provider, callback);
+        using var r = find.ExecuteReader();
+        if (!r.Read()) return false;
+        Guid delivery = r.GetGuid(0);
+        string previous = r.GetString(1);
+        DateTimeOffset previousAt = r.GetFieldValue<DateTimeOffset>(2);
+        r.Close();
+        if (previous == "Read" || previous == "Delivered" && status != "Read" ||
+            previous == "Failed" && status == "Sent" && at <= previousAt ||
+            previous == "Sent" && status == "Failed" && at < previousAt) status = previous;
+
+        using var update = new NpgsqlCommand("""
+            with recorded as (
+                update studio_whatsapp_dispatch set provider_message_id=$2,status=$3,status_at=greatest(status_at,$4)
+                where delivery_id=$1 returning delivery_id
+            )
+            update studio_outbound_email e set status=$3,provider_message_id=$2,
+                provider_accepted_at_utc=coalesce(e.provider_accepted_at_utc,now()),
+                last_error=case when $3='Failed' then 'WhatsAppDeliveryFailed' end,
+                lease_id=null,lease_until_utc=null,next_attempt_at_utc=null
+            from recorded where e.id=recorded.delivery_id and e.delivery_channel='WhatsApp' and e.status<>'Sending'
+            """, c, tx);
+        Add(update, delivery, provider, status, at);
+        update.ExecuteNonQuery();
+        tx.Commit();
+        return true;
+    }
+}
+
+internal sealed class StudioWhatsAppWorker(StudioDatabase database, StudioWhatsAppInbound inbound,
+    ILogger<StudioWhatsAppWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        DateTimeOffset maintainAfter = DateTimeOffset.MinValue;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            bool more = false;
+            try
+            {
+                using var operation = DemoMaintenance.TryEnterOperation(database);
+                if (operation is not null)
+                {
+                    if (DateTimeOffset.UtcNow >= maintainAfter)
+                    {
+                        inbound.Maintain();
+                        maintainAfter = DateTimeOffset.UtcNow.AddHours(1);
+                    }
+                    more = await inbound.ProcessNextAsync(stoppingToken);
+                }
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning("WhatsApp worker operation failed ({ErrorType}).", ex.GetType().Name);
+            }
+            if (!more) await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+        }
+    }
+}

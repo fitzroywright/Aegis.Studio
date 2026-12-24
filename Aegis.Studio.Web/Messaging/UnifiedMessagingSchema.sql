@@ -30,3 +30,49 @@ alter table studio_inapp_message_attachments add column if not exists source_key
 create unique index if not exists ux_message_attachment_source on studio_inapp_message_attachments(source_key) where source_key is not null;
 
 alter table studio_unrouted_email add column if not exists file_attachments jsonb not null default '[]';
+
+create table if not exists studio_whatsapp_events (
+    provider_scope text not null,
+    event_key text not null,
+    kind text not null,
+    participant text not null,
+    payload jsonb,
+    state text not null default 'Pending',
+    attempts integer not null default 0,
+    next_attempt_at timestamptz not null default now(),
+    received_at timestamptz not null default now(),
+    completed_at timestamptz,
+    failure_code text,
+    primary key (provider_scope, event_key)
+);
+create index if not exists ix_studio_whatsapp_events_pending
+    on studio_whatsapp_events(provider_scope,next_attempt_at,received_at) where state='Pending';
+
+create table if not exists studio_whatsapp_contacts (
+    provider_scope text not null,
+    participant text not null,
+    conversation_id uuid not null unique references studio_conversations(id) on delete cascade,
+    provider_sender text not null,
+    last_inbound_at timestamptz,
+    primary key (provider_scope,participant)
+);
+
+create table if not exists studio_whatsapp_messages (
+    message_id uuid primary key references studio_messages(id) on delete cascade,
+    provider_scope text not null,
+    provider_message_id text not null,
+    provider_type text not null,
+    reply_to_provider_id text,
+    metadata jsonb not null default '{}',
+    unique(provider_scope,provider_message_id)
+);
+
+create table if not exists studio_whatsapp_dispatch (
+    delivery_id uuid primary key references studio_outbound_email(id) on delete cascade,
+    provider_scope text not null,
+    participant text not null,
+    provider_message_id text,
+    status text not null,
+    status_at timestamptz not null default now(),
+    unique(provider_scope,provider_message_id)
+);
