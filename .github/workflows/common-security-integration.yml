@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: fitzroywright/Common.Messaging
-          ref: d7b431cf7eebac6f851107f0dcd3bcd5d6454ffd
+          ref: 626e98be6036e799773e40018b50390dc9fa0c40
           path: Common/Common.Messaging
 
       - name: Checkout Common.Storage

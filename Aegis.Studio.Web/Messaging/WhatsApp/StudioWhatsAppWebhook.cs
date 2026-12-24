@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Common.Secrets;
+using Common.Messaging.Channels.WhatsApp;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
@@ -132,7 +133,7 @@ internal static class StudioWhatsAppWebhook
                 {
                     string? number = StudioWhatsAppOptions.Normalize(Text(message, "from"));
                     string? id = Text(message, "id");
-                    if (number is null || !sender.Allows(number) || !ValidMessageId(id)) continue;
+                    if (number is null || !sender.Allows(number) || !WhatsAppMessageChannel.IsMessageId(id)) continue;
                     var contact = Array(value, "contacts").FirstOrDefault(c => Text(c, "wa_id") == Text(message, "from"));
                     events.Add(new(sender.Scope, "message:" + id, "message", number,
                         JsonSerializer.SerializeToElement(new { message, contact = contact.ValueKind == JsonValueKind.Undefined ? (JsonElement?)null : contact })));
@@ -142,7 +143,7 @@ internal static class StudioWhatsAppWebhook
                     string? number = StudioWhatsAppOptions.Normalize(Text(status, "recipient_id"));
                     string? id = Text(status, "id");
                     string? state = Text(status, "status");
-                    if (number is null || !sender.Allows(number) || !ValidMessageId(id) ||
+                    if (number is null || !sender.Allows(number) || !WhatsAppMessageChannel.IsMessageId(id) ||
                         state is not ("sent" or "delivered" or "read" or "failed")) continue;
                     if (!long.TryParse(Text(status, "timestamp"), NumberStyles.None, CultureInfo.InvariantCulture, out long timestamp)) continue;
                     events.Add(new(sender.Scope, $"status:{id}:{state}:{timestamp}", "status", number, status));
@@ -184,8 +185,6 @@ internal static class StudioWhatsAppWebhook
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var element) ? element : default;
     internal static IEnumerable<JsonElement> Array(JsonElement value, string key) =>
         Field(value, key) is { ValueKind: JsonValueKind.Array } element ? element.EnumerateArray() : [];
-    internal static bool ValidMessageId(string? id) =>
-        id is { Length: > 0 and <= 400 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or '=' or '+' or '/');
     internal static DateTimeOffset Timestamp(JsonElement item, DateTimeOffset now) =>
         long.TryParse(Text(item, "timestamp"), NumberStyles.None, CultureInfo.InvariantCulture, out long seconds) &&
         seconds >= 0 && seconds <= now.ToUnixTimeSeconds() ? DateTimeOffset.FromUnixTimeSeconds(seconds) : now;

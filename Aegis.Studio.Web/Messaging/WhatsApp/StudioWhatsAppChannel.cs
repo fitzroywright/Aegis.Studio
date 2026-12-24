@@ -1,14 +1,10 @@
 using System.Net;
-using System.Net.Http.Json;
-using System.Net.Http.Headers;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Aegis.Studio.Web.Persistence;
 using Common.Messaging;
 using Common.Messaging.Channels.WhatsApp;
 using Npgsql;
 using static Aegis.Studio.Web.Messaging.StudioUnifiedMessaging;
-using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
 
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
@@ -42,20 +38,34 @@ internal sealed class StudioWhatsAppChannel(StudioWhatsAppSettings settings, Stu
             return Accepted(Find(sender.Scope, id, number) ?? throw Uncertain());
         }
         using var graph = clients.CreateClient(ClientName);
-        using var handler = new Submission(this, graph, sender, id, number, request.Body, metadata, category, dispatch);
-        using var http = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(35) };
-        var transport = new WhatsAppMessageChannel(http, new WhatsAppMessageOptions
-        {
-            Enabled = true, PhoneNumberId = sender.PhoneNumberId, GraphApiVersion = sender.GraphApiVersion,
-            AccessTokenSecretName = sender.AccessTokenSecretName
-        }, secrets);
-        await transport.SendAsync(recipient with { Mobile = number }, request, id, token);
-        return handler.Result ?? throw Uncertain();
-    }
+        var transport = new WhatsAppMessageChannel(graph, sender.TransportOptions(), secrets);
+        WhatsAppMediaReference? attachment = null;
+        if (Guid.TryParse(metadata.GetValueOrDefault("WhatsApp.AttachmentId"), out Guid attachmentId))
+            attachment = await UploadAttachmentAsync(transport, sender, attachmentId, dispatch.ConversationId, request.Body, metadata, token);
 
-    private StudioWhatsAppConversations.DispatchContext CheckCurrent(StudioWhatsAppOptions sender,
-        Guid id, string number, IReadOnlyDictionary<string, string> metadata) =>
-        conversations.CheckDispatch(sender, id, number, metadata);
+        string? replyTo = metadata.GetValueOrDefault("WhatsApp.ReplyTo");
+        var submission = new WhatsAppSubmission(WhatsAppMessageChannel.IsMessageId(replyTo) ? replyTo : null, id.ToString("D"), attachment);
+        var result = await transport.SubmitAsync(recipient with { Mobile = number }, request, submission, () =>
+        {
+            // Media preparation or credential resolution may outlast the messaging window.
+            var current = conversations.CheckDispatch(sender, id, number, metadata);
+            return TryMarkSubmitting(sender.Scope, id, number, category, current.FreeEntryUntil);
+        }, token);
+
+        switch (result.Outcome)
+        {
+            case WhatsAppSubmissionOutcome.Accepted:
+                SetResult(id, sender.Scope, "Accepted", result.MessageId);
+                break;
+            case WhatsAppSubmissionOutcome.Rejected:
+                SetResult(id, sender.Scope, "Rejected");
+                throw new WhatsAppDispatchException($"Meta rejected this WhatsApp message (HTTP {(int)result.StatusCode!.Value}).");
+            case WhatsAppSubmissionOutcome.Uncertain:
+                SetResult(id, sender.Scope, "Uncertain");
+                throw Uncertain();
+        }
+        return Accepted(Find(sender.Scope, id, number) ?? throw Uncertain());
+    }
 
     internal bool QueueStaff(Guid id, string userName, string? destination, string subject, string body, IConfiguration configuration)
     {
@@ -126,53 +136,30 @@ internal sealed class StudioWhatsAppChannel(StudioWhatsAppSettings settings, Stu
         return true;
     }
 
-    private async Task SetMediaAsync(HttpClient graph, HttpRequestMessage request, JsonObject payload,
-        StudioWhatsAppOptions sender, Guid attachmentId, Guid conversation, string? caption, bool voice,
-        string? templateHeader, CancellationToken token)
+    private async Task<WhatsAppMediaReference> UploadAttachmentAsync(WhatsAppMessageChannel transport,
+        StudioWhatsAppOptions sender, Guid attachmentId, Guid conversation, string? body,
+        IReadOnlyDictionary<string, string> metadata, CancellationToken token)
     {
         var loader = media ?? throw new WhatsAppDispatchException("WhatsApp media storage is unavailable.");
+        bool voice = metadata.ContainsKey("WhatsApp.Voice");
         var (file, format, bytes) = await loader.LoadOutboundAsync(attachmentId, conversation, voice, token);
-        if (payload["template"] is JsonObject && (voice || templateHeader != format.Type))
+        var template = sender.ApprovedTemplate(metadata.GetValueOrDefault("WhatsAppTemplateName"),
+            metadata.GetValueOrDefault("WhatsAppTemplateLanguage"));
+        if (template is not null && (voice || template.HeaderType != format.Type))
             throw new WhatsAppDispatchException("The approved template and the attached media no longer match.");
-        using var upload = new HttpRequestMessage(HttpMethod.Post, $"https://graph.facebook.com/{sender.GraphApiVersion}/{sender.PhoneNumberId}/media");
-        upload.Headers.Authorization = request.Headers.Authorization;
-        using var multipart = new MultipartFormDataContent();
-        multipart.Add(new StringContent("whatsapp"), "messaging_product");
-        var binary = new ByteArrayContent(bytes);
-        binary.Headers.ContentType = new MediaTypeHeaderValue(format.Mime);
-        string name = StudioWhatsAppMedia.SafeName(file.FileName, format.Extension, format.Type);
-        multipart.Add(binary, "file", name);
-        upload.Content = multipart;
-        using var response = await graph.SendAsync(upload, HttpCompletionOption.ResponseHeadersRead, token);
-        if ((int)response.StatusCode is >= 400 and < 500 && response.StatusCode is not (HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests))
-            throw new WhatsAppDispatchException("Meta rejected the WhatsApp media upload.");
-        response.EnsureSuccessStatusCode();
-        await using var body = await response.Content.ReadAsStreamAsync(token);
-        byte[] buffer = new byte[4096];
-        int length = await body.ReadAtLeastAsync(buffer, buffer.Length, false, token);
-        if (length == buffer.Length) throw new InvalidDataException("Unexpected Meta upload response.");
-        using var result = JsonDocument.Parse(buffer.AsMemory(0, length));
-        string? external = Text(result.RootElement, "id");
-        if (!StudioWhatsAppOptions.IsMetaId(external)) throw new InvalidDataException("Meta media identifier missing.");
 
-        var content = new JsonObject { ["id"] = external };
-        if (format.Type == "document") content["filename"] = name;
-        if (payload["template"] is JsonObject template)
+        string name = StudioWhatsAppMedia.SafeName(file.FileName, format.Extension, format.Type);
+        string? caption = metadata.ContainsKey("WhatsApp.NoCaption") ? null : body;
+        try
         {
-            var components = template["components"] as JsonArray ?? [];
-            components.Insert(0, new JsonObject
-            {
-                ["type"] = "header", ["parameters"] = new JsonArray(new JsonObject
-                { ["type"] = format.Type, [format.Type] = content })
-            });
-            if (template["components"] is null) template["components"] = components;
-            return;
+            string external = await transport.UploadMediaAsync(name, format.Mime, bytes, token);
+            return new(external, Enum.Parse<WhatsAppMediaKind>(format.Type, ignoreCase: true), name, caption, voice);
         }
-        if (voice) content["voice"] = true;
-        if (format.Type != "audio" && !string.IsNullOrWhiteSpace(caption)) content["caption"] = caption;
-        payload.Remove("text");
-        payload["type"] = format.Type;
-        payload[format.Type] = content;
+        catch (HttpRequestException ex) when (ex.StatusCode is { } status && (int)status is >= 400 and < 500 &&
+            status is not (HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests))
+        {
+            throw new WhatsAppDispatchException("Meta rejected the WhatsApp media upload.");
+        }
     }
 
     private void SetResult(Guid id, string scope, string status, string? provider = null)
@@ -181,9 +168,10 @@ internal sealed class StudioWhatsAppChannel(StudioWhatsAppSettings settings, Stu
         using var tx = c.BeginTransaction();
         using var cmd = new NpgsqlCommand("""
             update studio_whatsapp_dispatch set provider_message_id=coalesce(provider_message_id,$3),status=$2
-            where delivery_id=$1 and status='Submitting' and ($3::text is null or provider_message_id is null or provider_message_id=$3)
+            where delivery_id=$1 and provider_scope=$4 and status='Submitting'
+              and ($3::text is null or provider_message_id is null or provider_message_id=$3)
             """, c, tx);
-        Add(cmd, id, status, provider);
+        Add(cmd, id, status, provider, scope);
         if (cmd.ExecuteNonQuery() == 1 && status == "Rejected")
             StudioWhatsAppBudget.Observe(c, tx, id, scope, status, default);
         tx.Commit();
@@ -193,58 +181,4 @@ internal sealed class StudioWhatsAppChannel(StudioWhatsAppSettings settings, Stu
     private static ExternalDeliveryOutcomeUnknownException Uncertain() => new(new InvalidDataException("WhatsApp delivery outcome is uncertain."));
     private static Receipt Accepted(Receipt receipt) => receipt.ProviderId is not null ? receipt :
         receipt.State == "Rejected" ? throw new WhatsAppDispatchException("Meta rejected this WhatsApp message.") : throw Uncertain();
-
-    private sealed class Submission(StudioWhatsAppChannel owner, HttpClient graph, StudioWhatsAppOptions sender, Guid id, string number,
-        string? body, IReadOnlyDictionary<string, string> metadata, string category, StudioWhatsAppConversations.DispatchContext dispatch) : HttpMessageHandler
-    {
-        public Receipt? Result { get; private set; }
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            // Common.Messaging owns the message contract. Add Meta's delivery correlation and reply context.
-            var payload = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!.AsObject();
-            payload["biz_opaque_callback_data"] = id.ToString("D");
-            string? replyTo = metadata.GetValueOrDefault("WhatsApp.ReplyTo");
-            if (ValidMessageId(replyTo)) payload["context"] = new JsonObject { ["message_id"] = replyTo };
-            if (payload["template"] is JsonObject template && template["components"] is null) template.Remove("components");
-            var freeEntryUntil = dispatch.FreeEntryUntil;
-            if (Guid.TryParse(metadata.GetValueOrDefault("WhatsApp.AttachmentId"), out Guid attachment))
-            {
-                await owner.SetMediaAsync(graph, request, payload, sender, attachment, dispatch.ConversationId,
-                    metadata.ContainsKey("WhatsApp.NoCaption") ? null : body, metadata.ContainsKey("WhatsApp.Voice"),
-                    sender.ApprovedTemplate(metadata.GetValueOrDefault("WhatsAppTemplateName"),
-                        metadata.GetValueOrDefault("WhatsAppTemplateLanguage"))?.HeaderType, token);
-                // An upload can take long enough for the customer's reply window to close.
-                freeEntryUntil = owner.CheckCurrent(sender, id, number, metadata).FreeEntryUntil;
-            }
-            using var submission = new HttpRequestMessage(HttpMethod.Post, request.RequestUri);
-            submission.Headers.Authorization = request.Headers.Authorization;
-            submission.Content = JsonContent.Create(payload);
-            if (!owner.TryMarkSubmitting(sender.Scope, id, number, category, freeEntryUntil))
-            {
-                Result = Accepted(owner.Find(sender.Scope, id, number) ?? throw Uncertain());
-                return new HttpResponseMessage(HttpStatusCode.OK);
-            }
-            try
-            {
-                using var response = await graph.SendAsync(submission, token);
-                if ((int)response.StatusCode is >= 400 and < 500 && response.StatusCode != HttpStatusCode.RequestTimeout)
-                {
-                    owner.SetResult(id, sender.Scope, "Rejected");
-                    throw new WhatsAppDispatchException("Meta rejected this WhatsApp message (HTTP " + (int)response.StatusCode + ").");
-                }
-                if (!response.IsSuccessStatusCode) throw Uncertain();
-                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
-                string? provider = Text(Array(json.RootElement, "messages").FirstOrDefault(), "id");
-                if (!ValidMessageId(provider)) throw Uncertain();
-                owner.SetResult(id, sender.Scope, "Accepted", provider);
-                Result = Accepted(owner.Find(sender.Scope, id, number) ?? throw Uncertain());
-                return new HttpResponseMessage(HttpStatusCode.OK);
-            }
-            catch (Exception ex) when (ex is not WhatsAppDispatchException)
-            {
-                owner.SetResult(id, sender.Scope, "Uncertain");
-                throw Uncertain();
-            }
-        }
-    }
 }

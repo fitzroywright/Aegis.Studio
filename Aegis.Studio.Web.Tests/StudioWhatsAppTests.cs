@@ -475,6 +475,58 @@ public sealed class StudioWhatsAppTests
     }
 
     [StudioPostgresFact]
+    public async Task ExpiredWindowAfterMediaUploadStopsDispatchBeforeBudgetReservation()
+    {
+        await using var f = await Fixture.Create();
+        using var webhook = JsonDocument.Parse(Envelope("100", "200", Inbound("wamid.media-window", Recipient, "Please send the PDF.")));
+        await f.Inbound.EnqueueAsync(StudioWhatsAppWebhook.Parse(webhook.RootElement, Settings)!, default);
+        Assert.True(await f.Inbound.ProcessNextAsync(default));
+        var thread = Assert.Single(f.Studio.GetConversations(null));
+        var pdf = await f.Attachments.AddBytesAsync(thread.Id, "Quote.pdf", "application/pdf",
+            "%PDF-1.4\n%%EOF"u8.ToArray(), "External", "staff", default);
+        Guid id = Guid.NewGuid();
+        var reply = new AddMessageRequest("Quote attached", false, RequestId: id, WhatsAppAttachmentId: pdf.Id);
+        Assert.Equal(200, ((IStatusCodeHttpResult)f.Conversations.Queue(thread, reply, f.Administrator)).StatusCode);
+
+        var queued = f.Outbox.GetDelivery(id)!;
+        using var graph = new FakeMeta { AfterUpload = () => f.ExpireWindow(thread.Id) };
+        var transport = new StudioWhatsAppChannel(Settings, f.Conversations, f.Database, graph, new TestSecrets(),
+            new(f.Database, new ConfigurationBuilder().Build()), f.Images);
+        var request = new MessageRequest { Body = queued.Body, Metadata = JsonSerializer.Deserialize<Dictionary<string, string>>(queued.DeliveryMetadata) };
+        var exception = await Assert.ThrowsAsync<WhatsAppDispatchException>(() =>
+            transport.DispatchAsync(new("customer", "Customer", Mobile: Recipient), request, id, default));
+        Assert.Contains("24-hour", exception.Message);
+        Assert.Equal(1, graph.Uploads);
+        Assert.Equal(0, graph.Submissions);
+        Assert.Equal(0, f.Count("studio_whatsapp_dispatch"));
+        Assert.Equal(0, f.Count("studio_whatsapp_spending"));
+    }
+
+    [StudioPostgresFact]
+    public async Task UncertainSharedSubmissionIsNeverSentAgain()
+    {
+        await using var f = await Fixture.Create();
+        using var webhook = JsonDocument.Parse(Envelope("100", "200", Inbound("wamid.uncertain", Recipient, "Hello.")));
+        await f.Inbound.EnqueueAsync(StudioWhatsAppWebhook.Parse(webhook.RootElement, Settings)!, default);
+        Assert.True(await f.Inbound.ProcessNextAsync(default));
+        var thread = Assert.Single(f.Studio.GetConversations(null));
+        Guid id = Guid.NewGuid();
+        var reply = new AddMessageRequest("Hello back", false, RequestId: id);
+        Assert.Equal(200, ((IStatusCodeHttpResult)f.Conversations.Queue(thread, reply, f.Administrator)).StatusCode);
+
+        var queued = f.Outbox.GetDelivery(id)!;
+        using var graph = new FakeMeta { SubmissionStatus = HttpStatusCode.ServiceUnavailable };
+        var transport = new StudioWhatsAppChannel(Settings, f.Conversations, f.Database, graph, new TestSecrets(),
+            new(f.Database, new ConfigurationBuilder().Build()));
+        var request = new MessageRequest { Body = queued.Body, Metadata = JsonSerializer.Deserialize<Dictionary<string, string>>(queued.DeliveryMetadata) };
+        var recipient = new MessageRecipient("customer", "Customer", Mobile: Recipient);
+        await Assert.ThrowsAsync<ExternalDeliveryOutcomeUnknownException>(() => transport.DispatchAsync(recipient, request, id, default));
+        await Assert.ThrowsAsync<ExternalDeliveryOutcomeUnknownException>(() => transport.DispatchAsync(recipient, request, id, default));
+        Assert.Equal(1, graph.Submissions);
+        Assert.Equal(1, f.Count("studio_whatsapp_spending"));
+    }
+
+    [StudioPostgresFact]
     public async Task WorkflowDocumentsUseTheExistingWhatsAppConversationAndQueue()
     {
         await using var f = await Fixture.Create();
@@ -790,6 +842,9 @@ public sealed class StudioWhatsAppTests
         public void MoveEnquiryToBusinessWorkspace(Guid conversation) =>
             crm.Sql("update studio_conversations set workspace_id=$2 where id=$1", conversation, crm.Workspace);
 
+        public void ExpireWindow(Guid conversation) =>
+            crm.Sql("update studio_whatsapp_contacts set last_inbound_at=now()-interval '25 hours' where conversation_id=$1", conversation);
+
         public Guid CreateEmailEnquiry(Guid client)
         {
             Guid id = Guid.NewGuid();
@@ -930,6 +985,8 @@ public sealed class StudioWhatsAppTests
 
     private sealed class FakeMeta(string phoneNumberId = "100", string accessToken = "fixture-access-token") : HttpMessageHandler, IHttpClientFactory
     {
+        public Action? AfterUpload { get; init; }
+        public HttpStatusCode SubmissionStatus { get; init; } = HttpStatusCode.OK;
         public int Submissions { get; private set; }
         public int Uploads { get; private set; }
         public string Body { get; private set; } = "";
@@ -941,12 +998,13 @@ public sealed class StudioWhatsAppTests
             {
                 Assert.IsType<MultipartFormDataContent>(request.Content);
                 Uploads++;
+                AfterUpload?.Invoke();
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = "991" }) };
             }
             Assert.Equal($"/v23.0/{phoneNumberId}/messages", request.RequestUri.AbsolutePath);
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
             Submissions++;
-            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { messages = new[] { new { id = "wamid.reply" } } }) };
+            return new(SubmissionStatus) { Content = JsonContent.Create(new { messages = new[] { new { id = "wamid.reply" } } }) };
         }
     }
 }

@@ -1,11 +1,11 @@
 using System.IO.Compression;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Storage;
-using Common.Secrets;
+using Common.Messaging;
+using Common.Messaging.Channels.WhatsApp;
 using Npgsql;
 using static Aegis.Studio.Web.Messaging.StudioUnifiedMessaging;
 using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
@@ -13,7 +13,7 @@ using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
 internal sealed class StudioWhatsAppMedia(IHttpClientFactory clients,
-    ISecretProvider secrets, AttachmentStore attachments, StudioDatabase database, StudioWhatsAppAudio? audio = null)
+    IChannelSecretResolver secrets, AttachmentStore attachments, StudioDatabase database, StudioWhatsAppAudio? audio = null)
 {
     internal const string RejectedCode = "MediaRejected";
     internal const int UploadLimit = 32 * 1024 * 1024;
@@ -112,60 +112,23 @@ internal sealed class StudioWhatsAppMedia(IHttpClientFactory clients,
     private async Task<(byte[] Bytes, Format Format)> DownloadAsync(
         StudioWhatsAppOptions sender, string mediaId, string type, JsonElement media, CancellationToken token)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        CancellationToken ct = deadline.Token;
-
-        string? accessToken = await ReadSecretAsync(secrets, sender.AccessTokenSecretName, ct);
-        if (accessToken is null) throw new WhatsAppDispatchException("MediaTokenUnavailable");
-
         using var client = clients.CreateClient(StudioWhatsAppChannel.ClientName);
-        client.MaxResponseContentBufferSize = 64 * 1024;
-        using var lookup = Request($"https://graph.facebook.com/{sender.GraphApiVersion}/{mediaId}?phone_number_id={sender.PhoneNumberId}", accessToken);
-        using var metadata = await client.SendAsync(lookup, HttpCompletionOption.ResponseContentRead, ct);
-        metadata.EnsureSuccessStatusCode();
-        using var json = JsonDocument.Parse(await metadata.Content.ReadAsByteArrayAsync(ct));
-        var info = json.RootElement;
-        var size = Field(info, "file_size");
-        var format = Describe(Text(info, "mime_type"));
-        if (Text(info, "id") != mediaId || format is null || format.Type != type ||
-            size.ValueKind != JsonValueKind.Number || !size.TryGetInt32(out int length) ||
-            length <= 0 || length > format.Limit || length > attachments.MaximumBytes ||
-            !Uri.TryCreate(Text(info, "url"), UriKind.Absolute, out var url) ||
-            url.Scheme != Uri.UriSchemeHttps || url.Host != "lookaside.fbsbx.com" || !url.IsDefaultPort ||
-            !string.IsNullOrEmpty(url.UserInfo))
+        var transport = new WhatsAppMessageChannel(client, sender.TransportOptions(), secrets);
+        WhatsAppDownloadedMedia downloaded;
+        try
+        {
+            int maximum = (int)Math.Min(MaximumMediaBytes(type), attachments.MaximumBytes);
+            downloaded = await transport.DownloadMediaAsync(mediaId, maximum,
+                Text(media, "sha256"), Text(media, "mime_type"), mime => Describe(mime)?.Type == type, token);
+        }
+        catch (InvalidDataException)
+        {
             throw Rejected();
-
-        byte[] expected = ParseHash(Text(info, "sha256"));
-        if (Text(media, "sha256") is { } webhookHash &&
-            !CryptographicOperations.FixedTimeEquals(expected, ParseHash(webhookHash)))
+        }
+        var format = Describe(downloaded.ContentType) ?? throw Rejected();
+        if (!Matches(downloaded.Bytes, format.Mime))
             throw Rejected();
-        if (Text(media, "mime_type") is { } webhookMime && Describe(webhookMime)?.Mime != format.Mime)
-            throw Rejected();
-
-        using var request = Request(url.AbsoluteUri, accessToken);
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength is long declared && declared != length) throw Rejected();
-        if (response.Content.Headers.ContentType?.MediaType is { } responseMime &&
-            Describe(responseMime)?.Mime != format.Mime && responseMime != "application/octet-stream") throw Rejected();
-
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        byte[] bytes = new byte[length];
-        await stream.ReadExactlyAsync(bytes, ct);
-        if (await stream.ReadAsync(new byte[1], ct) != 0 ||
-            !CryptographicOperations.FixedTimeEquals(expected, SHA256.HashData(bytes)) ||
-            !Matches(bytes, format.Mime))
-            throw Rejected();
-
-        return (bytes, format);
-    }
-
-    private static HttpRequestMessage Request(string url, string token)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return request;
+        return (downloaded.Bytes, format);
     }
 
     private static byte[] ParseHash(string? hash)
@@ -182,31 +145,41 @@ internal sealed class StudioWhatsAppMedia(IHttpClientFactory clients,
         }
     }
 
-    internal sealed record Format(string Type, string Mime, string Extension, int Limit);
+    internal sealed record Format(string Type, string Mime, string Extension)
+    {
+        public int Limit => MaximumMediaBytes(Type);
+    }
+
+    private static int MaximumMediaBytes(string type) => type switch
+    {
+        "image" => 5 * 1024 * 1024,
+        "audio" or "video" => 16 * 1024 * 1024,
+        "document" => UploadLimit,
+        _ => throw Rejected()
+    };
 
     internal static Format? Describe(string? contentType)
     {
-        const int mb = 1024 * 1024;
         string? mime = contentType?.Split(';', 2)[0].Trim().ToLowerInvariant();
         return mime switch
         {
-            "image/jpeg" => new("image", mime, "jpg", 5 * mb),
-            "image/png" => new("image", mime, "png", 5 * mb),
-            "video/mp4" => new("video", mime, "mp4", 16 * mb),
-            "video/3gpp" => new("video", mime, "3gp", 16 * mb),
-            "audio/aac" => new("audio", mime, "aac", 16 * mb),
-            "audio/amr" => new("audio", mime, "amr", 16 * mb),
-            "audio/mp4" => new("audio", mime, "m4a", 16 * mb),
-            "audio/mpeg" => new("audio", mime, "mp3", 16 * mb),
-            "audio/ogg" or "application/ogg" => new("audio", "audio/ogg", "ogg", 16 * mb),
-            "application/pdf" => new("document", mime, "pdf", UploadLimit),
-            "text/plain" => new("document", mime, "txt", UploadLimit),
-            "application/msword" => new("document", mime, "doc", UploadLimit),
-            "application/vnd.ms-excel" => new("document", mime, "xls", UploadLimit),
-            "application/vnd.ms-powerpoint" => new("document", mime, "ppt", UploadLimit),
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => new("document", mime, "docx", UploadLimit),
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => new("document", mime, "xlsx", UploadLimit),
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation" => new("document", mime, "pptx", UploadLimit),
+            "image/jpeg" => new("image", mime, "jpg"),
+            "image/png" => new("image", mime, "png"),
+            "video/mp4" => new("video", mime, "mp4"),
+            "video/3gpp" => new("video", mime, "3gp"),
+            "audio/aac" => new("audio", mime, "aac"),
+            "audio/amr" => new("audio", mime, "amr"),
+            "audio/mp4" => new("audio", mime, "m4a"),
+            "audio/mpeg" => new("audio", mime, "mp3"),
+            "audio/ogg" or "application/ogg" => new("audio", "audio/ogg", "ogg"),
+            "application/pdf" => new("document", mime, "pdf"),
+            "text/plain" => new("document", mime, "txt"),
+            "application/msword" => new("document", mime, "doc"),
+            "application/vnd.ms-excel" => new("document", mime, "xls"),
+            "application/vnd.ms-powerpoint" => new("document", mime, "ppt"),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => new("document", mime, "docx"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => new("document", mime, "xlsx"),
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" => new("document", mime, "pptx"),
             _ => null
         };
     }

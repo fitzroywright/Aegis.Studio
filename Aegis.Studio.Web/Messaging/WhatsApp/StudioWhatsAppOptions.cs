@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Common.Messaging.Channels.WhatsApp;
 
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
@@ -12,6 +13,14 @@ public sealed record StudioWhatsAppOptions
     public string AccessTokenSecretName { get; init; } = "messaging/whatsapp/access-token";
     public string DefaultWorkspace { get; init; } = "Unassigned";
     public WhatsAppTemplate[] Templates { get; init; } = [];
+
+    internal WhatsAppMessageOptions TransportOptions() => new()
+    {
+        Enabled = true,
+        PhoneNumberId = PhoneNumberId,
+        GraphApiVersion = GraphApiVersion,
+        AccessTokenSecretName = AccessTokenSecretName
+    };
 
     internal string Label => string.IsNullOrWhiteSpace(DisplayName) ? PhoneNumberId : DisplayName;
     internal bool IsSimulation { get; init; }
