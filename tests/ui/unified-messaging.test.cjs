@@ -351,3 +351,83 @@ test('New WhatsApp messages preselect the default number and allow a different s
   ]);
  } finally {dom.window.close();}
 });
+
+test('An email thread can open the WhatsApp composer with its client and send an approved template',async()=>{
+ const {dom,w}=fixture();
+ try{
+  const base=w.json,posts=[];
+  const route='/api/messages/whatsapp/compose',number='+18765550101';
+  let whatsappDraft;
+  w.json=async(url,options)=>{
+   if(url==='/api/messages/threads/thread-1')return [{
+    id:'message-1',senderUserName:'Email customer',body:'Please get in touch',internetMessageId:'<inbound@example.test>'}];
+   if(url==='/api/messages/whatsapp/available')return {enabled:true};
+   if(url===route+'?originThreadId=thread-1')return {number,senders:[{phoneNumberId:'101',label:'Main line'}]};
+   if(url===route&&options){posts.push(JSON.parse(options.body));return {conversationId:'new-whatsapp'};}
+   if(url==='/api/conversations/new-whatsapp')return {channel:'WhatsApp',messages:[],subject:'Enquiry',contactAddress:number};
+   if(url==='/api/conversations/new-whatsapp/whatsapp')return {
+    messages:[],templates:[{name:'hello_world',language:'en_US',bodyParameters:0}],canSend:true};
+   if(url==='/api/conversations/new-whatsapp/messages'){whatsappDraft=JSON.parse(options.body);return {};}
+   return base(url,options);
+  };
+  await w.showStudioMessages();
+  w.document.querySelector('[data-inbox-message]').click();
+  await new Promise(resolve=>setImmediate(resolve));
+  const action=w.document.querySelector('#studioWhatsAppSend');
+  assert.equal(action.textContent,'Send via WhatsApp');
+  await action.onclick();
+  const form=w.document.querySelector('dialog form');
+  assert.equal(form.elements.number.value,number);
+  assert.equal(form.elements.number.readOnly,true);
+  await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(posts,[{originThreadId:'thread-1',number,phoneNumberId:'101'}]);
+  assert.equal(whatsappDraft,undefined);
+  const reply=w.document.querySelector('#legacyMessageComposer');
+  assert.equal(reply.elements.body.hidden,true);
+  reply.elements.template.value='0';
+  reply.elements.template.dispatchEvent(new w.Event('change'));
+  await reply.onsubmit({preventDefault(){},target:reply});
+  assert.equal(whatsappDraft.whatsAppTemplate,'hello_world');
+ } finally {dom.window.close();}
+});
+
+test('WhatsApp plays a linked voice note and submits one native voice attachment',async()=>{
+ const {dom,w}=fixture();
+ try{
+  const base=w.json, id='wa-media-thread', received='voice-in', sent=[], uploads=[];
+  const now=new Date().toISOString();
+  w.json=async(url,options)=>{
+   if(url.startsWith('/api/messages/inbox'))return {total:1,items:[{
+    thread:{id,scopeType:'Workspace',title:'Enquiry',kind:'Conversation',channel:'WhatsApp'},
+    message:{id:received,senderUserName:'Customer',body:'Voice note',createdAtUtc:now},isUnread:true
+   }]};
+   const route='/api/conversations/'+id;
+   if(url===route)return {id,contactName:'Customer',channel:'WhatsApp',subject:'Enquiry',
+    messages:[{id:received,author:'Customer',createdAt:now,body:'Voice note',externalMessageId:'wamid.voice'}]};
+   if(url===route+'/whatsapp')return {windowCloses:new Date(Date.now()+3600000).toISOString(),
+    messages:[{messageId:received,attachmentId:'mp3',originalAttachmentId:'opus'}],templates:[],canSend:true,canAttach:true};
+   if(url===route+'/attachments')return [{id:'mp3',fileName:'Voice note.mp3',contentType:'audio/mpeg'},
+    {id:'opus',fileName:'Voice note.ogg',contentType:'audio/ogg'}];
+   if(url===route+'/attachments?visibility=External'){
+    uploads.push(options.body.get('file').name);return {id:'new-voice'};
+   }
+   if(url===route+'/messages'){sent.push(JSON.parse(options.body));return {messageId:'voice-sent'};}
+   return base(url,options);
+  };
+  await w.showStudioMessages();
+  await w.document.querySelector('[data-inbox-message]').onclick();
+  const article=w.document.querySelector('[data-message-id="'+received+'"]');
+  assert.equal(article.querySelector('audio').getAttribute('src'),'/api/attachments/mp3?inline=true');
+  assert.match(article.querySelector('a[href="/api/attachments/opus"]').textContent,/Download original/);
+  const compose=w.document.getElementById('legacyMessageComposer');
+  const file=new w.File(['fixture'],'to-send.mp3',{type:'audio/mpeg'});
+  Object.defineProperty(compose.elements.whatsappFile,'files',{value:[file]});
+  compose.elements.whatsappFile.dispatchEvent(new w.Event('change'));
+  compose.elements.whatsappVoice.checked=true;
+  await compose.onsubmit({preventDefault(){},target:compose});
+  assert.deepEqual(uploads,['to-send.mp3']);
+  assert.equal(sent[0].whatsAppAttachmentId,'new-voice');
+  assert.equal(sent[0].whatsAppVoice,true);
+  assert.equal(sent[0].replyToMessageId,received);
+ }finally{dom.window.close();}
+});

@@ -74,20 +74,30 @@ public sealed class OutboundEmailStore
         return values;
     }
 
-    public OutboundEmail? ClaimNext(IReadOnlyCollection<string> channels,Guid leaseId)
+    public OutboundEmail? ClaimNext(IReadOnlyCollection<string> channels,Guid leaseId,bool whatsappSimulationOnly=false)
     {
         using var c=database.OpenConnection();using var tx=c.BeginTransaction();
-        using(var exhausted=new NpgsqlCommand("update studio_outbound_email set status='Attention',last_error='ProviderOutcomeUncertainAfterLeaseExpiry',lease_id=null,lease_until_utc=null where status='Sending' and lease_until_utc<now()",c,tx))exhausted.ExecuteNonQuery();
+        using (var exhausted=new NpgsqlCommand("""
+            update studio_outbound_email set status='Attention',last_error='ProviderOutcomeUncertainAfterLeaseExpiry',
+                lease_id=null,lease_until_utc=null where status='Sending' and lease_until_utc<now() and delivery_channel=any($1)
+                and (not $2 or delivery_channel<>'WhatsApp' or delivery_metadata->>'WhatsApp.Scope'='Simulation:WhatsApp')
+            """,c,tx))
+        {
+            exhausted.Parameters.AddWithValue(channels.ToArray());
+            exhausted.Parameters.AddWithValue(whatsappSimulationOnly);
+            exhausted.ExecuteNonQuery();
+        }
         using var q=new NpgsqlCommand("""
             with candidate as (select id from studio_outbound_email
               where delivery_channel=any($1) and attempts<10 and
+                (not $3 or delivery_channel<>'WhatsApp' or delivery_metadata->>'WhatsApp.Scope'='Simulation:WhatsApp') and
                 (kind<>'ClientReminder' or (studio_client_reminder_dispatchable(id) and extract(hour from now() at time zone coalesce(delivery_metadata->>'ReminderTimeZone','America/Jamaica')) between 9 and 17)) and
                 ((status in ('Pending','Retry') and (next_attempt_at_utc is null or next_attempt_at_utc<=now()))
                   or false)
               order by created_at_utc for update skip locked limit 1)
             update studio_outbound_email e set status='Sending',attempts=attempts+1,lease_id=$2,lease_until_utc=now()+interval '2 minutes'
               from candidate p where e.id=p.id returning e.id
-            """,c,tx);q.Parameters.AddWithValue(channels.ToArray());q.Parameters.AddWithValue(leaseId);
+            """,c,tx);q.Parameters.AddWithValue(channels.ToArray());q.Parameters.AddWithValue(leaseId);q.Parameters.AddWithValue(whatsappSimulationOnly);
         object? result=q.ExecuteScalar();tx.Commit();return result is Guid id&&Get(id) is {Status:"Sending"} message?message:null;
     }
 
@@ -312,7 +322,7 @@ public sealed class OutboundEmailStore
     }
 
     private static OutboundEmail Read(NpgsqlDataReader r) => new(
-        r.GetGuid(0), r.IsDBNull(1) ? r.GetGuid(19) : r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
+        r.GetGuid(0), r.IsDBNull(1) ? (r.IsDBNull(19) ? Guid.Empty : r.GetGuid(19)) : r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.IsDBNull(6) ? null : r.GetString(6), r.GetString(7), r.GetFieldValue<DateTimeOffset>(8),
         r.IsDBNull(9) ? null : r.GetString(9), r.GetString(10),
         r.IsDBNull(11) ? null : r.GetString(11), r.GetString(12),

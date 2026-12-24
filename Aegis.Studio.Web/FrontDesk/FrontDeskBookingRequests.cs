@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Messaging.WhatsApp;
 using Aegis.Studio.Web.Email;
 using Aegis.Pos.Core;
 using Aegis.Studio.Web.Pos;
@@ -513,6 +514,29 @@ public static class FrontDeskBookingRequestEndpoints
                         return Results.Forbid();
                     return Results.Ok(store.GetReceipt(id,operation));
                 }));
+        group.MapPost("/booking-requests/{id:guid}/whatsapp-confirmation",
+            (Guid id, StudioWhatsAppConversations.WorkflowRequest request, ClaimsPrincipal user, StudioDatabase db,
+                IConfiguration config, StudioWhatsAppConversations whatsapp, CancellationToken token) =>
+            StudioWhatsAppConversations.ExecuteWorkflow(async () =>
+            {
+                if (!Allowed(user, db)) return Results.Forbid();
+                var booking = new FrontDeskBookingRequestStore(db).Get(id) ?? throw new KeyNotFoundException();
+                if (booking.Status != "Confirmed" || booking.JobId is not Guid job)
+                    throw new ArgumentException("Confirm the booking before sending an appointment confirmation.");
+                using var c = db.OpenConnection();
+                if (WorkflowStore.Scalar(c, null, "select client_id from studio_jobs where id=$1", job) is not Guid client)
+                    throw new ArgumentException("Associate this booking with a client before sending.");
+                var slot = booking.Request;
+                var zone = TimeZoneInfo.FindSystemTimeZoneById(config["Studio:TimeZoneId"] ?? "America/Jamaica");
+                string when = slot.StartsAtUtc is { } start
+                    ? TimeZoneInfo.ConvertTime(start, zone).ToString("dddd, d MMMM yyyy 'at' h:mm tt", System.Globalization.CultureInfo.GetCultureInfo("en-JM"))
+                    : slot.EventDate.ToString("dddd, d MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("en-JM"));
+                string location = string.IsNullOrWhiteSpace(slot.Location) ? "" : $" Location: {slot.Location}.";
+                string body = $"Hello {slot.ClientName}, your {slot.Title} appointment is confirmed for {when}.{location}";
+                Guid messageId = await whatsapp.QueueWorkflowAsync(new(request.RequestId, client, slot.WorkspaceId, job,
+                    "Appointment", "Appointment confirmation", body), user, token);
+                return Results.Ok(new { messageId, status = "Queued" });
+            }));
         group.MapGet("/booking-calendar", BookingCalendar.Read);
         group.MapGet("/booking-requests",(ClaimsPrincipal user,StudioDatabase db)=>
         {

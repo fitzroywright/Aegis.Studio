@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Messaging.WhatsApp;
 using System.Security.Claims;
 using System.Text.Json;
 using Aegis.Studio.Web.Crm;
@@ -47,7 +48,7 @@ internal static class FrontDeskClientGalleries
             }
         });
         group.MapGet("", async (Guid clientId, ClaimsPrincipal user, StudioDatabase db, JobAccessService access,
-            IConfiguration config, WorkflowStore workflow, Guid? jobId, CancellationToken ct) =>
+            IConfiguration config, WorkflowStore workflow, StudioWhatsAppSettings whatsapp, Guid? jobId, CancellationToken ct) =>
         {
             var galleries = Read(db, user, access, clientId, jobId:jobId);
             bool manage = CanUse(user, db);
@@ -107,7 +108,7 @@ internal static class FrontDeskClientGalleries
                     canCopy = manage && live, canSend,
                     canManage = manage && (ready || live),
                     canWithdraw = manage && (ready || live) && workflow.CanManage(user,g.JobId),
-                    canWhatsApp = manage && live && access.HasPermission(user,g.JobId,"ReplyRequester") };
+                    canWhatsApp = canSend && whatsapp.RealEnabled };
             });
             return Results.Ok(new { items, statusAvailable,
                 statusMessage = statusIssue is null ? null : statusIssue.Error + " " + statusIssue.NextStep });
@@ -131,7 +132,7 @@ internal static class FrontDeskClientGalleries
         });
         group.MapPost("/{galleryId:guid}/actions", async (Guid clientId, Guid galleryId, GalleryAction request,
             ClaimsPrincipal user, StudioDatabase db, JobAccessService access, IConfiguration config, StudioUnifiedMessaging router,
-            StudioInAppMessageStore messages, StudioAddressBook book, WorkflowStore workflow, CancellationToken ct) =>
+            StudioInAppMessageStore messages, StudioAddressBook book, WorkflowStore workflow, StudioWhatsAppConversations whatsapp, CancellationToken ct) =>
         {
             if (request.RequestId == Guid.Empty || request.Action is not ("open" or "preview" or "copy" or "email" or "whatsapp" or "instructions" or "publish" or "prepare" or "withdraw"))
                 return Results.BadRequest(new { error = "Choose a gallery action." });
@@ -153,7 +154,7 @@ internal static class FrontDeskClientGalleries
                 return Results.Ok(new { status = "Preparing" });
             }
             if (!CanUse(user, db)) return Results.Forbid();
-            if (request.Action is "email" or "instructions" &&
+            if (request.Action is "email" or "instructions" or "whatsapp" &&
                 (!new CrmAccess(db,user).Has(CrmPermissions.Send) || !access.HasPermission(user,gallery.JobId,"ReplyRequester")))
                 return Results.Forbid();
             if (request.Action == "withdraw")
@@ -209,9 +210,15 @@ internal static class FrontDeskClientGalleries
                 body += "\n\nIf your account is not yet linked to your Studio Client ID, contact Front Desk to verify your identity and request a one-time linking code.";
             if (request.Action == "whatsapp")
             {
-                if (!access.HasPermission(user, gallery.JobId, "ReplyRequester")) return Results.Forbid();
-                Audit(db, gallery.JobId, gallery.Id, request, user);
-                return Results.Ok(new { url = "https://wa.me/?text=" + Uri.EscapeDataString(subject + "\n" + body) });
+                return await StudioWhatsAppConversations.ExecuteWorkflow(async () =>
+                {
+                    using var connection = db.OpenConnection();
+                    Guid workspace = (Guid)(WorkflowStore.Scalar(connection, null,
+                        "select workspace_id from studio_jobs where id=$1", gallery.JobId) ?? throw new KeyNotFoundException());
+                    Guid messageId = await whatsapp.QueueWorkflowAsync(new(request.RequestId, clientId, workspace, gallery.JobId,
+                        "Gallery", subject, body), user, ct);
+                    return Results.Ok(new { messageId, status = "Queued" });
+                });
             }
 
             using var c = db.OpenConnection();

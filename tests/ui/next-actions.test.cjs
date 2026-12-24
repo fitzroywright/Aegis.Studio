@@ -89,6 +89,29 @@ test('unassigned enquiry can reply independently of Next Required Action and ret
  assert.equal(w.document.querySelectorAll('dialog').length,1);
 });
 
+test('Front Desk can start WhatsApp from an email enquiry with a manually entered phone',async t=>{
+ const {w}=setup(t),posts=[],opened=[];
+ const api=w.json,route='/api/messages/whatsapp/compose';
+ w.openStudioWhatsAppConversation=async id=>opened.push(id);
+ w.json=async(url,options)=>{
+  if(url==='/api/conversations/c')return {subject:'Email enquiry',channel:'Email',messages:[]};
+  if(url.endsWith('/sending-identities'))return {canReply:true,identities:[]};
+  if(url==='/api/messages/whatsapp/available')return {enabled:true};
+  if(url===route+'?originConversationId=c')return {senders:[{phoneNumberId:'100',label:'Studio'}]};
+  if(url===route){posts.push(JSON.parse(options.body));return {conversationId:'whatsapp'};}
+  return api(url,options);
+ };
+ const enquiry=await w.StudioNextActions.openEnquiry('c');
+ enquiry.querySelector('[data-send-whatsapp]').click();
+ await settle();
+ const form=w.document.querySelector('[data-whatsapp-compose] form');
+ form.elements.number.value='+18765550101';
+ await form.onsubmit({preventDefault(){}});
+ assert.deepEqual(posts,[{originConversationId:'c',number:'+18765550101',phoneNumberId:'100'}]);
+ assert.deepEqual(opened,['whatsapp']);
+ assert.equal(enquiry.isConnected,false);
+});
+
 test('Front Desk WhatsApp replies retain their identifier across a retry and close on success',async t=>{
  const {w}=setup(t),posts=[];
  const api=w.json;

@@ -55,7 +55,7 @@
       <div class="studio-dialog-context"><strong>${escape(job.clientName||'Client')} · ${escape(job.title)}</strong></div>
       <details class="studio-dialog-disclosure"><summary>${assets.length} approved photograph${assets.length===1?'':'s'} selected</summary><ul>${assets.map(a=>'<li>'+escape(a.approvedFileName||a.fileName)+'</li>').join('')}</ul></details>
       <div class="studio-dialog-pair">
-        <label>Delivery method<select name="method" autofocus>${fileMethods}<option value="Gallery">Email private gallery sign-in link</option><option value="WhatsApp">Prepare WhatsApp gallery link</option></select></label>
+        <label>Delivery method<select name="method" autofocus>${fileMethods}<option value="Gallery">Email private gallery sign-in link</option><option value="WhatsApp" disabled hidden>Send private gallery link via WhatsApp</option></select></label>
         <label>Image quality<select name="quality"><option value="Full">Full-resolution JPEG</option><option value="Compressed">Compressed JPEG (2048 px)</option><option value="Proof">Watermarked proof</option></select></label>
       </div>
       <label>Subject<input name="subject" required maxlength="200" value="Your photographs"></label>
@@ -63,7 +63,9 @@
       <small>${instructions}</small><p role="alert"></p>${studioDialogActions('Queue email to client')}
    </form>`,{size:'form'});
    const form=dialog.querySelector('form'),button=form.querySelector('[type=submit]'),status=form.querySelector('[role=alert]');
-   form.elements.method.onchange=()=>{form.elements.quality.disabled=form.elements.method.value!=='Email';button.textContent=form.elements.method.value==='WhatsApp'?'Prepare share link':'Queue email to client';};
+   const whatsappOption=form.elements.method.querySelector('[value="WhatsApp"]');
+   void json('/api/messages/whatsapp/available').then(value=>{whatsappOption.disabled=whatsappOption.hidden=!value?.enabled;}).catch(()=>{});
+   form.elements.method.onchange=()=>{form.elements.quality.disabled=form.elements.method.value!=='Email';button.textContent=form.elements.method.value==='WhatsApp'?'Queue WhatsApp message':'Queue email to client';};
    form.elements.method.onchange();
    let payload=null;
    form.onsubmit=async event=>{
@@ -72,13 +74,8 @@
     button.disabled=true;form.elements.subject.readOnly=true;form.elements.body.readOnly=true;form.elements.quality.disabled=true;form.elements.method.disabled=true;
     try{
      const result=await json(`/api/messages/jobs/${job.id}/send-photos`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-     if(result.status==='SharePrepared'&&typeof result.shareUrl==='string'&&result.shareUrl.startsWith('https://wa.me/?text=')){
-      status.textContent='Share prepared. Open WhatsApp and select the verified client yourself; Studio has not sent the message.';
-      const link=document.createElement('a');link.href=result.shareUrl;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open WhatsApp';form.append(link);
-      button.textContent='Recorded';onDone(status.textContent);return;
-     }
      status.textContent=result.status==='Queued'
-      ? result.deliveryMethod==='Link'?'Email with private download link queued. Check Job Messages for delivery status.':'Email queued. Check Job Messages for delivery status.'
+      ? result.deliveryMethod==='WhatsApp'?'WhatsApp message queued. Check Unified Inbox for delivery status.':result.deliveryMethod==='Link'?'Email with private download link queued. Check Job Messages for delivery status.':'Email queued. Check Job Messages for delivery status.'
       : 'Recorded in Job Messages; delivery requires attention.';
      button.textContent='Recorded';
      onDone(status.textContent);

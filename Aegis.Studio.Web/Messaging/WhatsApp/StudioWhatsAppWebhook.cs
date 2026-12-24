@@ -24,7 +24,7 @@ internal static class StudioWhatsAppWebhook
 
     private static async Task<IResult> VerifyAsync(HttpContext context, StudioWhatsAppSettings settings, ISecretProvider secrets)
     {
-        if (!settings.Enabled) return Results.NotFound();
+        if (!settings.RealEnabled) return Results.NotFound();
         var query = context.Request.Query;
         string challenge = query["hub.challenge"].ToString();
         if (query["hub.mode"] != "subscribe" || query["hub.verify_token"].Count != 1 ||
@@ -42,7 +42,7 @@ internal static class StudioWhatsAppWebhook
     private static async Task<IResult> ReceiveAsync(HttpContext context, StudioWhatsAppSettings settings,
         ISecretProvider secrets, StudioWhatsAppInbound inbound)
     {
-        if (!settings.Enabled) return Results.NotFound();
+        if (!settings.RealEnabled) return Results.NotFound();
         var request = context.Request;
         if (request.Headers["X-Hub-Signature-256"].Count != 1) return Results.StatusCode(403);
         if (request.ContentLength > MaximumBody) return Results.StatusCode(413);
@@ -161,10 +161,10 @@ internal static class StudioWhatsAppWebhook
         string body = type switch
         {
             "text" => Text(data, "body") ?? "Empty WhatsApp message",
-            "audio" => IsVoice(data) ? "WhatsApp voice note (open in WhatsApp)" : "WhatsApp audio (open in WhatsApp)",
+            "audio" => IsVoice(data) ? "Voice note" : "Audio attachment",
             "image" => ImageBody(data),
-            "video" => "WhatsApp video (open in WhatsApp). " + Text(data, "caption"),
-            "document" => "WhatsApp document (open in WhatsApp). " + Text(data, "caption"),
+            "video" => Text(data, "caption")?.Trim() is { Length: > 0 } video ? video : "Video attachment",
+            "document" => Text(data, "caption")?.Trim() is { Length: > 0 } document ? document : "Document attachment",
             "location" => string.Join("\n", new[] { Text(data, "name"), Text(data, "address"), Coordinates(data) }.Where(x => !string.IsNullOrEmpty(x))),
             _ => "Unsupported WhatsApp message (" + type[..Math.Min(type.Length, 64)] + ")."
         };

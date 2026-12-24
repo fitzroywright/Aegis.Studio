@@ -5,6 +5,10 @@
 .studio-message-files{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
 .studio-message-files a{display:inline-flex;gap:8px;align-items:center;padding:5px 8px;border:1px solid var(--theme-border);border-radius:7px;background:var(--theme-surface-2);text-decoration:none}
 .studio-message-files small{color:var(--theme-muted)}
+.studio-whatsapp-attachment{display:grid;justify-items:start;gap:5px;margin-block:7px}
+.studio-whatsapp-attachment :is(img,video){display:block;max-inline-size:min(100%,24rem);max-block-size:18rem;object-fit:contain}
+.studio-whatsapp-attachment audio{max-inline-size:100%}
+
 
 
 

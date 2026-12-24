@@ -85,3 +85,30 @@ update studio_whatsapp_dispatch set provider_scope='Meta:'||substr(provider_scop
 update studio_outbound_email
 set delivery_metadata=jsonb_set(delivery_metadata,'{WhatsApp.Scope}',to_jsonb('Meta:'||substr(delivery_metadata->>'WhatsApp.Scope',6)))
 where delivery_channel='WhatsApp' and delivery_metadata->>'WhatsApp.Scope' like 'Test:%';
+
+create table if not exists studio_whatsapp_spending (
+    delivery_id uuid primary key,
+    provider_scope text not null,
+    month date not null,
+    category text not null,
+    estimated_usd numeric(12,6) not null check (estimated_usd >= 0),
+    reserved_usd numeric(12,6) not null check (reserved_usd >= 0),
+    state text not null default 'Reserved',
+    reserved_at timestamptz not null default now(),
+    settled_at timestamptz null,
+    provider_category text null,
+    provider_pricing_type text null
+);
+create index if not exists ix_studio_whatsapp_spending_month on studio_whatsapp_spending(month,provider_scope,category);
+create table if not exists studio_whatsapp_billing (
+    provider_scope text not null,
+    month date not null,
+    covered_until timestamptz not null,
+    actual_usd numeric(12,6) not null check (actual_usd >= 0),
+    recorded_by text not null,
+    recorded_at timestamptz not null default now(),
+    primary key (provider_scope,month)
+);
+
+alter table studio_whatsapp_contacts add column if not exists last_free_entry_at timestamptz null;
+alter table studio_whatsapp_contacts add column if not exists free_entry_until timestamptz null;
