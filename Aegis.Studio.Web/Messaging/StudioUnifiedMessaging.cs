@@ -31,7 +31,9 @@ public sealed class StudioUnifiedMessaging
     { this.database = database; this.addresses = addresses; this.messages = messages; this.planner = planner; this.profiles = profiles;
         this.attachments = attachments; this.configuration = configuration; this.workspaceAccess = workspaceAccess; this.jobAccess = jobAccess; }
 
-    public void EnsureSchema()
+    public void EnsureSchema() => EnsureSchema(database);
+
+    internal static void EnsureSchema(StudioDatabase database)
     {
         using var stream = typeof(StudioUnifiedMessaging).Assembly.GetManifestResourceStream("Aegis.Studio.Web.Messaging.UnifiedMessagingSchema.sql")!;
         using var reader = new StreamReader(stream);

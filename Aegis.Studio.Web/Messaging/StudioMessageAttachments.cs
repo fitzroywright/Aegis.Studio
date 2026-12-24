@@ -29,7 +29,9 @@ public sealed class StudioMessageAttachmentStore
     internal static long MaximumFileBytes(IConfiguration configuration) =>
         Math.Clamp(configuration.GetValue("Storage:MaxAttachmentMegabytes",100),1,1024)*1024L*1024L;
 
-    public void EnsureSchema()
+    public void EnsureSchema() => EnsureSchema(database);
+
+    internal static void EnsureSchema(StudioDatabase database)
     {
         using NpgsqlConnection c=database.OpenConnection();using NpgsqlCommand q=c.CreateCommand();
         q.CommandText="""

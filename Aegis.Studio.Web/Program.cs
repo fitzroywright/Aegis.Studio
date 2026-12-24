@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Messaging.WhatsApp;
 using Aegis.Studio.Web.GalleryCommerce;
 using Aegis.Studio.Web.Finance;
 using Aegis.Studio.Web.Workflow;
@@ -212,14 +213,21 @@ if (graphEmailEnabled)
     global::Common.Messaging.Hosting.ChannelServiceCollectionExtensions
         .AddMicrosoftGraphEmailMessagingChannel(builder.Services, graphOptions);
 }
-if(builder.Configuration.GetValue("Messaging:WhatsApp:Enabled",false))
+var whatsAppOptions = StudioWhatsAppOptions.Load(builder.Configuration);
+builder.Services.AddSingleton(whatsAppOptions);
+// Hosting Diagnostics includes the query string in its request-start event.
+if (whatsAppOptions.Enabled)
+    builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+builder.Services.AddSingleton<StudioWhatsAppInbound>();
+builder.Services.AddSingleton<StudioWhatsAppConversations>();
+builder.Services.AddHttpClient(StudioWhatsAppChannel.ClientName, client => client.Timeout = TimeSpan.FromSeconds(45))
+    .RemoveAllLoggers()
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+if (whatsAppOptions.Enabled)
 {
-    global::Common.Messaging.Hosting.ChannelServiceCollectionExtensions.AddWhatsAppMessagingChannel(builder.Services,new global::Common.Messaging.Channels.WhatsApp.WhatsAppMessageOptions
-    {
-        Enabled=true,GraphApiVersion=builder.Configuration["Messaging:WhatsApp:GraphApiVersion"]??"v23.0",
-        PhoneNumberId=builder.Configuration["Messaging:WhatsApp:PhoneNumberId"]??string.Empty,
-        AccessTokenSecretName=builder.Configuration["Messaging:WhatsApp:AccessTokenSecretName"]??"messaging/whatsapp/access-token"
-    });
+    builder.Services.AddSingleton<StudioWhatsAppChannel>();
+    builder.Services.AddSingleton<global::Common.Messaging.IExternalMessageChannel>(sp => sp.GetRequiredService<StudioWhatsAppChannel>());
+    builder.Services.AddHostedService<StudioWhatsAppWorker>();
 }
 global::Common.Messaging.Hosting.ServiceCollectionExtensions
     .AddCommonMessagingDiagnostics(builder.Services);
@@ -448,6 +456,8 @@ app.MapConnectedWorkflow();
 Aegis.Studio.Web.Finance.FinanceReleaseStore.MapStudioFinance(app);
 app.MapStudioClients();
 app.MapStudioUnifiedMessaging();
+StudioWhatsAppWebhook.Map(app);
+StudioWhatsAppConversations.Map(app);
 app.MapStudioEmailAssociations();
 new FrontDeskIntakeStore(app.Services.GetRequiredService<StudioDatabase>()).EnsureSchema();
 app.MapStudioFulfillment();
@@ -532,7 +542,9 @@ app.MapGet("/api/conversations/{id:guid}", (Guid id, ClaimsPrincipal user, Studi
 {
     StudioConversation? value = store.GetConversation(id);
     if (value is null) return Results.NotFound();
-    bool allowed = workspaceAccess.HasPermission(user, value.WorkspaceId, "View") || (value.JobId.HasValue && jobAccess.HasPermission(user, value.JobId.Value, "ViewConversation"));
+    bool allowed = value.Channel == "WhatsApp" && value.JobId is Guid whatsappJob
+        ? jobAccess.HasPermission(user, whatsappJob, "ViewConversation")
+        : workspaceAccess.HasPermission(user, value.WorkspaceId, "View") || (value.JobId.HasValue && jobAccess.HasPermission(user, value.JobId.Value, "ViewConversation"));
     return allowed ? Results.Ok(value) : Results.Forbid();
 });
 app.MapPost("/api/interactions", (IncomingInteractionRequest request, ClaimsPrincipal user, StudioStore store, NotificationService notifications, WorkspaceAccessService access) =>
@@ -625,12 +637,16 @@ app.MapGet("/api/conversations/{id:guid}/sending-identities", (Guid id, ClaimsPr
     });
 }).RequireAuthorization();
 
-app.MapPost("/api/conversations/{id:guid}/messages", (Guid id, AddMessageRequest request, ClaimsPrincipal user, StudioStore store, OutboundEmailStore outbox, NotificationService notifications, WorkspaceAccessService workspaceAccess, JobAccessService jobAccess, WorkspaceStore workspaces, UserProfileStore profiles, IConfiguration configuration, StudioOperationsFlowPublisher operationsFlows, StudioDatabase database) =>
+app.MapPost("/api/conversations/{id:guid}/messages", (Guid id, AddMessageRequest request, ClaimsPrincipal user, StudioStore store, OutboundEmailStore outbox, NotificationService notifications, WorkspaceAccessService workspaceAccess, JobAccessService jobAccess, WorkspaceStore workspaces, UserProfileStore profiles, IConfiguration configuration, StudioOperationsFlowPublisher operationsFlows, StudioDatabase database, StudioWhatsAppConversations whatsApp) =>
 {
-    if (string.IsNullOrWhiteSpace(request.Body)) return Results.BadRequest(new { error = "Message body is required." });
     StudioConversation? current = store.GetConversation(id); if (current is null) return Results.NotFound();
-    bool allowed = workspaceAccess.HasPermission(user, current.WorkspaceId, "ReplyRequester") || (current.JobId.HasValue && jobAccess.HasPermission(user, current.JobId.Value, "ReplyRequester"));
+    if (!request.IsInternal && current.Channel == "WhatsApp")
+        return whatsApp.Queue(current, request, user);
+    bool allowed = current.Channel == "WhatsApp" && current.JobId is Guid whatsappJob
+        ? jobAccess.HasPermission(user, whatsappJob, "ReplyRequester")
+        : workspaceAccess.HasPermission(user, current.WorkspaceId, "ReplyRequester") || (current.JobId.HasValue && jobAccess.HasPermission(user, current.JobId.Value, "ReplyRequester"));
     if (!allowed) return Results.Forbid();
+    if (string.IsNullOrWhiteSpace(request.Body)) return Results.BadRequest(new { error = "Message body is required." });
     if(!request.IsInternal)
     {
         using var c=database.OpenConnection();using var q=new NpgsqlCommand("select client_id from studio_conversations where id=$1",c);q.Parameters.AddWithValue(id);
