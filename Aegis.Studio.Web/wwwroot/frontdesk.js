@@ -1,5 +1,6 @@
 let frontDeskJobs = [];
-const frontDeskSources=['Website','Walk-In','Phone','Email','Staff Entry'];
+const frontDeskBookingSources=['Website','Walk-In','Phone','Email','Staff Entry'];
+let frontDeskIntakeSources=frontDeskBookingSources;
 let frontDeskTimeZone='America/Jamaica',frontDeskIntake=[],frontDeskReceived='any',frontDeskReceivedFrom='',frontDeskReceivedTo='',frontDeskSource='',frontDeskPage=1;
 const frontDeskPageSize=50;
 const frontDeskBusinessDayFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Jamaica'});
@@ -189,6 +190,7 @@ async function showFrontDesk(options={}) {
         return result.value;
     });
     frontDeskTimeZone=intakeSettings?.timeZone||frontDeskTimeZone;
+    frontDeskIntakeSources=intakeSettings?.sources??frontDeskIntakeSources;
     frontDeskIntakeFiltered=intakeFiltered;
     frontDeskReceptionAvailable=results[7].status==='fulfilled'&&Array.isArray(results[7].value);
     [frontDeskJobs,frontDeskRequests,frontDeskEnquiries,frontDeskWorkspaces,frontDeskClients,frontDeskSchedule,frontDeskInvoices,frontDeskReception,frontDeskGalleryRequests,frontDeskIntake]=arrays;
@@ -342,7 +344,7 @@ function frontDeskFilterHeader(label,statuses){
  if(label==='Status')return `<label class="sj-column-filter sj-column-filter-inline"><select data-fd-status aria-label="Filter by status"><option value="">All statuses</option>${statuses.map(status=>`<option value="${esc(status)}" ${frontDeskGridStatus===status?'selected':''}>${esc(status)}</option>`).join('')}</select></label>`;
  if(label==='Date Received')return frontDeskSortHeader('received',label);
  if(label==='Type')return `<label class="sj-column-filter sj-column-filter-inline"><select data-fd-type aria-label="Filter by record type"><option value="all">All types</option>${[['today','Appointments'],['enquiries','Enquiries'],['bookings','Bookings'],['jobs','Jobs'],['system','System Message']].map(([key,name])=>`<option value="${key}" ${frontDeskTab===key?'selected':''}>${name}</option>`).join('')}</select></label>`;
- if(label==='Source')return `<label class="sj-column-filter sj-column-filter-inline"><select data-fd-source aria-label="Filter by source"><option value="">All Sources</option>${frontDeskSources.map(source=>`<option value="${esc(source)}" ${frontDeskSource===source?'selected':''}>${esc(source)}</option>`).join('')}</select></label>`;
+ if(label==='Source')return `<label class="sj-column-filter sj-column-filter-inline"><select data-fd-source aria-label="Filter by source"><option value="">All Sources</option>${frontDeskIntakeSources.map(source=>`<option value="${esc(source)}" ${frontDeskSource===source?'selected':''}>${esc(source)}</option>`).join('')}</select></label>`;
  if(label==='Client / enquiry')return `<div class="sj-job-header">${frontDeskSortHeader('name',label)}<input id="frontDeskSearch" data-sj-search type="search" aria-label="Find client, phone or booking" placeholder="Search name…" autocomplete="off" value="${esc(frontDeskTerm)}"></div>`;
  return label;
 }
@@ -1316,7 +1318,7 @@ async function openPendingBookingForm(enquiry,client){
     const needsRouting=currentWorkspace?.isUnassigned===true;
     const workspaceChoices=workspaces.filter(w=>!enquiry||(needsRouting?!w.isUnassigned:w===currentWorkspace));
     const workspaceOptions=workspaceChoices.map(w=>`<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('');
-    const sources=frontDeskSources.map(source=>`<option ${source==='Staff Entry'?'selected':''}>${esc(source)}</option>`).join('');
+    const sources=frontDeskBookingSources.map(source=>`<option ${source==='Staff Entry'?'selected':''}>${esc(source)}</option>`).join('');
     const dialog=frontDeskDialog(enquiry?'Prepare Booking':'New Booking',`
         <p class="fd-prepare-booking-intro">Create a pending job for Front Desk to review and confirm.</p>
         <fieldset class="fd-prepare-booking-section" data-booking-section="details">

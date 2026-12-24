@@ -6,6 +6,7 @@ function setup(t){
  w.esc=value=>String(value??'');
  w.eval(read('studio-email-body.js'));
  w.eval(read('studio-dialog.js'));
+ w.eval(read('studio-whatsapp-reply.js'));
  w.studioDialog=(title,html,{size}={})=>{const dialog=w.document.createElement('dialog');dialog.open=true;dialog.innerHTML='<h2>'+title+'</h2>'+html;if(size)dialog.dataset.dialogSize=size;dialog.close=()=>{dialog.dispatchEvent(new w.Event('close'));dialog.remove();};w.document.body.append(dialog);return dialog;};
  w.studioNavigate=async(...args)=>actions.push(args);w.json=async(url,options)=>{calls.push({url,options});if(url.startsWith('/api/work/next-actions'))return options?current:[current];if(url.startsWith('/api/studio-employees'))return[{userName:'lisa',displayName:'Lisa'}];throw Error(url);};w.eval(read('studio-next-actions.js'));
  return {w,calls,actions,host:w.document.querySelector('main'),set:value=>current=value};
@@ -87,6 +88,81 @@ test('unassigned enquiry can reply independently of Next Required Action and ret
  const form=dialog.querySelector('.studio-enquiry-reply');form.elements.body.value='Your reply draft';await form.onsubmit({preventDefault(){}});assert.equal(form.elements.body.value,'Your reply draft');assert.match(form.textContent,/Delivery failed/);
  assert.equal(w.document.querySelectorAll('dialog').length,1);
 });
+
+test('Front Desk WhatsApp replies retain their identifier and context across a retry',async t=>{
+ const {w}=setup(t),posts=[];
+ const api=w.json;
+ w.json=async(url,options)=>{
+  if(url==='/api/conversations/c')return {id:'c',subject:'WhatsApp enquiry',channel:'WhatsApp',messages:[
+   {id:'incoming',author:'Client',body:'Can we book?',externalMessageId:'wamid.fixture'},
+   {id:'note',author:'Staff',body:'Internal note',visibility:'Internal'}
+  ]};
+  if(url.endsWith('/sending-identities'))return {canReply:true,canAttach:true,identities:[{type:'Workspace',label:'Studio'}]};
+  if(url.endsWith('/whatsapp'))return {canSend:true,windowCloses:new Date(Date.now()+3600000).toISOString(),templates:[]};
+  if(url.endsWith('/messages')){
+   posts.push(JSON.parse(options.body));
+   if(posts.length===1)throw Error('Studio did not receive confirmation.');
+   return {messageId:posts[0].requestId};
+  }
+  return api(url,options);
+ };
+ const dialog=await w.StudioNextActions.openEnquiry('c',{focusReply:true});
+ const form=dialog.querySelector('form'),send=form.querySelector('[type=submit]');
+ assert.equal(send.textContent,'Send WhatsApp');
+ assert.equal(form.elements.files,undefined);
+ assert.equal(form.querySelector('button[value=Workspace]'),null);
+ form.elements.body.value='Friday works.';
+ const submit=()=>form.onsubmit({preventDefault(){}});
+ await submit();
+ assert.equal(form.elements.body.value,'Friday works.');
+ assert.match(form.querySelector('[role=alert]').textContent,/did not receive confirmation/);
+ await submit();
+ assert.equal(posts.length,2);
+ assert.match(posts[0].requestId,/^[a-f0-9-]{36}$/);
+ assert.deepEqual(posts[0],{body:'Friday works.',isInternal:false,requestId:posts[0].requestId,
+  replyToMessageId:'incoming',whatsAppTemplateParameters:[]});
+ assert.deepEqual(posts[1],posts[0]);
+ assert.equal(dialog.isConnected,false);
+});
+
+test('Front Desk requires an approved template when the WhatsApp service window is closed',async t=>{
+ const {w}=setup(t),posts=[];
+ const api=w.json;
+ w.json=async(url,options)=>{
+  if(url==='/api/conversations/c')return {id:'c',subject:'WhatsApp enquiry',channel:'WhatsApp',messages:[]};
+  if(url.endsWith('/sending-identities'))return {canReply:true};
+  if(url.endsWith('/whatsapp'))return {canSend:true,windowCloses:null,
+   templates:[{name:'booking_update',language:'en_US',bodyParameters:1}]};
+  if(url.endsWith('/messages')){posts.push(JSON.parse(options.body));return {};}
+  return api(url,options);
+ };
+ let dialog=await w.StudioNextActions.openEnquiry('c',{focusReply:true});
+ let form=dialog.querySelector('form'),send=form.querySelector('[type=submit]');
+ assert.match(dialog.textContent,/Service window closed/);
+ assert.equal(send.disabled,true);
+ assert.equal(form.elements.body.hidden,true);
+ assert.equal(w.document.activeElement,form.elements.template);
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(posts.length,0);
+ form.querySelector('button[value=Internal]').click();
+ assert.equal(send.disabled,false);
+ form.elements.body.value='Call on Friday';
+ await form.onsubmit({preventDefault(){}});
+ assert.deepEqual(posts[0],{body:'Call on Friday',isInternal:true});
+
+ dialog=w.document.querySelector('dialog');
+ form=dialog.querySelector('form');
+ send=form.querySelector('[type=submit]');
+ form.elements.template.value='0';
+ form.elements.template.dispatchEvent(new w.Event('change'));
+ assert.equal(send.disabled,false);
+ form.elements.templateParameter.value='Friday';
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(posts.length,2);
+ assert.deepEqual(posts[1],{body:'',isInternal:false,requestId:posts[1].requestId,
+  replyToMessageId:null,whatsAppTemplate:'booking_update',whatsAppTemplateLanguage:'en_US',whatsAppTemplateParameters:['Friday']});
+});
+
 test('conversation reply permission is independent of a missing workflow action and remains fail closed',async t=>{
  const {w,calls}=setup(t);let canReply=true;
  const api=w.json;

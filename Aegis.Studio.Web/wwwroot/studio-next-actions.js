@@ -123,7 +123,11 @@
    if(!dialog.isConnected)return dialog;
    if(conversation.jobId){host.innerHTML='<p>This enquiry is now linked to a job.</p><button type="button" class="action studio-enquiry-button" data-linked-job>Open job →</button>';host.querySelector('button').onclick=()=>{dialog.close();root.studioNavigate('workspaces',{jobId:conversation.jobId});};return dialog;}
    const messages=conversation.messages||[],canReply=identities.canReply===true;
-   const senders=(identities.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
+   const whatsapp=conversation.channel==='WhatsApp'
+    ?await json('/api/conversations/'+id+'/whatsapp')
+    :null;
+   if(!dialog.isConnected)return dialog;
+   const senders=whatsapp?[]:(identities.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
    const defaultSender=senders.find(identity=>identity.type===identities.defaultIdentity)
     ||senders.find(identity=>identity.isDefault)||senders[0];
    const workspaceSender=senders.find(identity=>identity.type==='Workspace');
@@ -153,20 +157,22 @@
      </details>
      ${canReply?`<div class="studio-compact-form studio-enquiry-composer">
       <h3>Reply</h3>
-      <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="10000" placeholder="Write your reply…"></textarea></label>
+      ${whatsapp?`<p>${esc(StudioWhatsAppReply.windowLabel(whatsapp))}</p>`:''}
+      <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="${whatsapp?4096:10000}" placeholder="Write your reply…"></textarea></label>
+      ${whatsapp?StudioWhatsAppReply.fields(whatsapp):''}
       <p role="alert"></p>
      </div>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
     </section>
     <footer class="studio-enquiry-footer">
      <div class="studio-enquiry-workflow-actions" role="group" aria-label="Enquiry actions"></div>
      ${canReply?`<div class="studio-enquiry-reply-actions">
-        ${identities.canAttach===true?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
+        ${!whatsapp&&identities.canAttach===true?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
         <div class="studio-enquiry-send" role="group" aria-label="Send message">
-         <button type="submit" class="primary studio-enquiry-button"${defaultSender?` title="${esc(defaultSender.label)}"`:''}>Send</button>
+         <button type="submit" class="primary studio-enquiry-button"${defaultSender?` title="${esc(defaultSender.label)}"`:''}>${whatsapp?'Send WhatsApp':'Send'}</button>
          <details class="studio-enquiry-send-options">
           <summary class="studio-enquiry-button" aria-label="More send options" title="More send options"><span aria-hidden="true">▾</span></summary>
           <div class="studio-enquiry-send-choices">
-           <button type="button" value=""${defaultSender?` title="${esc(defaultSender.label)}"`:''}>Send</button>
+           <button type="button" value=""${defaultSender?` title="${esc(defaultSender.label)}"`:''}>${whatsapp?'Send WhatsApp':'Send'}</button>
            ${workspaceSender?`<button type="button" value="Workspace" title="${esc(workspaceSender.label)}">Send as Workspace</button>`:''}
            ${selfSender?`<button type="button" value="Self" title="${esc(selfSender.label)}">Send as Myself</button>`:''}
            <button type="button" value="Internal">Send as Internal Note</button>
@@ -198,14 +204,26 @@
     const choices=[...options.querySelectorAll('button')];
     const uploads=new Map();
     const alert=form.querySelector('.studio-enquiry-composer [role=alert]');
-    let mode='';
+    let mode='',sending=false;
+    const whatsappReply=whatsapp?StudioWhatsAppReply.bind(form,whatsapp,{
+     replyToMessageId:messages.findLast(message=>message.externalMessageId)?.id,
+     bodyLabel:form.elements.body.closest('label'),
+     isInternal:()=>mode==='Internal',
+     onChange:()=>updateSend()
+    }):null;
+    const updateSend=()=>{
+     const canSend=whatsappReply?.update()??true;
+     send.disabled=sending||!canSend;
+    };
+    updateSend();
     choices.forEach(choice=>{
      choice.onclick=()=>{
       mode=choice.value;
       send.textContent=choice.textContent;
       send.title=choice.title;
       options.open=false;
-      send.focus();
+      updateSend();
+      (send.disabled ? form.elements.template : send).focus();
      };
     });
     form.elements.files?.addEventListener('change',()=>{
@@ -222,6 +240,7 @@
     };
     form.onsubmit=async event=>{
      event.preventDefault();
+     updateSend();
      if(send.disabled)return;
      const isInternal=mode==='Internal';
      const sendingIdentity=isInternal?'Workspace':mode||defaultSender?.type||'Workspace';
@@ -232,6 +251,7 @@
       studioReportError(alert,Error('These attachments were already submitted with a different visibility. Retry using the same send option or remove the attached files.'));
       return;
      }
+     sending=true;
      send.disabled=true;
      choices.forEach(choice=>{choice.disabled=true;});
      options.open=false;
@@ -244,16 +264,19 @@
        await json('/api/conversations/'+id+'/attachments?visibility='+visibility,{method:'POST',body:data});
        upload.complete=true;
       }
-      await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body:form.elements.body.value,isInternal,sendingIdentity})});
+      const payload=whatsappReply?.payload()??{body:form.elements.body.value,isInternal,sendingIdentity};
+      await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       form.elements.body.value='';if(form.elements.files)form.elements.files.value='';changed();dialog.close();await openEnquiry(id);
      }catch(error){
       studioReportError(alert,error);
-      send.disabled=false;
+     }finally{
+      sending=false;
+      updateSend();
       choices.forEach(choice=>{choice.disabled=false;});
-      send.focus();
+      if(form.isConnected&&!send.disabled)send.focus();
      }
     };
-    if(focusReply)form.elements.body.focus();
+    if(focusReply)(form.elements.body.hidden ? form.elements.template : form.elements.body).focus();
    }
   }catch(error){if(dialog.isConnected){host.replaceChildren();const p=document.createElement('p');p.setAttribute('role','alert');p.textContent='Unable to load enquiry: '+error.message;const retry=document.createElement('button');retry.type='button';retry.textContent='Retry';retry.onclick=()=>{dialog.close();openEnquiry(id,{focusReply});};host.append(p,retry);}}
   return dialog;

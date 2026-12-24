@@ -523,7 +523,7 @@ public static class FrontDeskBookingRequestEndpoints
                 .Where(request => workspaces.Contains(request.Request.WorkspaceId)).ToArray());
         });
         group.MapGet("/intake-options",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration)=>
-            Allowed(user,db)?Results.Ok(new{sources=BookingSources.Selectable,timeZone=configuration["Studio:TimeZoneId"]??"America/Jamaica"}):Results.Forbid());
+            Allowed(user,db)?Results.Ok(new{sources=FrontDeskIntakeStore.SelectableSources,timeZone=configuration["Studio:TimeZoneId"]??"America/Jamaica"}):Results.Forbid());
         group.MapGet("/intake",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration,StudioSystemMessages messages,string? received,DateOnly? from,DateOnly? to,string? source)=>
         {
             if(!Allowed(user,db))return Results.Forbid();

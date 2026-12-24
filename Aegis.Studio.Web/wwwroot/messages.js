@@ -629,47 +629,6 @@
         };
     }
 
-    function whatsappReplyFields(state, windowOpen) {
-        return `<div data-whatsapp-fields>
-            <label>Message type<select name="template">
-                ${windowOpen?'<option value="">Text reply</option>':'<option value="">Choose an approved template</option>'}
-                ${state.templates.map((t,i)=>`<option value="${i}">${esc(t.name)} · ${esc(t.language)}</option>`).join('')}
-            </select></label>
-            <div data-template-parameters></div>
-        </div>`;
-    }
-
-    function bindWhatsAppReply(form, state, replyToMessageId) {
-        const fields=form.elements;
-        const requestId=crypto.randomUUID();
-        const selection=()=>fields.template.value==='' ? null : state.templates[Number(fields.template.value)];
-        const update=(renderParameters=false)=>{
-            const windowOpen=state.windowCloses&&new Date(state.windowCloses).getTime()>Date.now();
-            const internal=fields.replyMode.value==='Internal';
-            const chosen=selection();
-            form.querySelector('[data-whatsapp-fields]').hidden=internal;
-            fields.body.hidden=!internal&&(!windowOpen||!!chosen);
-            form.querySelector('[for=legacyMessageBody]').hidden=fields.body.hidden;
-            fields.body.required=!fields.body.hidden;
-            if(renderParameters) form.querySelector('[data-template-parameters]').innerHTML=
-                Array.from({length:chosen?.bodyParameters||0},(_,i)=>`<label>Parameter ${i+1}<input name="templateParameter" maxlength="1024" required></label>`).join('');
-            for(const input of form.querySelectorAll('[name=templateParameter]'))input.disabled=internal;
-            form.querySelector('[type=submit]').disabled=!internal&&(!state.canSend||!windowOpen&&!chosen);
-        };
-        fields.template.onchange=()=>update(true);
-        update(true);
-        return {
-            update,
-            payload(internal) {
-                if(internal) return {body:fields.body.value,isInternal:true};
-                const template=selection();
-                return {body:template?'':fields.body.value,isInternal:false,requestId,
-                    replyToMessageId:template?null:replyToMessageId,whatsAppTemplate:template?.name,whatsAppTemplateLanguage:template?.language,
-                    whatsAppTemplateParameters:[...form.querySelectorAll('[name=templateParameter]')].map(input=>input.value)};
-            }
-        };
-    }
-
     async function openLegacyConversation(id, selectedMessageId) {
         const revision=++threadRevision;selectedThread=null;
         const target=document.getElementById('messageConversationPane');
@@ -678,7 +637,6 @@
         const [identities,files,state]=await Promise.all(whatsapp
             ? [null,[],json('/api/conversations/'+id+'/whatsapp')]
             : [json('/api/conversations/'+id+'/sending-identities').catch(()=>null),json('/api/conversations/'+id+'/attachments').catch(()=>[]),null]);
-        const windowOpen=state?.windowCloses&&new Date(state.windowCloses).getTime()>Date.now();
         const messageStates=new Map((state?.messages||[]).map(message=>[message.messageId,message]));
         const providerMessages=new Map(conversation.messages.map(message=>[message.externalMessageId||messageStates.get(message.id)?.providerMessageId,message]));
         const pane=document.getElementById('messageConversationPane');if(!pane||pane!==target||revision!==threadRevision)return false;
@@ -687,7 +645,7 @@
         const replyChoices=whatsapp?[{type:'WhatsApp',label:'WhatsApp'}]:senders.length?senders:[{type:'Workspace',label:'Reply'}];
         const defaultSender=senders.find(identity=>identity.type===identities?.defaultIdentity)?.type||senders.find(identity=>identity.isDefault)?.type||senders[0]?.type||'Workspace';
         renderInboxReader(pane, conversation.subject, [conversation.contactName, conversation.contactAddress, conversation.channel,
-            state?(windowOpen?'Service window closes '+new Date(state.windowCloses).toLocaleString():'Service window closed'):null].filter(Boolean).join(' · '),
+            state?StudioWhatsAppReply.windowLabel(state):null].filter(Boolean).join(' · '),
             `<div class="studio-message-history">${conversation.messages.map(m=>{
                 const outbound=messageStates.get(m.id);
                 const source=outbound?.replyTo?providerMessages.get(outbound.replyTo):null;
@@ -695,7 +653,7 @@
                     channel:conversation.channel,whatsappStatus:outbound?.status,whatsappDetail:outbound?.detail,replySnippet:outbound?.replyTo?(source?.body||'Earlier WhatsApp message').slice(0,120):null},
                     []);
             }).join('')}${files.length?`<div class="studio-message-files">${files.map(f=>`<a href="/api/attachments/${encodeURIComponent(f.id)}" data-studio-attachment-name="${esc(f.fileName)}" target="_blank" rel="noopener">${esc(f.fileName)}<small data-intake-file="${esc(f.fileName)}"></small></a>`).join('')}</div>`:''}</div>
-            <form id="legacyMessageComposer" class="studio-message-composer"><div><label class="studio-inbox-reply-label" for="legacyMessageBody">Reply</label><textarea id="legacyMessageBody" name="body" maxlength="${whatsapp?4096:10000}" placeholder="Write a reply…" required></textarea>${state?whatsappReplyFields(state,windowOpen):''}<p id="legacySendFeedback" role="status"></p></div><div class="studio-compose-actions"><span class="studio-send-split" role="group" aria-label="Send reply or add internal note"><button class="primary" type="submit">Send</button><select name="replyMode" aria-label="Reply sender or internal note">${replyChoices.map(identity=>`<option value="${esc(identity.type)}" ${identity.type===defaultSender?'selected':''}>${esc(identity.label)}</option>`).join('')}<option value="Internal">Internal note</option></select></span></div></form>`);
+            <form id="legacyMessageComposer" class="studio-message-composer"><div><label class="studio-inbox-reply-label" for="legacyMessageBody">Reply</label><textarea id="legacyMessageBody" name="body" maxlength="${whatsapp?4096:10000}" placeholder="Write a reply…" required></textarea>${state?StudioWhatsAppReply.fields(state):''}<p id="legacySendFeedback" role="status"></p></div><div class="studio-compose-actions"><span class="studio-send-split" role="group" aria-label="Send reply or add internal note"><button class="primary" type="submit">Send</button><select name="replyMode" aria-label="Reply sender or internal note">${replyChoices.map(identity=>`<option value="${esc(identity.type)}" ${identity.type===defaultSender?'selected':''}>${esc(identity.label)}</option>`).join('')}<option value="Internal">Internal note</option></select></span></div></form>`);
         StudioMessageCard.bindEditors(pane);
         bindEmailClassification(pane,()=>selectInboxMessage(id,inboxSelection||'', 'Conversation'));
         const history = pane.querySelector('.studio-message-history');
@@ -734,20 +692,32 @@
         const replyMode=replyForm.elements.replyMode;
         const sendButton=replyForm.querySelector('[type=submit]');
         const replyTo=conversation.messages.find(message=>message.id===selectedMessageId&&message.externalMessageId)?.id;
-        const whatsappReply=state?bindWhatsAppReply(replyForm,state,replyTo):null;
+        let sending=false;
+        const whatsappReply=state?StudioWhatsAppReply.bind(replyForm,state,{
+            replyToMessageId:replyTo,
+            bodyLabel:replyForm.querySelector('[for=legacyMessageBody]'),
+            isInternal:()=>replyMode.value==='Internal',
+            onChange:()=>updateReplyMode()
+        }):null;
         const updateReplyMode=()=>{
             const internal=replyMode.value==='Internal';
             const identity=senders.find(identity=>identity.type===replyMode.value);
             sendButton.textContent=internal?'Add internal note':whatsapp?'Send WhatsApp':identity?'Send as '+(identity.type==='Self'?'Myself':'Workspace'):'Send';
             sendButton.title=internal?'Add an internal note':identity?.label||'Send reply';
             replyMode.title=replyMode.selectedOptions[0]?.textContent||'Choose reply action';
-            whatsappReply?.update();
+            const canSend=whatsappReply?.update()??true;
+            sendButton.disabled=sending||!canSend;
         };
         replyMode.onchange=updateReplyMode;updateReplyMode();
         replyForm.onsubmit=async event=>{
-            event.preventDefault();const form=event.target,button=form.querySelector('[type=submit]');button.disabled=true;replyMode.disabled=true;
-            try{await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(whatsappReply?whatsappReply.payload(replyMode.value==='Internal'):{body:form.elements.body.value,isInternal:replyMode.value==='Internal',sendingIdentity:replyMode.value==='Self'?'Self':'Workspace'})});await openLegacyConversation(id);await loadInbox(false);}
-            catch(error){document.getElementById('legacySendFeedback').textContent=error.message;}finally{button.disabled=false;replyMode.disabled=false;whatsappReply?.update();}
+            event.preventDefault();
+            updateReplyMode();
+            if(sendButton.disabled)return;
+            const form=event.target;
+            sending=true;sendButton.disabled=true;replyMode.disabled=true;
+            try{await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(whatsappReply?whatsappReply.payload():{body:form.elements.body.value,isInternal:replyMode.value==='Internal',sendingIdentity:replyMode.value==='Self'?'Self':'Workspace'})});await openLegacyConversation(id);await loadInbox(false);}
+            catch(error){form.querySelector('#legacySendFeedback').textContent=error.message;}
+            finally{sending=false;replyMode.disabled=false;updateReplyMode();}
         };
         return true;
     }

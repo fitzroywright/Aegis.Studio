@@ -35,6 +35,9 @@ public sealed record FrontDeskReceivedRange(DateOnly? From, DateOnly? To)
 
 public sealed class FrontDeskIntakeStore(StudioDatabase database)
 {
+    private const string WhatsAppSource = "WhatsApp";
+    public static IReadOnlyList<string> SelectableSources { get; } = [.. BookingSources.Selectable, WhatsAppSource];
+
     private const string IncomingMessageCount = """
         (select count(*) from studio_messages m where m.conversation_id=c.id and m.visibility='External'
             and (m.external_message_id is not null or m.author_user_name is null))
@@ -140,6 +143,7 @@ public sealed class FrontDeskIntakeStore(StudioDatabase database)
 
     public static string Source(string? channel, string? payload)
     {
+        if (string.Equals(channel, WhatsAppSource, StringComparison.OrdinalIgnoreCase)) return WhatsAppSource;
         if (payload is not null)
         {
             using var json = JsonDocument.Parse(payload);
@@ -164,7 +168,8 @@ public sealed class FrontDeskIntakeStore(StudioDatabase database)
     public IReadOnlyList<FrontDeskIntake> List(string? received, DateOnly? from, DateOnly? to, string? source, TimeZoneInfo zone, DateTimeOffset now, StudioSystemMessage[]? systemMessages = null)
     {
         var range = FrontDeskReceivedRange.Resolve(received, from, to, now, zone);
-        if (!string.IsNullOrEmpty(source)) BookingSources.RequireSelectable(source);
+        if (!string.IsNullOrEmpty(source) && !SelectableSources.Contains(source, StringComparer.Ordinal))
+            throw new ArgumentException("Choose a supported intake source.");
         using var connection = database.OpenConnection();
         using var command = new NpgsqlCommand("""
             select c.id,j.id,
