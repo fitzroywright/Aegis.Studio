@@ -4,6 +4,7 @@ using Aegis.Studio.Web.Crm;
 using Aegis.Studio.Web.Email;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.Workflow;
 using Microsoft.AspNetCore.Authorization;
 using Npgsql;
 using static Aegis.Studio.Web.Messaging.StudioUnifiedMessaging;
@@ -86,10 +87,14 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
 
     private StudioWorkspaceDefinition DefaultWorkspace()
     {
+        if (string.Equals(options.DefaultWorkspace, "Unassigned", StringComparison.OrdinalIgnoreCase))
+            return workspaces.Get(WorkflowRules.UnassignedWorkspaceId) is { IsEnabled: true } unassigned
+                ? unassigned : throw new WhatsAppDispatchException("The Unassigned workspace is unavailable.");
+
         var matches = workspaces.GetAll().Where(w => w.Name.Equals(options.DefaultWorkspace, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(w.RouteKey, options.DefaultWorkspace, StringComparison.OrdinalIgnoreCase) ||
             w.Id.ToString("D") == options.DefaultWorkspace).ToArray();
-        return matches.Length == 1 ? matches[0] : throw new WhatsAppDispatchException("Configure one enabled Front Desk workspace for WhatsApp.");
+        return matches.Length == 1 ? matches[0] : throw new WhatsAppDispatchException("Choose one enabled workspace for incoming messages.");
     }
 
     internal IResult Queue(StudioConversation conversation, AddMessageRequest request, ClaimsPrincipal user) => Execute(() =>

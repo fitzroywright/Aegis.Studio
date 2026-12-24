@@ -89,7 +89,7 @@ test('unassigned enquiry can reply independently of Next Required Action and ret
  assert.equal(w.document.querySelectorAll('dialog').length,1);
 });
 
-test('Front Desk WhatsApp replies retain their identifier and context across a retry',async t=>{
+test('Front Desk WhatsApp replies retain their identifier across a retry and close on success',async t=>{
  const {w}=setup(t),posts=[];
  const api=w.json;
  w.json=async(url,options)=>{
@@ -124,6 +124,7 @@ test('Front Desk WhatsApp replies retain their identifier and context across a r
   replyToMessageId:'incoming',whatsAppTemplateParameters:[]});
  assert.deepEqual(posts[1],posts[0]);
  assert.equal(dialog.isConnected,false);
+ assert.equal(w.document.querySelector('dialog'),null);
 });
 
 test('Front Desk requires an approved template when the WhatsApp service window is closed',async t=>{
@@ -162,6 +163,7 @@ test('Front Desk requires an approved template when the WhatsApp service window 
  assert.equal(posts.length,2);
  assert.deepEqual(posts[1],{body:'',isInternal:false,requestId:posts[1].requestId,
   replyToMessageId:null,whatsAppTemplate:'booking_update',whatsAppTemplateLanguage:'en_US',whatsAppTemplateParameters:['Friday']});
+ assert.equal(w.document.querySelector('dialog'),null);
 });
 
 test('conversation reply permission is independent of a missing workflow action and remains fail closed',async t=>{

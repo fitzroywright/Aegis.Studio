@@ -12,7 +12,7 @@ public sealed record StudioWhatsAppOptions
     public string AccessTokenSecretName { get; init; } = "messaging/whatsapp/access-token";
     public string AppSecretName { get; init; } = "messaging/whatsapp/app-secret";
     public string VerifyTokenSecretName { get; init; } = "messaging/whatsapp/verify-token";
-    public string DefaultWorkspace { get; init; } = "Front Desk";
+    public string DefaultWorkspace { get; init; } = "Unassigned";
     public WhatsAppTemplate[] Templates { get; init; } = [];
 
     internal string Scope => $"Meta:{MessagingAccountId}:{PhoneNumberId}";

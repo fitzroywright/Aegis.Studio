@@ -1,12 +1,12 @@
 # WhatsApp text messaging on Atlas
 
-Studio staff can read messages in **Unified Inbox**, filter by **WhatsApp**, and reply in the conversation. To start a conversation, choose **Inbox tools → New WhatsApp message** and enter the recipient’s WhatsApp number with its country code. Meta requires an approved template when the recipient has yet to write to Studio or their 24-hour customer service window has closed. Studio uses the same text messaging workflow for every configured Meta sender. Front Desk displays incoming messages in the usual enquiry layout with a **Reply** action and **Send** button. The **Source** filter identifies the channel. Received JPEG and PNG images appear with the conversation’s normal attachments for staff with attachment access. If Studio retained an earlier image event and Meta can still supply the file, Studio recovers it automatically. [Meta Cloud API setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) · [Customer service window](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages#customer-service-windows)
+Studio staff can read messages in **Unified Inbox**, filter by **WhatsApp**, and reply in the conversation. To start a conversation, choose **Inbox tools → New WhatsApp message** and enter the recipient’s WhatsApp number with its country code. Meta requires an approved template when the recipient has yet to write to Studio or their 24-hour customer service window has closed. Studio uses the same text messaging workflow for every configured Meta sender. Front Desk displays incoming messages in the usual enquiry layout with a **Reply** action and **Send** button. The reply window closes when Studio queues the reply. The **Source** filter identifies the channel. Received JPEG and PNG images appear with the conversation’s normal attachments for staff with attachment access. If Studio retained an earlier image event and Meta can still supply the file, Studio recovers it automatically. [Meta Cloud API setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) · [Customer service window](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages#customer-service-windows)
 
 ## Configure the test account
 
 Use the **From** test number in the Meta app’s WhatsApp API Setup panel. Copy its phone number ID and its Messaging account ID. Add and verify an approved test participant under **To**. An actual WhatsApp recipient is needed for a real Meta delivery. The automated local tests use synthetic participants and an in-process provider stub.
 
-Use the following settings in the protected Atlas Studio demo service configuration. Use the phone number and Messaging account IDs from Meta and the Graph version selected in the app. The template must already be approved for that account. This example uses the standard `hello_world` template if Meta provides it. The default workspace may be specified by name, route key or ID.
+Use the following settings in the protected Atlas Studio demo service configuration. Use the phone number and Messaging account IDs from Meta and the Graph version selected in the app. The template must already be approved for that account. This example uses the standard `hello_world` template if Meta provides it. New enquiries enter **Unassigned Messages** in the existing Unassigned workspace. An explicit route can be configured by workspace name, route key or ID.
 
 ```ini
 Messaging__WhatsApp__Enabled=true
@@ -14,7 +14,7 @@ Messaging__WhatsApp__GraphApiVersion=v23.0
 Messaging__WhatsApp__PhoneNumberId=<TEST_PHONE_NUMBER_ID>
 Messaging__WhatsApp__MessagingAccountId=<TEST_MESSAGING_ACCOUNT_ID>
 Messaging__WhatsApp__AllowedParticipants__0=<APPROVED_TEST_RECIPIENT_IN_E164>
-Messaging__WhatsApp__DefaultWorkspace="Front Desk"
+Messaging__WhatsApp__DefaultWorkspace=Unassigned
 Messaging__WhatsApp__Templates__0__Name=hello_world
 Messaging__WhatsApp__Templates__0__Language=en_US
 Messaging__WhatsApp__Templates__0__BodyParameters=0
@@ -111,7 +111,7 @@ Set `Messaging__WhatsApp__Enabled=false` and restart the Studio demo service. Re
 
 ## Local verification
 
-The Studio web project built on the Mac with .NET 11 and zero warnings or errors. All 45 selected C# tests passed against the temporary local PostgreSQL 18 database. The test suite exercised the verification handshake, bad signatures, durable inbox intake after restart, Front Desk routing, CRM matching and association, permission checks, test recipient restrictions, outbound text and delivery updates, and email, internal messaging and reminders. The outbound tests used a provider stub. All 33 selected Unified Inbox, inquiry association and attachment-preview DOM tests passed.
+The Studio web project built on the Mac with .NET 11 and zero warnings or errors. All 45 selected C# tests passed against the temporary local PostgreSQL 18 database. The test suite exercised the verification handshake, bad signatures, durable inbox intake after restart, CRM matching and association, permission checks, test recipient restrictions, outbound text and delivery updates, and email, internal messaging and reminders. The outbound tests used a provider stub. All 33 selected Unified Inbox, inquiry association and attachment-preview DOM tests passed.
 
 The exact demo-host callback is installed in Atlas Nginx. The HTTPS callback reached Studio without a login redirect and the HTTP path returned 404. The protected API returned the same response before and after the proxy reload. The Studio process stayed running. Bryan’s Studio virtual host continues to use the same application service, so replacing the application release on Atlas also requires approval for Bryan’s Studio.
 

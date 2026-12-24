@@ -11,6 +11,7 @@ using Aegis.Studio.Web.Messaging.WhatsApp;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Storage;
+using Aegis.Studio.Web.Workflow;
 using Common.Messaging;
 using Common.Secrets;
 using Common.Storage;
@@ -86,7 +87,7 @@ public sealed class StudioWhatsAppTests
     public async Task WebhookPersistsBeforeAcknowledgeAndRestartsIntoUnifiedInbox()
     {
         await using var f = await Fixture.Create();
-        var (db, conversations, inbound, frontDesk) = (f.Database, f.Conversations, f.Inbound, f.FrontDesk);
+        var (db, conversations, inbound) = (f.Database, f.Conversations, f.Inbound);
         var crm = new CrmStore(db, f.Administrator);
         Guid existing = crm.Save(null, new("Existing client", Phone: "876 555 0101"));
         Guid manual = crm.Save(null, new("Different client", Phone: "+18765550109"));
@@ -126,11 +127,12 @@ public sealed class StudioWhatsAppTests
         Assert.True(await restarted.ProcessNextAsync(default));
         Assert.False(await restarted.ProcessNextAsync(default));
         var inbox = new StudioUnifiedInbox(db, new(db), new(db));
-        var page = inbox.Get(f.Administrator, 0, 10, null, null, mailbox: "workspace", channel: "WhatsApp");
+        var page = inbox.Get(f.Administrator, 0, 10, null, null, mailbox: "unassigned", channel: "WhatsApp");
         Assert.Equal(2, page.Total);
+        Assert.Empty(inbox.Get(f.Administrator, 0, 10, null, null, mailbox: "workspace", channel: "WhatsApp").Items);
         Assert.Empty(inbox.Get(f.Administrator, 0, 10, null, null, mailbox: "mine", channel: "WhatsApp").Items);
         var received = Assert.Single(page.Items, row => row.Message.Body == "Can we book on Friday?");
-        Assert.Equal(frontDesk, received.Thread.ScopeId);
+        Assert.Equal(WorkflowRules.UnassignedWorkspaceId, received.Thread.ScopeId);
         Assert.True(received.IsUnread);
         Assert.Empty(inbox.Get(f.Other, 0, 10, null, null, channel: "WhatsApp").Items);
         Assert.Equal(existing, f.Associations.Get(received.Thread.Id, f.Administrator).ClientId);
@@ -140,6 +142,14 @@ public sealed class StudioWhatsAppTests
         Assert.Equal(manual, f.Associations.Get(unmatched.Thread.Id, f.Administrator).ClientId);
         inbox.MarkIncomingDisplayed(received.Thread.Id, received.Message.Id, f.Administrator);
         Assert.False(Assert.Single(inbox.Get(f.Administrator, 0, 1, "Friday", null).Items).IsUnread);
+
+        f.MoveEnquiryToBusinessWorkspace(received.Thread.Id);
+        using var followUp = JsonDocument.Parse(Envelope("100", "200", Inbound("wamid.follow-up", Recipient, "Saturday?")));
+        await restarted.EnqueueAsync(StudioWhatsAppWebhook.Parse(followUp.RootElement, Options)!, default);
+        Assert.True(await restarted.ProcessNextAsync(default));
+        var routed = Assert.Single(inbox.Get(f.Administrator, 0, 10, "Saturday?", null, mailbox: "workspace", channel: "WhatsApp").Items);
+        Assert.Equal(received.Thread.Id, routed.Thread.Id);
+        Assert.Empty(inbox.Get(f.Administrator, 0, 10, "Saturday?", null, mailbox: "unassigned", channel: "WhatsApp").Items);
     }
 
     [StudioPostgresFact]
@@ -257,7 +267,6 @@ public sealed class StudioWhatsAppTests
         public AttachmentStore Attachments { get; }
         public StudioWhatsAppImages Images { get; }
         public FakeImageProvider ImageProvider { get; } = new();
-        public Guid FrontDesk { get; }
         public ClaimsPrincipal Administrator { get; } = CrmFixture.User("admin", administrator: true);
         public ClaimsPrincipal Other { get; } = CrmFixture.User("outside");
 
@@ -265,7 +274,6 @@ public sealed class StudioWhatsAppTests
         {
             this.crm = crm;
             var workspaces = new WorkspaceStore(Database);
-            FrontDesk = workspaces.Create(new("Front Desk", "reception@studio.test", "frontdesk", true, 1)).Id;
             Studio = new(Database, workspaces);
             Associations = new(Database, Studio, new(Database), new(Database));
             StudioMessageAttachmentStore.EnsureSchema(Database);
@@ -292,6 +300,9 @@ public sealed class StudioWhatsAppTests
         }
 
         public long Count(string table) => (long)crm.Scalar("select count(*) from " + table)!;
+
+        public void MoveEnquiryToBusinessWorkspace(Guid conversation) =>
+            crm.Sql("update studio_conversations set workspace_id=$2 where id=$1", conversation, crm.Workspace);
 
         public void SimulateLegacyWebhookNamespace() =>
             crm.Sql("update studio_whatsapp_events set provider_scope='Test:'||substr(provider_scope,6)");

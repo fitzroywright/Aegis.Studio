@@ -266,7 +266,9 @@
       }
       const payload=whatsappReply?.payload()??{body:form.elements.body.value,isInternal,sendingIdentity};
       await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      form.elements.body.value='';if(form.elements.files)form.elements.files.value='';changed();dialog.close();await openEnquiry(id);
+      dialog.close();
+      changed();
+      if(isInternal)await openEnquiry(id);
      }catch(error){
       studioReportError(alert,error);
      }finally{
