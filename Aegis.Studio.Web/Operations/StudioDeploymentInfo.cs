@@ -4,12 +4,13 @@ using System.Text.Json;
 
 namespace Aegis.Studio.Web.Operations;
 
-public sealed record StudioDeploymentInfo(string Version, DateTimeOffset? DeployedAtUtc)
+public sealed record StudioDeploymentInfo(string Version, DateTimeOffset? DeployedAtUtc, DateTimeOffset? BuiltAtUtc)
 {
     public static StudioDeploymentInfo Read(IConfiguration configuration, string contentRoot)
     {
         string? version = configuration["Deployment:Version"];
-        string? date = configuration["Deployment:DeployedAtUtc"];
+        string? buildDate = configuration["Deployment:BuiltAtUtc"];
+        string? deployDate = configuration["Deployment:DeployedAtUtc"];
         try
         {
             string path = Path.Combine(contentRoot, "studio-deployment.json");
@@ -17,8 +18,9 @@ public sealed record StudioDeploymentInfo(string Version, DateTimeOffset? Deploy
             {
                 using var document = JsonDocument.Parse(File.ReadAllText(path));
                 var root = document.RootElement;
-                if (string.IsNullOrWhiteSpace(version) && root.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String) version = v.GetString();
-                if (string.IsNullOrWhiteSpace(date) && root.TryGetProperty("deployedAtUtc", out var d) && d.ValueKind == JsonValueKind.String) date = d.GetString();
+                version = PreferConfigured(version, ReadString(root, "version"));
+                buildDate = PreferConfigured(buildDate, ReadString(root, "builtAtUtc"));
+                deployDate = PreferConfigured(deployDate, ReadString(root, "deployedAtUtc"));
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
@@ -28,7 +30,31 @@ public sealed record StudioDeploymentInfo(string Version, DateTimeOffset? Deploy
         version = string.IsNullOrWhiteSpace(version)
             ? typeof(StudioDeploymentInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "Unknown"
             : version.Trim();
-        DateTimeOffset? deployed = DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed) ? parsed.ToUniversalTime() : null;
-        return new(version, deployed);
+        return new(version, ParseDate(configuration["Deployment:DeployedAtUtc"]) ?? ReadActivationDate(contentRoot) ?? ParseDate(deployDate), ParseDate(buildDate));
     }
+
+    private static string? PreferConfigured(string? configured, string? releaseValue) =>
+        string.IsNullOrWhiteSpace(configured) ? releaseValue : configured;
+
+    private static string? ReadString(JsonElement root, string key) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static DateTimeOffset? ReadActivationDate(string contentRoot)
+    {
+        try
+        {
+            return ParseDate(File.ReadAllText(Path.Combine(contentRoot, "studio-activated-at.utc")));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static DateTimeOffset? ParseDate(string? date) =>
+        DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+            ? parsed.ToUniversalTime()
+            : null;
 }

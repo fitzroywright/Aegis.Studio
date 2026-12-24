@@ -651,6 +651,8 @@ public sealed class ReferenceGallerySyncTests
         public GalleryFixture()
         {
             JobConversation=(Guid)Scalar("select conversation_id from studio_jobs where id=$1",Context.Job);
+            new GlobalOperationalRoleStore(Context.Database).EnsureSchema();
+            new StudioEmployeeDirectoryStore(Context.Database).EnsureSchema();
             WorkflowSchema.Ensure(Context.Database);
             Sql("set studio.demo_seed='true'");
             Sql("alter table studio_conversations add column if not exists client_id uuid null references studio_clients(id)");

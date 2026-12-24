@@ -67,7 +67,7 @@ window.StudioGalleryCommerce = (() => {
         const optionsFor=product=>{
             const terms=Object.keys(product.options||{}).map(key=>key.toLowerCase());
             const isPrint=terms.includes('size')&&terms.includes('finish');
-            return [!product.requiresProduction&&['Digital','Digital download'],isPrint&&['Studio','Print at Bryan’s'],
+            return [!product.requiresProduction&&['Digital','Digital download'],isPrint&&['Studio','Print through the studio'],
                 isPrint&&testLabEnabled&&['Lab','Test lab print']].filter(Boolean);
         };
         const items=products.filter(product=>product.isActive&&product.unitPrice>0&&!product.bundle?.length);

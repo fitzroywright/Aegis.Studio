@@ -3,6 +3,7 @@ using System.Text.Json;
 using Aegis.Studio.Domain.Pricing;
 using Aegis.Studio.Web.Finance;
 using Aegis.Pos.Core;
+using Aegis.Studio.Web.Configuration;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
@@ -12,10 +13,12 @@ namespace Aegis.Studio.Web.Pos;
 public sealed class PosReceiptStore
 {
     private readonly StudioDatabase database;
+    private readonly string customerName;
 
-    public PosReceiptStore(StudioDatabase database)
+    public PosReceiptStore(StudioDatabase database, IConfiguration? configuration = null)
     {
         this.database = database;
+        customerName = InstallationBranding.CustomerName(configuration);
     }
 
     public PosReceiptDocument GetOrCreate(Sale sale, StudioJob? job, string cashierUserId)
@@ -101,7 +104,7 @@ public sealed class PosReceiptStore
     public string RenderText(PosReceiptDocument receipt)
     {
         var output = new StringBuilder();
-        output.AppendLine("BRYAN'S STUDIO");
+        output.AppendLine(customerName);
         output.AppendLine(receipt.ReceiptNumber);
         output.AppendLine(receipt.CreatedAtUtc.LocalDateTime.ToString("yyyy-MM-dd HH:mm"));
         output.AppendLine($"Client: {receipt.ClientName}");

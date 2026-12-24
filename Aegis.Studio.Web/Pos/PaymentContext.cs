@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Aegis.Pos.Core;
+using Aegis.Studio.Web.Calendars;
 using Aegis.Studio.Web.FrontDesk;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
@@ -28,7 +29,7 @@ public sealed record PaymentContext(bool ManagementEnabled, RegisterSession? Ses
             location is Guid target ? settings?.GetSection($"Locations:{target:D}") : null,
             session is not null ? settings?.GetSection($"Registers:{session.TerminalId}") : null
         };
-        var management = !scopes.Any(scope => scope?.GetValue<bool?>("RegisterManagementEnabled") == false);
+        var management = StudioBusinessDays.EnforcementActive(connection, transaction) || !scopes.Any(scope => scope?.GetValue<bool?>("RegisterManagementEnabled") == false);
         var methods = AvailableMethods.AsEnumerable();
         var organizationMethods = settings?["Methods"] ?? "Cash,Card,BankTransfer";
         methods = methods.Where(method => Includes(organizationMethods, method));
@@ -49,7 +50,9 @@ public sealed record PaymentContext(bool ManagementEnabled, RegisterSession? Ses
             throw new InvalidOperationException("The register session changed. Reopen the payment and check the active register.");
         if (!ManagementEnabled) return null;
         AccountingStore.RequirePostingDay(connection, transaction);
-        return Session ?? throw new InvalidOperationException("Open a register assigned to you before posting a payment.");
+        var session = Session ?? throw new InvalidOperationException("Open a register assigned to you before posting a payment.");
+        StudioBusinessDays.RequirePosting(connection, transaction, session);
+        return session;
     }
 
     internal void ValidateMethod(TenderKind kind)

@@ -57,3 +57,30 @@ test('Production filter and Overview styles each have one owning declaration',()
  for(const [selector,count] of found)assert.equal(count,1,'Expected one owning rule for '+selector);
 });
 
+
+test('ordinary Studio components do not use thick leading-edge accent stripes',()=>{
+ const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+ const files=[...html.matchAll(/<link\s+rel="stylesheet"\s+href="\/([^"?]+)/g)].map(m=>m[1]);
+ assert.ok(files.length>=40);
+ const exceptions=new Set(['.quoted-history pre','[data-studio-error-kind]:not(:empty)']);
+ for(const file of files){
+  const ast=css.parse(fs.readFileSync(path.join(root,file),'utf8'));
+  css.walk(ast,node=>{
+   if(node.type!=='Rule')return;
+   const selector=css.generate(node.prelude);
+   if(exceptions.has(selector))return;
+   node.block.children.forEach(d=>{
+    if(d.type!=='Declaration')return;
+    const value=css.generate(d.value);
+    if(/^(border-left|border-inline-start)(-width)?$/.test(d.property))
+     assert.doesNotMatch(value,/^[2-9]\d*px\b/,file+' '+selector);
+    if(d.property==='box-shadow')
+     assert.doesNotMatch(value,/\binset\s+[2-9]\d*px\s+0(?:px)?(?:\s|$)/,file+' '+selector);
+   });
+  });
+ }
+ const rows=fs.readFileSync(path.join(root,'css/components/studio-rows.css'),'utf8');
+ assert.match(rows,/outline:2px solid var\(--studio-row-focus\)/);
+ const notifications=fs.readFileSync(path.join(root,'css/pages/notifications.css'),'utf8');
+ assert.match(notifications,/\.notification-row\.is-unread \.notification-meta::before\{[^}]*border-radius:50%/);
+});

@@ -13,6 +13,40 @@ renderer and router reread a record before opening its existing workflow,
 Session Plan, media, quotation, client-association or deposit control. Displaying
 an action does not bypass that control's authorization or prerequisites.
 
+## Customer communication
+
+Replying to an enquiry is not a required workflow action. Incoming messages,
+external replies and internal notes do not change its current action, which is
+determined by client association and quotation status. The Reply/Open Conversation
+controls remain separate from workflow navigation. The composer obtains reply and
+attachment permissions from the conversation sending-identities endpoint, not from
+the next-action projection. Existing message authorization and notifications remain
+unchanged. Previously stored reply-action coordination history is retained but is
+no longer selected.
+
+## Create a client while assigning an enquiry
+
+From **Assign client**, authorized CRM staff may select **Create New Client**.
+The standard CRM editor opens with the enquiry contact name, email or telephone,
+and workspace prefilled where available. Before saving, exact name, email and
+telephone matches in the accessible current CRM directory and known sender
+matches are flagged for review. Staff may cancel to select an existing client
+or explicitly confirm the creation of a separate client. The saved CRM client
+is associated using the existing audited enquiry association endpoint and the
+enquiry action is refreshed. If association fails after creation, retry links
+the same saved client rather than creating another. Both operations retain their
+existing permission checks; creation and association are separate requests.
+
+## Optional quotation
+
+Once a client is assigned, **Confirm requirements** offers **Prepare Quotation**
+or **Prepare Booking**. The latter opens the existing Front Desk pending job form
+for the enquiry and retains its associated client; no quotation or quotation
+acceptance is required. Pricing review, deposit, workspace routing and booking
+authorization remain enforced by the existing forms and endpoints. A quotation
+that is actually prepared continues through its existing draft, issued,
+acceptance and conversion steps. Front Desk retains its direct booking shortcut.
+
 ## Responsibility and deadlines
 
 `PUT /api/work/next-actions/{kind}/{id}` requires current edit/production-management

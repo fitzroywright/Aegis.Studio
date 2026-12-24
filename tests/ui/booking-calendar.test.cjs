@@ -32,6 +32,8 @@ test('booking calendar groups pins, shows overflow and details, filters, and ope
     assert.equal(find('.is-today .booking-cal-more').textContent,'+1 more');
     find('.is-today .booking-cal-more').click();
     assert.equal(detail.querySelectorAll('[data-cal-pin]').length,3);
+    assert.ok(detail.querySelector('[data-cal-pin=first] .booking-cal-dot'));
+    assert.ok(detail.querySelector('[data-cal-pin=second].is-pending .booking-cal-dot'));
     detail.querySelector('[data-cal-pin=first]').click();
     assert.match(detail.textContent,/Taylor family/);
     assert.match(detail.textContent,/Kings Plaza/);
@@ -57,4 +59,35 @@ test('booking calendar groups pins, shows overflow and details, filters, and ope
     find('[data-cal-today]').click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(find('[data-cal-month]').textContent,initial);
+});
+
+test('calendar pins use the same thin border on every edge', t => {
+    const dom = new JSDOM('<style></style>');
+    t.after(()=>dom.window.close());
+    const style = dom.window.document.querySelector('style');
+    style.textContent = readFileSync(resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/css/pages/booking-calendar.css'),'utf8');
+    const rules = [...style.sheet.cssRules];
+    const shared = rules.find(rule=>rule.selectorText==='.booking-cal-pin, .booking-cal-pill' && rule.style.getPropertyValue('border'));
+    assert.match(shared.style.getPropertyValue('border'),/^1px solid/);
+    const pin = rules.find(rule=>rule.selectorText==='.booking-cal-pin');
+    assert.ok(pin);
+    assert.equal(pin.style.getPropertyValue('border-inline-start'),'');
+    assert.equal(pin.style.getPropertyValue('border-left'),'');
+});
+
+test('confirmed bookings have a neutral surface, pending bookings use amber and status marks are dots', t => {
+    const dom = new JSDOM('<style></style>');
+    t.after(()=>dom.window.close());
+    const style = dom.window.document.querySelector('style');
+    style.textContent = readFileSync(resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/css/pages/booking-calendar.css'),'utf8');
+    const rules = [...style.sheet.cssRules];
+    const confirmed = rules.find(rule=>rule.selectorText==='.booking-cal-pin, .booking-cal-pill, .booking-cal-legend span');
+    const pending = rules.find(rule=>rule.selectorText?.startsWith('.booking-cal-pin.is-pending'));
+    assert.match(confirmed.style.getPropertyValue('--pin-surface'),/--theme-text/);
+    assert.doesNotMatch(confirmed.style.getPropertyValue('--pin-surface'),/--pin-accent/);
+    assert.match(pending.style.getPropertyValue('--pin-surface'),/--theme-warning-surface/);
+    const dot = rules.find(rule=>rule.selectorText==='.booking-cal-dot');
+    assert.equal(dot.style.getPropertyValue('border-radius'),'50%');
+    assert.equal(dot.style.getPropertyValue('background'),'var(--pin-accent)');
+    assert.ok(!rules.some(rule=>rule.selectorText?.includes('booking-cal-tack')));
 });

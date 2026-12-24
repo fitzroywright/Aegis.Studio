@@ -18,7 +18,13 @@ public sealed class PosCatalogStore
     public IReadOnlyList<PosCatalogItem> GetAll(bool includeInactive = false)
     {
         using NpgsqlConnection connection = database.OpenConnection();
+        return GetAll(connection, null, includeInactive);
+    }
+
+    internal static IReadOnlyList<PosCatalogItem> GetAll(NpgsqlConnection connection, NpgsqlTransaction? transaction, bool includeInactive)
+    {
         using NpgsqlCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "select id,code,name,category,unit_price,is_active,sort_order,updated_at_utc,description,estimated_cost,tax_rate,options::text,requires_production,work_order_template_id,bundle::text,price_list_key,thumbnail_url,tax_category_id,tax_inclusive,discount_eligible from studio_pos_catalog where $1 or is_active order by sort_order,name";
         command.Parameters.AddWithValue(includeInactive);
         using NpgsqlDataReader reader = command.ExecuteReader();

@@ -16,7 +16,9 @@
 .catalog-product-toolbar > .commercial-search { flex:0 1 300px;width:300px;min-width:180px; }
 .booking-toolbar > select,.catalog-product-toolbar > select { flex:0 1 180px;width:180px;min-width:140px;max-width:200px;box-sizing:border-box;padding:7px 10px;font-size:13px; }
 .catalog-product-toolbar > span { margin-left:auto;font-size:12px;color:var(--theme-muted,#667383); }
-.catalog-product-status { color:var(--theme-text,#172d4a);font-size:12px; }
+.catalog-record-status{font-size:12px;font-weight:650;white-space:nowrap;color:var(--theme-muted,#667383)}
+.catalog-record-status[data-catalog-status="active"]{color:var(--theme-success,#28753a)}
+.catalog-price-column{text-align:right;justify-content:flex-end;white-space:nowrap;font-variant-numeric:tabular-nums}
 
 /* One editor owns standalone booking settings and the embedded catalog tabs. */
 .booking-sessions { display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;gap:10px; }
@@ -37,7 +39,7 @@
 .booking-grid th { position:sticky;top:0;z-index:1;padding:12px 10px;background:var(--catalog-header-surface,#f0f4f7);color:var(--catalog-header-ink,#172d4a);border-bottom:1px solid var(--studio-grid-border,#dce4ec);text-align:left;white-space:nowrap;font-size:12px; }
 .booking-grid td { padding:9px 10px;border-bottom:1px solid var(--studio-grid-border,#dce4ec);vertical-align:middle; }
 .booking-grid tr[aria-selected="true"] { background:color-mix(in srgb,var(--studio-card-bg,#fff) 90%,#b88635); }
-.booking-grid tr[aria-selected="true"] > td:first-child { border-left:3px solid #b88635; }
+
 .booking-grid td:first-child { min-width:210px; }
 .booking-grid td > input:not([type="checkbox"]) { width:100%;box-sizing:border-box;border-color:transparent;background:transparent;padding:4px 0; }
 .booking-grid input { font:inherit; }
@@ -133,10 +135,10 @@
 .catalog-page .booking-catalog-workspace>.booking-details[hidden]{display:none}
 .catalog-page .booking-session-grid{min-width:710px;font-size:12px}
 .catalog-page .booking-session-grid th{padding:12px 8px;font-size:11px;background:var(--catalog-header-surface,#f0f4f7)}
-.catalog-page .booking-session-grid td{padding:6px 5px;overflow-wrap:anywhere}
+.catalog-page .booking-session-grid td{padding:5px 5px;overflow-wrap:anywhere}
 .catalog-page .booking-session-grid td>strong{display:block;font-size:13px}
 .catalog-page .booking-session-grid tr[data-booking-session]{cursor:pointer}
-.catalog-page .booking-session-grid tr[aria-selected="true"]{background:#faf3e8}
+.catalog-page .booking-session-grid tr[aria-selected="true"]{background:color-mix(in srgb,var(--studio-card-bg,#fff) 90%,var(--theme-warning,#b88635))}
 .catalog-page .booking-status-dot{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;background:#7b8794}
 .catalog-page .booking-status-dot.is-active{background:#2f9364}
 .catalog-page .booking-location-count{white-space:nowrap}
@@ -156,8 +158,9 @@
 .catalog-page .booking-detail-form>footer small{flex:1 1 100%}
 .catalog-page .catalog-product-workspace .pos-grid{width:100%;font-size:12px}
 .catalog-page .catalog-product-workspace .pos-grid th{position:sticky;top:0;background:var(--catalog-header-surface,#f0f4f7)}
-.catalog-page .catalog-product-workspace .pos-grid td,.catalog-page .catalog-product-workspace .pos-grid th{padding:7px 8px}
-.catalog-page .catalog-product-workspace .pos-grid tr[aria-selected="true"]{background:#faf3e8;box-shadow:inset 3px 0 #b88635}
+.catalog-page .catalog-product-workspace .pos-grid td{padding:5px 8px}
+.catalog-page .catalog-product-workspace .pos-grid th{padding:7px 8px}
+.catalog-page .catalog-product-workspace .pos-grid tr[aria-selected="true"]{background:color-mix(in srgb,var(--studio-card-bg,#fff) 90%,var(--theme-warning,#b88635))}
 .catalog-page .catalog-product-editor-heading{display:grid;gap:3px;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--studio-grid-border,#dce4ec)}
 .catalog-page .catalog-product-editor-heading strong{font-size:18px}
 .catalog-page .catalog-product-editor-heading small{font-size:11px;color:var(--theme-muted,#667383)}
@@ -170,7 +173,7 @@
 .catalog-page .booking-hours-location h3{margin:0 0 9px;font-size:14px}
 .catalog-page .booking-hour-choice{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;width:100%;padding:10px;border:0;border-bottom:1px solid var(--studio-grid-border,#dce4ec);background:transparent;text-align:left;cursor:pointer}
 .catalog-page .booking-hour-choice small{grid-column:2;font-size:11px;color:var(--theme-muted,#667383)}
-.catalog-page .booking-hour-choice[aria-pressed="true"]{background:#faf3e8;box-shadow:inset 3px 0 #b88635}
+.catalog-page .booking-hour-choice[aria-pressed="true"]{background:#faf3e8}
 .catalog-page .booking-hour-detail-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .catalog-page .booking-hour-detail-form label{display:grid;gap:5px;font-size:12px}
 .catalog-page .booking-hour-detail-form input,.catalog-page .booking-hour-detail-form select{width:100%;min-width:0;box-sizing:border-box;padding:8px;border:1px solid var(--studio-control-border,#cbd5df);border-radius:6px}
@@ -637,8 +640,8 @@
 .catalog-page .booking-catalog-workspace .booking-session-grid tbody{display:block;flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable}
 .catalog-page .catalog-product-workspace .pos-grid tr,
 .catalog-page .booking-catalog-workspace .booking-session-grid tr{display:grid;width:100%;align-items:stretch}
-.catalog-page .catalog-product-workspace .pos-grid tr{grid-template-columns:55% 19% 12% 14%}
-.catalog-page .booking-catalog-workspace .booking-session-grid tr{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(56px,.8fr) 46px minmax(72px,1.1fr) 28px}
+.catalog-page .catalog-product-workspace .pos-grid tr{grid-template-columns:minmax(0,1.8fr) minmax(0,.8fr) minmax(94px,.65fr) minmax(68px,.55fr)}
+.catalog-page .booking-catalog-workspace .booking-session-grid tr{grid-template-columns:minmax(0,1.6fr) minmax(0,.85fr) minmax(94px,.8fr) 46px minmax(74px,.8fr) 28px}
 .catalog-page .catalog-product-workspace .pos-grid :is(th,td),
 .catalog-page .booking-catalog-workspace .booking-session-grid :is(th,td){display:flex;align-items:center;min-width:0;width:auto;box-sizing:border-box}
 .catalog-page .catalog-product-workspace .pos-grid thead,
@@ -725,8 +728,8 @@
   overflow-wrap:break-word;
 }
 .catalog-page .catalog-product-workspace .pos-grid tbody td:first-child>small{
-  display:block;width:100%;min-width:0;line-height:1.35;white-space:normal;
-  overflow-wrap:break-word;
+  display:block;width:100%;min-width:0;line-height:1.35;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;color:var(--theme-muted,#667383);
 }
 /* Both master grids start at the detail-card top, without inherited padding. */
 .catalog-page .catalog-panel[data-catalog-panel="products"]>.catalog-product-workspace,

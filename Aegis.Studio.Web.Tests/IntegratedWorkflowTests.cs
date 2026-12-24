@@ -44,6 +44,51 @@ public sealed class IntegratedWorkflowTests
         store.UpdateAsset(context.Job,asset,new("Needs Sorting","Unclassified",null,null,Tags:[]),"Test");Assert.Empty(ReadTags());
     }
     [StudioPostgresFact]
+    public void SubmittedMediaUsesTheCurrentValidatedVersionsAndSharedPaging()
+    {
+        using var context = new WorkflowContext();
+        Aegis.Studio.Web.Workflow.WorkflowSchema.Ensure(context.Database);
+        Guid job = context.Job;
+        Guid firstAsset = Guid.NewGuid(), secondAsset = Guid.NewGuid();
+        Guid firstVersion = Guid.NewGuid(), secondVersion = Guid.NewGuid();
+        var connection = context.Connection;
+        Sql(connection, "set studio.demo_seed='true'");
+        Sql(connection, "update studio_jobs set status='Awaiting Approval' where id=$1", job);
+        Sql(connection, "insert into studio_media_galleries(id) values($1)", job);
+        foreach(var (asset, version, key) in new[]{(firstAsset, firstVersion, "first"), (secondAsset, secondVersion, "second")})
+        {
+            Sql(connection, "insert into studio_media_assets(id,job_id,gallery_id,asset_key) values($1,$2,$2,$3)", asset, job, key);
+            Sql(connection, """
+                insert into studio_asset_versions(id,job_id,asset_key,version_number,file_name,content_type,size_bytes,sha256,stored_path,created_by,created_at_utc)
+                values($1,$2,$3,1,$3||'.jpg','image/jpeg',1024,$3,$3,'Test',now())
+                """, version, job, key);
+        }
+        var manifest = System.Text.Json.JsonSerializer.Serialize(new[]{
+            new { assetId=firstAsset, versionId=firstVersion, sha256="first" },
+            new { assetId=secondAsset, versionId=secondVersion, sha256="second" }
+        });
+        Sql(connection, """
+            insert into studio_workflow_submissions(id,job_id,kind,revision,manifest,submitted_by,status)
+            values($1,$2,'Finished',1,$3::jsonb,'Test','Pending')
+            """, Guid.NewGuid(), job, manifest);
+
+        var store = new MediaProductionStore(context.Database, context.Versions);
+        var page = store.Snapshot(job, new(Limit:1, Submitted:true));
+        Assert.Equal(2, page.GetProperty("totalAssets").GetInt32());
+        Assert.True(page.GetProperty("hasMore").GetBoolean());
+        var first = Assert.Single(page.GetProperty("assets").EnumerateArray());
+        var next = store.Snapshot(job, new(After:first.GetProperty("id").GetGuid(), Limit:1, Submitted:true));
+        var second = Assert.Single(next.GetProperty("assets").EnumerateArray());
+        Assert.Equal(new[]{firstVersion, secondVersion}.Order(), new[]{
+            first.GetProperty("versionId").GetGuid(), second.GetProperty("versionId").GetGuid()
+        }.Order());
+
+        Sql(connection, "update studio_jobs set status='Active Production' where id=$1", job);
+        Assert.Empty(store.Snapshot(job, new(Submitted:true)).GetProperty("assets").EnumerateArray());
+        Assert.Equal(2, store.Snapshot(job).GetProperty("totalAssets").GetInt32());
+    }
+
+    [StudioPostgresFact]
     public void JobNotesPersistWithAuthorshipAndDoNotDuplicateOnRetry()
     {
         using var context=new WorkflowContext();

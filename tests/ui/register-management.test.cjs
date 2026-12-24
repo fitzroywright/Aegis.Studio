@@ -9,7 +9,7 @@ const id = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
 const session = {
     id, terminalId:'StudioWeb', cashierUserId:'Alice', openingFloat:100,
-    openedAtUtc:'2026-11-30T12:00:00Z', closedAtUtc:null, status:'Open'
+    openedAtUtc:new Date().toISOString(), closedAtUtc:null, status:'Open'
 };
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -204,4 +204,36 @@ test('register operators do not load administrator settings', async t => {
     await flush();
     assert.equal(w.genericView.querySelector('[data-register-section="settings"]'),null);
     assert.ok(w.genericView.querySelector('[data-session]'));
+});
+
+test('Front Desk offers closing and reconciliation for the outstanding business date', t => {
+    const w = setup(t, () => {});
+    const path = [];
+    w.studioNavigate = (view, options) => path.push({view, options});
+    const host = w.genericView;
+    w.StudioRegister.mountBusinessStatus(host, {
+        canManage:true,
+        businessDay:{date:'2026-12-14', state:'ClosureRequired', outstandingDate:'2026-12-11', sessionId:id,
+            terminalId:'<Counter>', message:'Previous Business Day Not Closed'}
+    });
+    assert.match(host.textContent, /2026-12-11.*<Counter>.*Previous Business Day Not Closed/);
+    assert.equal(host.querySelector('[data-action=open-day]'), null);
+    host.querySelector('[data-action=overdue]').click();
+    assert.equal(path[0].view,'register');
+    assert.equal(path[0].options.registerSessionId,id);
+    w.StudioRegister.mountBusinessStatus(host, {
+        canManage:true, businessDay:{date:'2026-12-14', state:'ClosureRequired', outstandingDate:'2026-12-11'}
+    });
+    assert.equal(host.querySelector('[data-action=reconcile]').textContent, 'Reconcile Previous Business Day');
+});
+
+test('Non-operating day identifies the closure and only offers manager override', t => {
+    const w = setup(t, () => {});
+    const businessDay = {date:'2026-12-14', state:'NonOperating', message:'Emergency closure'};
+    const host = w.genericView;
+    w.StudioRegister.mountBusinessStatus(host, {businessDay, canManage:false});
+    assert.match(host.textContent, /Register Closed.*Non-Operating Day.*Emergency closure/);
+    assert.equal(host.querySelector('[data-action=open-day]'), null);
+    w.StudioRegister.mountBusinessStatus(host, {businessDay, canManage:true});
+    assert.equal(host.querySelector('[data-action=open-day]').textContent,'Open Register');
 });

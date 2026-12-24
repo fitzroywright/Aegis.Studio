@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Brian\u2019s Studio Public API",
+    "title": "Aegis.Studio Public API",
     "version": "1.0.0",
     "description": "Backward compatible V1 contract. HTTPS only. Gallery access is an expiring/revocable client capability. Final downloads always enforce approval and financial release on the server."
   },

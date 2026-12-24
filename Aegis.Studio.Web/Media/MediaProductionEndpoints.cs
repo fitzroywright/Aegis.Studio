@@ -107,10 +107,10 @@ public static class MediaProductionEndpoints
             while(r.Read())rows.Add(new{jobId=r.GetGuid(0),collection=r.GetString(1),assetCount=r.GetInt64(2),approvedCount=r.GetInt64(3),completedCount=r.GetInt64(4),blockedCount=r.GetInt64(5),thumbnailVersionIds=r.GetFieldValue<Guid[]>(6)});
             return Results.Ok(rows);
         }).RequireAuthorization();
-        app.MapGet("/api/jobs/{jobId:guid}/media",(Guid jobId,string? collection,Guid? subjectId,string? status,Guid? after,int? limit,string? subjectSearch,Guid? assetId,ClaimsPrincipal user,JobAccessService access,StudioDatabase db,IFileStorage storage)=>
+        app.MapGet("/api/jobs/{jobId:guid}/media",(Guid jobId,string? collection,Guid? subjectId,string? status,Guid? after,int? limit,string? subjectSearch,Guid? assetId,bool? submitted,ClaimsPrincipal user,JobAccessService access,StudioDatabase db,IFileStorage storage)=>
         {
             if(!access.HasPermission(user,jobId,"ViewAttachments"))return Results.Forbid();
-            try{return Results.Ok(Store(db,storage).Snapshot(jobId,new(collection,subjectId,status,after,limit??100,subjectSearch,assetId)));}
+            try{return Results.Ok(Store(db,storage).Snapshot(jobId,new(collection,subjectId,status,after,limit??100,subjectSearch,assetId,submitted==true)));}
             catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
         }).RequireAuthorization();
         app.MapPut("/api/jobs/{jobId:guid}/media/settings",(Guid jobId,MediaGallerySettings request,ClaimsPrincipal user,JobAccessService access,StudioDatabase db,IFileStorage storage)=>Write(jobId,user,access,()=>{

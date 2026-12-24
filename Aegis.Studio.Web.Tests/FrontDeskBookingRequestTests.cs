@@ -92,6 +92,42 @@ public sealed class FrontDeskBookingRequestTests
     }
 
     [StudioPostgresFact]
+    public void StaffBookingFreezesReviewedCatalogPriceAndRecordsCharge()
+    {
+        using var fixture = new IntegratedWorkflowTests.WorkflowContext();
+        using var connection = fixture.Database.OpenConnection();
+        var catalog = new PosCatalogStore(fixture.Database);
+        var product = new PosCatalogItemRequest("TEST-PORTRAIT","Portrait","Service",100);
+        var item = catalog.Save(product);
+        BookingPriceItem[] items = [new(item.Id,2)];
+        ReviewedBookingPrice Preview() =>
+            FrontDeskBookingPricing.Calculate(connection,null,fixture.Workspace,50,items);
+        var initial = Preview();
+        Assert.Equal(200,initial.Pricing.Total);
+
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role,"Administrator")],"Test"));
+        var scope = new CrmAccess(fixture.Database,user);
+        var store = new FrontDeskBookingRequestStore(fixture.Database);
+        var request = new PendingBookingRequest(fixture.Workspace,"Morgan","morgan@example.invalid","Portrait",
+            DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)),50,"JMD",null)
+            { StaffPricing = new(items,initial.Version) };
+        catalog.Save(product with { UnitPrice = 120 },item.Id);
+        Assert.Throws<ArgumentException>(() => store.Create(request,"frontdesk",scope));
+
+        var reviewed = Preview();
+        var saved = store.Create(request with { StaffPricing = new(items,reviewed.Version) },"frontdesk",scope);
+        Assert.Equal(240,saved.Request.AgreedPricing?.Total);
+        Assert.Equal(2,Assert.Single(saved.Request.AgreedLines!).Quantity);
+        Assert.Null(saved.Request.StaffPricing);
+        catalog.Save(product with { UnitPrice = 150 },item.Id);
+
+        var payment = JobPaymentSummary.Read(connection,null,saved.JobId!.Value);
+        Assert.Equal(240,payment.TotalCharges);
+        Assert.Equal(240,payment.Balance);
+        Assert.Equal(50,payment.DepositOutstanding);
+    }
+
+    [StudioPostgresFact]
     public async Task StaffCanRouteUnassignedEnquiryWhenPreparingBooking()
     {
         await using var fixture = await DatabaseFixture.Create();

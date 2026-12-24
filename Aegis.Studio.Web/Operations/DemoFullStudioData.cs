@@ -2,6 +2,7 @@ using System.Text.Json;
 using Npgsql;
 using Common.Storage;
 using Aegis.Studio.Web.FrontDesk;
+using Aegis.Studio.Web.Pos;
 
 namespace Aegis.Studio.Web.Operations;
 
@@ -501,33 +502,84 @@ internal static class DemoFullStudioData
         }
     }
 
-    private static void SeedFrontDeskRequests(NpgsqlConnection c,NpgsqlTransaction tx)
+    internal static void SeedBookingScenarios(NpgsqlConnection c,NpgsqlTransaction tx,string login)
     {
-        var samples=new[]
+        foreach (var workspace in Workspaces)
         {
-            (701,1,1,"Family Portrait Enquiry","Pending",25000m,0m,2),
-            (702,3,10,"KMG Executive Portrait Follow-up","AwaitingDeposit",50000m,25000m,3),
-            (703,4,2,"Campion Graduation Retake Booking","AwaitingDeposit",15000m,5000m,8),
-            (704,2,11,"Harbour Awards Night","Pending",40000m,0m,5)
-        };
+            var id = Id(1,workspace.Number);
+            Execute(c,tx,"""
+                insert into studio_workspaces(id,name,route_key,is_enabled,sort_order,created_at_utc,updated_at_utc)
+                values($1,$2,$3,true,$4,now(),now()) on conflict(id) do nothing
+                """,id,workspace.Name,$"studio-demo-full-{workspace.Number}",100+workspace.Number);
+            Execute(c,tx,"""
+                insert into studio_workspace_members(workspace_id,user_name,display_name,is_active,access_workspace,can_view,
+                    create_job,edit_job,created_at_utc,updated_at_utc)
+                values($1,$2,$2,true,true,true,true,true,now(),now()) on conflict(workspace_id,user_name) do nothing
+                """,id,login);
+        }
+        foreach (var client in Clients)
+            Execute(c,tx,"""
+                insert into studio_clients(id,display_name,email,phone,updated_at_utc)
+                values($1,$2,$3,$4,now()) on conflict(id) do nothing
+                """,Id(40,client.Number),client.Name,client.Email,client.Phone);
+        DemoCommercialData.SeedBaseBookingPrices(c,tx);
+        SeedFrontDeskRequests(c,tx);
+    }
+
+    internal static void SeedFrontDeskRequests(NpgsqlConnection c,NpgsqlTransaction tx)
+    {
+        (int Number, int Workspace, int Client, string Title, string Status, decimal Price,
+            decimal RequiredDeposit, decimal PaidDeposit, int DayOffset)[] samples=
+        [
+            (701,1,1,"Family Portrait Enquiry","Pending",50000m,25000m,0m,2),
+            (702,3,10,"KMG Executive Portrait Follow-up","AwaitingDeposit",100000m,50000m,25000m,3),
+            (703,4,2,"Campion Graduation Retake Booking","AwaitingDeposit",30000m,15000m,5000m,8),
+            (704,2,11,"Harbour Awards Night","Pending",80000m,40000m,0m,5)
+        ];
         foreach(var item in samples)
         {
-            var client=Clients.Single(x=>x.Number==item.Item3);
-            Guid id=Id(57,item.Item1);
-            var payload=new PendingBookingRequest(Id(1,item.Item2),client.Name,client.Email,item.Item4,
-                DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(item.Item8)),item.Item6,"JMD","DEMO front desk booking request",
-                ClientId:Id(40,item.Item3),ExternalBookingId:$"DEMO-{item.Item1}",
-                StartsAtUtc:new DateTimeOffset(DateTime.UtcNow.Date,TimeSpan.Zero).AddDays(item.Item8).AddHours(15),
-                EndsAtUtc:new DateTimeOffset(DateTime.UtcNow.Date,TimeSpan.Zero).AddDays(item.Item8).AddHours(17),
-                Location:"Demo location",ClientPhone:client.Phone,BookingSource:item.Item1%2==0?"Website":"FrontDesk");
+            var client=Clients.Single(x=>x.Number==item.Client);
+            Guid id=Id(57,item.Number);
+            var payload=new PendingBookingRequest(Id(1,item.Workspace),client.Name,client.Email,item.Title,
+                DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(item.DayOffset)),item.RequiredDeposit,"JMD","DEMO front desk booking request",
+                ClientId:Id(40,item.Client),ExternalBookingId:$"DEMO-{item.Number}",
+                StartsAtUtc:new DateTimeOffset(DateTime.UtcNow.Date,TimeSpan.Zero).AddDays(item.DayOffset).AddHours(15),
+                EndsAtUtc:new DateTimeOffset(DateTime.UtcNow.Date,TimeSpan.Zero).AddDays(item.DayOffset).AddHours(17),
+                Location:"Demo location",ClientPhone:client.Phone,BookingSource:item.Number%2==0?"Website":"FrontDesk");
+            using (var prior = new NpgsqlCommand("""
+                select case when r.created_by='demo-seed' and r.payload->>'externalBookingId'=$2
+                    and r.workspace_id=$3 and (r.payload->>'requiredDeposit')::numeric=$4 and r.status not in ('Cancelled','Confirmed')
+                    then coalesce(r.job_id::text,'') else '' end
+                from studio_frontdesk_requests r where r.id=$1 for update
+                """,c,tx))
+            {
+                prior.Parameters.AddWithValue(id);
+                prior.Parameters.AddWithValue(payload.ExternalBookingId!);
+                prior.Parameters.AddWithValue(payload.WorkspaceId);
+                prior.Parameters.AddWithValue(item.RequiredDeposit);
+                if (prior.ExecuteScalar() is string existing)
+                {
+                    if (Guid.TryParse(existing,out var existingJob) &&
+                        JobPaymentSummary.Read(c,tx,existingJob).TotalCharges is null)
+                        DemoCommercialData.RecordBookingCharge(c,tx,Id(50,item.Number),existingJob,item.Price);
+                    continue;
+                }
+            }
             Guid job=FrontDeskBookingRequestStore.CreatePendingJob(c,tx,payload,"demo-seed");
             Execute(c,tx,"insert into studio_frontdesk_requests(id,workspace_id,payload,status,job_id,created_by,created_at_utc) values($1,$2,$3::jsonb,$4,$5,'demo-seed',now()-interval '1 day') on conflict(id) do update set payload=excluded.payload,status=excluded.status,job_id=excluded.job_id",
-                id,Id(1,item.Item2),JsonSerializer.Serialize(payload,new JsonSerializerOptions(JsonSerializerDefaults.Web)),item.Item5,job);
-            if(item.Item7>0)
+                id,Id(1,item.Workspace),JsonSerializer.Serialize(payload,new JsonSerializerOptions(JsonSerializerDefaults.Web)),item.Status,job);
+            DemoCommercialData.RecordBookingCharge(c,tx,Id(50,item.Number),job,item.Price);
+            if (item.PaidDeposit > 0)
+            {
                 Execute(c,tx,"insert into studio_frontdesk_deposits(id,request_id,amount,currency,provider,reference,recorded_by,created_at_utc) values($1,$2,$3,'JMD','demo','DEMO-RECEIPT-'||$4,'demo-seed',now()) on conflict(id) do update set amount=excluded.amount",
-                    Id(58,item.Item1),id,item.Item7,item.Item1.ToString());
-            if(item.Item7>0)
-                Execute(c,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc) values($1,$2,'Deposit',$3,'DEMO verified booking deposit','demo-seed',now()) on conflict do nothing",Id(58,item.Item1),job,item.Item7);
+                    Id(58,item.Number),id,item.PaidDeposit,item.Number.ToString());
+                Execute(c,tx,"insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc) values($1,$2,'Deposit',$3,'DEMO verified booking deposit','demo-seed',now()) on conflict do nothing",Id(58,item.Number),job,item.PaidDeposit);
+            }
+            var summary = JobPaymentSummary.Read(c,tx,job);
+            if (summary.TotalCharges != item.Price || summary.Balance != item.Price-item.PaidDeposit ||
+                summary.RequiredDeposit != item.RequiredDeposit || summary.DepositPaid != item.PaidDeposit ||
+                summary.DepositOutstanding != item.RequiredDeposit-item.PaidDeposit)
+                throw new InvalidOperationException($"Demo booking {item.Number} has an inconsistent payment summary.");
         }
     }
 

@@ -84,6 +84,41 @@ public sealed class ExternalIntegrationIsolationTests
         Assert.Equal("unchanged-demo-root", configuration["Storage:S3:RootFolder"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InboundExceptionOnlyAllowsExplicitlyEnabledGraphPolling(bool inboundEnabled)
+    {
+        var configuration = Configuration(isolation:true, mockEnabled:false);
+        configuration[ExternalIntegrationIsolation.AllowInboundEmailKey] = "true";
+        configuration["Messaging:MicrosoftGraph:Email:InboundEnabled"] = inboundEnabled.ToString();
+
+        Assert.True(ExternalIntegrationIsolation.Configure(configuration, new Environment("Production")));
+        Assert.Equal(inboundEnabled, configuration.GetValue<bool>("Messaging:MicrosoftGraph:Email:InboundEnabled"));
+        Assert.False(configuration.GetValue<bool>("Messaging:MicrosoftGraph:Email:Enabled"));
+        Assert.False(configuration.GetValue<bool>("Messaging:MicrosoftGraph:Email:Delegated:Enabled"));
+        Assert.False(configuration.GetValue<bool>("Messaging:Slack:Enabled"));
+        Assert.False(configuration.GetValue<bool>("PublicSite:PollingEnabled"));
+        Assert.False(configuration.GetValue<bool>("PublicSite:GalleryPushEnabled"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OutboundExceptionOnlyAllowsExplicitlyEnabledApplicationGraphMail(bool outboundEnabled)
+    {
+        var configuration = Configuration(isolation: true, mockEnabled: false);
+        configuration[ExternalIntegrationIsolation.AllowOutboundEmailKey] = "true";
+        configuration["Messaging:MicrosoftGraph:Email:Enabled"] = outboundEnabled.ToString();
+
+        Assert.True(ExternalIntegrationIsolation.Configure(configuration, new Environment("Production")));
+        Assert.Equal(outboundEnabled, configuration.GetValue<bool>("Messaging:MicrosoftGraph:Email:Enabled"));
+        Assert.False(configuration.GetValue<bool>("Messaging:MicrosoftGraph:Email:InboundEnabled"));
+        Assert.False(configuration.GetValue<bool>("Messaging:MicrosoftGraph:Email:Delegated:Enabled"));
+        Assert.False(configuration.GetValue<bool>("Messaging:Slack:Enabled"));
+        Assert.False(configuration.GetValue<bool>("PublicSite:PollingEnabled"));
+    }
+
     [Fact]
     public void ConfirmedDemoMockAuthenticationDoesNotRequireExternalIsolation()
     {

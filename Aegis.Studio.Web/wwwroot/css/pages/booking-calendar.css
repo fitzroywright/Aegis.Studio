@@ -74,14 +74,20 @@
 .booking-cal-date small { font-size: 10px; text-transform: uppercase; }
 .booking-cal-date[aria-pressed="true"] { background: var(--theme-accent-soft, var(--booking-cal-surface)); color: var(--theme-text); }
 .booking-cal-more { width: auto; font-size: 11px; font-weight: 700; text-decoration: underline; }
-.booking-cal-pin, .booking-cal-pill, .booking-cal-legend span { --pin-accent: var(--theme-success, var(--studio-success, #26835b)); }
+.booking-cal-pin, .booking-cal-pill, .booking-cal-legend span {
+    --pin-accent: var(--theme-success, #39813a);
+    --pin-surface: color-mix(in srgb, var(--booking-cal-surface) 95%, var(--theme-text, #20303b));
+    --pin-border: var(--booking-cal-border);
+}
 .booking-cal-pin.is-pending, .booking-cal-pill.is-pending, .booking-cal-legend span.is-pending {
-    --pin-accent: var(--theme-warning, var(--studio-warning, #a96919));
+    --pin-accent: var(--theme-warning, #a16b20);
+    --pin-surface: var(--theme-warning-surface, color-mix(in srgb, var(--booking-cal-surface) 87%, #d29327));
+    --pin-border: color-mix(in srgb, var(--booking-cal-border) 72%, var(--pin-accent));
 }
 .booking-cal-pin, .booking-cal-pill {
     color: var(--theme-text, #20303b);
-    background: color-mix(in srgb, var(--booking-cal-surface) 93%, var(--pin-accent));
-    border: 1px solid color-mix(in srgb, var(--booking-cal-surface) 85%, var(--pin-accent));
+    background: var(--pin-surface);
+    border: 1px solid var(--pin-border);
     border-radius: 5px;
 }
 .booking-cal-pin {
@@ -91,7 +97,6 @@
     align-items: start;
     width: 100%;
     padding: 5px 6px;
-    border-inline-start: 3px solid var(--pin-accent);
     border-radius: 8px;
     box-sizing: border-box;
     margin-block-end: 3px;
@@ -100,22 +105,20 @@
     text-align: left;
     cursor: pointer;
 }
-.booking-cal-pin[aria-pressed="true"], .booking-cal-pin:hover { border-color: var(--pin-accent); }
+.booking-cal-pin[aria-pressed="true"], .booking-cal-pin:hover { border-color: var(--booking-cal-accent); }
 .booking-cal-pin[aria-pressed="true"] { outline: 2px solid var(--booking-cal-accent); outline-offset: -2px; }
 .booking-cal-pin small { display: block; color: var(--booking-cal-muted); font-size: 10px; }
 .booking-cal-pin strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .booking-cal-pin.is-compact { padding: 10px; margin-bottom: 7px; }
-.booking-cal-tack {
-    position: relative;
+.booking-cal-dot {
     display: inline-block;
     width: 8px;
     height: 8px;
+    flex: none;
     margin: 2px 1px 4px;
     border-radius: 50%;
     background: var(--pin-accent);
-    transform: rotate(25deg);
 }
-.booking-cal-tack::after { content: ""; position: absolute; top: 7px; left: 3px; width: 2px; height: 4px; background: var(--pin-accent); }
 .booking-cal-details {
     min-width: 0;
     padding: 16px;

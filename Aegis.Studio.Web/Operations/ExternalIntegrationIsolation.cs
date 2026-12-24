@@ -4,12 +4,15 @@ using Common.Security.Integration;
 namespace Aegis.Studio.Web.Operations;
 
 /// <summary>
-/// Optional emergency stop for every external integration. Demo data and mock authentication
+/// Pauses external integrations, with optional exceptions for Graph mail. Demo data and mock authentication
 /// are independent concerns and do not enable this switch.
 /// </summary>
 public static class ExternalIntegrationIsolation
 {
     public const string ConfigurationKey = "ExternalIntegrations:IsolationEnabled";
+    public const string AllowInboundEmailKey = "ExternalIntegrations:AllowInboundEmail";
+
+    public const string AllowOutboundEmailKey = "ExternalIntegrations:AllowOutboundEmail";
 
     public static bool Enabled(IConfiguration configuration) => configuration.GetValue(ConfigurationKey, false);
 
@@ -21,14 +24,16 @@ public static class ExternalIntegrationIsolation
 
         if (!Enabled(configuration)) return false;
 
-        // This is an explicit global emergency stop. Protected tokens, account bindings and
-        // storage paths remain intact, while external workers and request-driven clients stop.
+        bool allowInbound = configuration.GetValue(AllowInboundEmailKey, false)
+            && configuration.GetValue("Messaging:MicrosoftGraph:Email:InboundEnabled", false);
+        bool allowOutbound = configuration.GetValue(AllowOutboundEmailKey, false)
+            && configuration.GetValue("Messaging:MicrosoftGraph:Email:Enabled", false);
         configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["AuthenticationPlugin:Enabled"] = "false",
             ["Authentication:Entra:Enabled"] = "false",
-            ["Messaging:MicrosoftGraph:Email:Enabled"] = "false",
-            ["Messaging:MicrosoftGraph:Email:InboundEnabled"] = "false",
+            ["Messaging:MicrosoftGraph:Email:Enabled"] = allowOutbound ? "true" : "false",
+            ["Messaging:MicrosoftGraph:Email:InboundEnabled"] = allowInbound ? "true" : "false",
             ["Messaging:MicrosoftGraph:Email:Delegated:Enabled"] = "false",
             ["Messaging:WhatsApp:Enabled"] = "false",
             ["Messaging:Slack:Enabled"] = "false",

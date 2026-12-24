@@ -317,7 +317,7 @@ public sealed class AttachmentStore
         command.ExecuteNonQuery();
     }
 
-    private StudioAttachment? GetBySourceKey(string sourceKey)
+    internal StudioAttachment? GetBySourceKey(string sourceKey)
     {
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();

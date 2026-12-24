@@ -23,9 +23,20 @@
   const minutes=Math.floor(Math.max(0,now-started)/60000),days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60);
   return days?`${days}d ${hours}h`:minutes>=60?`${hours}h ${minutes%60}m`:minutes?`${minutes}m`:'Less than a minute';
  }
- const photoPreview=(job,asset)=>`/api/jobs/${job.id}/versions/by-id/${asset.versionId}/preview`;
-  function bindImages(container){
-   container.querySelectorAll('img').forEach(img=>img.onerror=()=>{img.hidden=true;const fallback=img.nextElementSibling;if(fallback)fallback.hidden=false;});
+ const photoPreview=(job,asset)=>`/api/jobs/${encodeURIComponent(job.id)}/versions/by-id/${encodeURIComponent(asset.versionId)}/preview`;
+  function bindImages(container,{recover=false}={}){
+   container.querySelectorAll('img').forEach(img=>{
+    const unavailable=()=>{
+     img.hidden=true;
+     if(img.nextElementSibling)img.nextElementSibling.hidden=false;
+    };
+    img.onerror=recover?()=>{
+     img.onerror=unavailable;
+     const preview=new URL(img.src);
+     preview.search='';
+     img.src=preview.href+'/fallback';
+    }:unavailable;
+   });
   }
   const isPreviewable=asset=>String(asset.contentType||asset.mimeType||'').startsWith('image/')||/\.(3fr|arw|cr2|cr3|crw|dng|erf|fff|iiq|kdc|mos|mrw|nef|nrw|orf|pef|raf|raw|rw2|rwl|sr2|srf|srw|x3f)$/i.test(String(asset.fileName||asset.name||''));
   const photoPicture=(job,asset,large=false)=>isPreviewable(asset)?`<img ${large?'':'loading="lazy"'} src="${photoPreview(job,asset)}${large?'':'?size=thumbnail'}" alt="${escape(asset.fileName)}"><span class="jd-preview-fallback" hidden>Preview ${escape(asset.previewStatus||'unavailable')}<br>Original file is retained</span>`:'<span class="jd-preview-fallback">▤ Document</span>';
@@ -72,17 +83,17 @@
     }catch(error){status.textContent=error.message;button.disabled=false;button.textContent='Retry same request';}
    };
   }
-  function mountFinishedWork(host,job,current,view=null){
+  function mountFinishedWork(host,job,current,{inline=false,initialView}={}){
    const base=`/api/jobs/${job.id}`;
    const endpoint=base+'/media/publication';
    const live=()=>host.isConnected&&current();
-   let pollTimer, publication, pending={}, operationId, previousRevision, tracking=false;
+   let view,pollTimer, publication, pending={}, operationId, previousRevision, tracking=false;
    const post=(url,body)=>json(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-   host.innerHTML=`<div class="studio-compact-form">
+   host.innerHTML=`<div class="${inline?'jd-inline-workflow':'studio-compact-form'}">
     <p role="status" data-publication-status>Loading finished work…</p>
     <progress aria-label="Gallery preparation progress" data-publication-progress hidden></progress>
     <div data-finished-content></div>
-    <div class="dialog-actions" data-finished-actions></div>
+    <div class="${inline?'jd-inline-workflow-buttons':'dialog-actions'}" data-finished-actions></div>
     <form class="studio-compact-form" data-finished-form hidden></form>
     <div role="alert" data-publication-error></div>
    </div>`;
@@ -99,7 +110,7 @@
    async function command(fields,holder=pending){
     await root.StudioWorkflow.command(job.id,fields,holder,view.data.revision);
     pending={};form.hidden=true;
-    await load();
+    if(!inline)await load();
    }
    function enter(label,fields,run){
     form.innerHTML=fields+`<button type="submit" class="primary">${label}</button>`;
@@ -116,15 +127,8 @@
      ? `Review ${view.finishedSubmission.length} submitted photographs.`
      : 'Viewing the submitted photographs requires job attachment access.';
     else status.textContent=view.canReview?'Submit the current production output for quality review.':'A Production Manager or Studio Administrator can submit finished work.';
-    if(view.finishedSubmission?.length){
-     const entries=view.finishedSubmission;
-     content.innerHTML=`<ul>${entries.slice(0,20).map((photo,index)=>`<li><a href="${base}/versions/by-id/${escape(photo.versionId)}/preview" target="_blank" rel="noopener">Submitted photograph ${index+1}</a></li>`).join('')}</ul>`;
-     if(entries.length>20){
-      const details=document.createElement('details');
-      details.innerHTML=`<summary>Show remaining photographs</summary><ol start="21">${entries.slice(20).map(photo=>`<li><a href="${base}/versions/by-id/${escape(photo.versionId)}/preview" target="_blank" rel="noopener">Submitted photograph</a></li>`).join('')}</ol>`;
-      content.append(details);
-     }
-    }
+    if(!inline&&view.finishedSubmission?.length)
+     button('Review submitted photographs',()=>openGallery(job,{current:live,submitted:true}));
     if(stage==='Active Production'&&view.canReview&&!view.productionBlocker)
      button('Submit Finished Work',()=>command({action:'submit-finished'}),true);
     if(stage==='Awaiting Approval'&&view.canReview){
@@ -161,13 +165,19 @@
     const state=publication?.state;
     const configured=summary.galleryProvider==='Manifest'&&summary.galleryPushEnabled;
     const canPrepare=summary.actions?.includes('publish');
-    const messages={Pending:'Transferring the approved gallery to the reference site.',
-     Failed:'Gallery transfer failed. Studio will retry. If this persists, check Public Site credentials and stored media.',
+    const total=publication?.totalPhotoCount;
+    const transferred=publication?.transferredPhotoCount;
+    const hasCount=Number.isInteger(total)&&total>0&&Number.isInteger(transferred);
+    const count=hasCount?` ${transferred} of ${total} photographs transferred.`:'';
+    progress.removeAttribute('value');
+    if(hasCount){progress.max=total;progress.value=transferred;}
+    const messages={Pending:`Transferring the approved gallery to the Public Site.${count}`,
+     Failed:`Gallery transfer failed.${count} Studio will retry. If this persists, check Public Site credentials and stored media.`,
      PendingReview:'The approved gallery is ready for preview and publication.',
      Published:publication?.notified?'Gallery live. Customer notification queued.':'Gallery live. Notify the customer before recording digital delivery.',
      Revoked:'Gallery access was revoked. Contact a Studio Administrator to review this publication.'};
     status.textContent=view.productionBlocker||messages[state]||(canPrepare
-     ? configured?'Prepare the approved photographs for review on the reference site.':'Enable the Manifest provider and Public Site gallery transfer in Studio.'
+     ? configured?'Prepare the approved photographs for review on the Public Site.':'Enable the Manifest provider and Public Site gallery transfer in Studio.'
      : 'Gallery preparation requires quality approval and permission to prepare the gallery.');
     if(!publication&&canPrepare&&configured&&!view.productionBlocker)button('Prepare Client Gallery',async()=>{
      operationId??=crypto.randomUUID();
@@ -219,15 +229,15 @@
     progress.hidden=false;
     pollTimer=setTimeout(()=>{if(live())void load();},5000);
    }
-   async function load(){
+   async function load(initial){
     clearTimeout(pollTimer);
     try{
-     view=await json(base+'/connected-workflow');
+     view=initial||await json(base+'/connected-workflow');
      if(!live())return;
      if(previousRevision!==view.data.revision){operationId=null;previousRevision=view.data.revision;}
      actions.replaceChildren();content.replaceChildren();progress.hidden=true;
      if(['Active Production','Awaiting Approval'].includes(view.data.stage))review();
-     else await gallery();
+     else if(!inline)await gallery();
      if(view.canRecover)button('Return to Production',()=>enter('Return to Production',
       '<label>Recovery reason<textarea name="reason" required maxlength="4000"></textarea></label>',
       data=>command({action:'recover-finished',reason:data.get('reason')})));
@@ -242,7 +252,7 @@
      if(polling)schedulePoll();else button('Refresh Status',load);
     }
    }
-   void load();
+   void load(initialView);
    return ()=>clearTimeout(pollTimer);
   }
   function openClientGallery(job,current){
@@ -274,11 +284,11 @@
    }
    await load();
   }
-  function createGallery(job,{asset=null,data,canEdit,current,onSelect=()=>{},onSaved=async()=>{},favourites=new Set()}){
+  function createGallery(job,{asset=null,data,canEdit,current,onSelect=()=>{},onSaved=async()=>{},favourites=new Set(),submitted=false}){
    if(asset&&!isPreviewable(asset))return;
-   const dialog=studioDialog(asset?.fileName||job.title,`<section class="job-detail-selected-file jd-photo-dialog"><div class="jd-gallery-topline"><div class="jd-gallery-intro"><p>${escape(job.clientName||'')}${job.eventDate?' · '+escape(new Date(String(job.eventDate).includes('T')?job.eventDate:job.eventDate+'T12:00:00').toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'})):''}</p></div><div class="jd-gallery-actions"><button type="button" data-photo-grid>← Gallery</button><button type="button" data-gallery-favourites aria-pressed="false" title="Favourites for this visit">♡ Favourites</button>${canEdit?'<button type="button" data-gallery-select aria-pressed="false">Select photos</button>':''}<button type="button" data-photo-favourite aria-pressed="false" title="Favourite for this visit">♡ Favourite</button><a data-photo-download download aria-label="Download original">↓ Download</a><button type="button" data-photo-details aria-expanded="false">Details</button><button type="button" data-gallery-expand aria-label="Toggle fullscreen" aria-pressed="false">⛶</button></div></div><div class="jd-gallery-browser"><nav class="jd-gallery-tabs" aria-label="Gallery collections"></nav><div class="jd-gallery-mosaic" aria-label="Job photographs"></div></div><header class="jd-card-heading" hidden></header><div class="job-detail-selected-content" hidden></div><nav class="jd-photo-filmstrip" aria-label="Photo thumbnails" hidden></nav><footer class="jd-popup-footer"><span data-gallery-status role="status" aria-live="polite"></span><span data-gallery-selected></span><button type="button" data-gallery-more>Load more</button><button type="button" data-gallery-retry hidden>Retry</button>${canEdit?'<button type="button" data-gallery-download disabled>Download selected</button><button type="button" data-gallery-send disabled>Send to Client</button>':''}</footer></section>`);
+   const dialog=studioDialog(asset?.fileName||job.title,`<section class="job-detail-selected-file jd-photo-dialog"><div class="jd-gallery-topline"><div class="jd-gallery-intro"><p>${escape(job.clientName||'')}${job.eventDate?' · '+escape(new Date(String(job.eventDate).includes('T')?job.eventDate:job.eventDate+'T12:00:00').toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'})):''}</p></div><div class="jd-gallery-actions"><button type="button" data-photo-grid>← Gallery</button><button type="button" data-gallery-favourites aria-pressed="false" title="Favourites for this visit">♡ Favourites</button>${canEdit?'<button type="button" data-gallery-select aria-pressed="false">Select photos</button>':''}<button type="button" data-photo-favourite aria-pressed="false" title="Favourite for this visit">♡ Favourite</button><a data-photo-download download aria-label="Download original">↓ Download</a><button type="button" data-photo-details aria-expanded="false">Details</button><button type="button" data-gallery-expand aria-label="Toggle fullscreen" aria-pressed="false">⛶</button></div></div><div class="jd-gallery-browser"><nav class="jd-gallery-tabs" aria-label="Gallery collections"></nav><div class="jd-gallery-mosaic" aria-label="${submitted?'Submitted photographs':'Job photographs'}"></div></div><header class="jd-card-heading" hidden></header><div class="job-detail-selected-content" hidden></div><nav class="jd-photo-filmstrip" aria-label="Photo thumbnails" hidden></nav><footer class="jd-popup-footer"><span data-gallery-status role="status" aria-live="polite"></span><span data-gallery-selected></span><button type="button" data-gallery-more>Load more</button><button type="button" data-gallery-retry hidden>Retry</button>${canEdit?'<button type="button" data-gallery-download disabled>Download selected</button><button type="button" data-gallery-send disabled>Send to Client</button>':''}</footer></section>`);
    dialog.classList.add('jd-photo-viewer');
-   dialog.setAttribute('aria-label',job.title+' gallery');
+   dialog.setAttribute('aria-label',submitted?'Submitted photographs':job.title+' gallery');
    const picture=(photo,large=false)=>photoPicture(job,photo,large);
    const content=dialog.querySelector('.job-detail-selected-content'),abort=new AbortController(),chosen=new Set();
    let items=[],cursor='',more=true,index=-1,busy=true,shown=asset,error='',mode=asset?'photo':'grid',activeCollection='',favouritesOnly=false,selecting=false,details=false,exporting=false;
@@ -292,7 +302,7 @@
     const visible=items.filter(photo=>(!activeCollection||(photo.collection||'Unclassified')===activeCollection)&&(!favouritesOnly||favourites.has(photo.id)));
     const grid=q('.jd-gallery-mosaic'),scroller=q('.jd-gallery-browser'),scroll=scroller.scrollTop;
     grid.innerHTML=visible.map(photo=>`<button type="button" class="jd-gallery-tile" data-gallery-photo="${escape(photo.id)}" aria-label="${escape(photo.fileName)}" aria-pressed="${chosen.has(photo.id)}">${picture(photo)}<span class="jd-gallery-tile-caption">${escape(photo.fileName)}</span><span class="jd-gallery-tick" ${chosen.has(photo.id)?'':'hidden'}>✓</span></button>`).join('')||`<p class="jd-empty">${busy?'Loading photographs…':favouritesOnly?'No favourites in this collection. Open a photograph and choose Favourite.':'No photographs in this collection.'}</p>`;
-    scroller.scrollTop=scroll;bindImages(grid);
+    scroller.scrollTop=scroll;bindImages(grid,{recover:submitted});
    }
    function renderFilmstrip(){
     q('.jd-photo-filmstrip').innerHTML=items.map(photo=>`<button type="button" data-gallery-photo="${escape(photo.id)}" aria-label="View ${escape(photo.fileName)}" aria-current="${photo.id===shown?.id}">${picture(photo)}</button>`).join('');
@@ -332,7 +342,7 @@
    };
    const show=photo=>{shown=photo;mode='photo';onSelect(photo);renderPhotoDetails(job,photo,content,{data,canEdit,onSaved});renderFilmstrip();update();};
    async function readPage(){
-    const params=new URLSearchParams({limit:'100'});if(cursor)params.set('after',cursor);
+    const params=new URLSearchParams({limit:'100'});if(submitted)params.set('submitted','true');if(cursor)params.set('after',cursor);
     const snapshot=await json(`/api/jobs/${job.id}/media?${params}`,{signal:abort.signal});
     if(!live())return;
     const batch=snapshot.assets||[],next=batch.at(-1)?.id;
@@ -449,16 +459,17 @@
    const retry=selectedHost.querySelector('[data-retry-preview]');if(retry)retry.onclick=async()=>{retry.disabled=true;try{await json(`/api/jobs/${job.id}/versions/by-id/${asset.versionId}/preview/retry`,{method:'POST'});if(retry.isConnected)retry.textContent='Preview queued';}catch(error){if(form.isConnected)form.querySelector('[role=alert]').textContent=error.message;retry.disabled=false;}};
   }
  let standaloneGallery=null,galleryRequest=0;
- async function openGallery(job,{data,current=()=>true}={}){
+ async function openGallery(job,{data,current=()=>true,submitted=false}={}){
   const request=++galleryRequest;standaloneGallery?.close();
-  const [snapshot,access]=await Promise.all([data||json(`/api/jobs/${job.id}/media?limit=12`),json(`/api/jobs/${job.id}/access`)]);
+  const [snapshot,access]=await Promise.all([data||json(`/api/jobs/${job.id}/media?limit=12${submitted?'&submitted=true':''}`),json(`/api/jobs/${job.id}/access`)]);
   if(!current()||request!==galleryRequest)return null;
-  const dialog=createGallery(job,{data:snapshot,canEdit:!!(access.permissions||access).manageProduction,current});
+  const dialog=createGallery(job,{data:snapshot,canEdit:!!(access.permissions||access).manageProduction,current,submitted});
   standaloneGallery=dialog;dialog.addEventListener('close',()=>{if(standaloneGallery===dialog)standaloneGallery=null;},{once:true});return dialog;
  }
- async function media(job,host,selectedHost,isCurrent,onCounts){
+ async function media(job,host,selectedHost,isCurrent,onCounts,stage=job.status){
   let disposed=false,request=0,selectedId='',data=null,canEdit=false,uploading=false,list=false;
   let pendingBatch=null,photoDialog=null,selectionDialog=null,publicationDialog=null;const favourites=new Set(),selected=new Set();
+  let submitted=stage==='Awaiting Approval',thumbnailSize='medium',pageSize=24;
   let collection='',subject='',assetId='',after='',page=1,mediaSearch='';const previous=[];
   const focus=root.studioMediaFocus?.jobId===job.id?root.studioMediaFocus:root.studioMediaPage?.[job.id];
   if(focus){subject=focus.subjectId||'';assetId=focus.assetId||'';root.studioMediaFocus=null;}
@@ -476,14 +487,14 @@
   }
   function openPreview(asset=null){
    photoDialog?.close();
-   photoDialog=createGallery(job,{asset,data,canEdit,current,onSelect:select,onSaved:load,favourites});
+   photoDialog=createGallery(job,{asset,data,canEdit,current,onSelect:select,onSaved:load,favourites,submitted});
   }
   function renderTiles(){
    const query=mediaSearch.trim().toLocaleLowerCase();
    const assets=data.assets.filter(asset=>!query||asset.fileName.toLocaleLowerCase().includes(query));
-   const grid=host.querySelector('.jd-contact-sheet');grid.classList.toggle('list',list);
-   grid.innerHTML=assets.map(asset=>`<button type="button" class="jd-photo ${selected.has(asset.id)?'selected':''}" data-jd-asset="${escape(asset.id)}" aria-pressed="${selected.has(asset.id)}"><span class="jd-photo-image">${picture(asset)}</span><strong>${escape(asset.fileName)}</strong><small>${escape(asset.collection||'Unclassified')}</small><span class="jd-photo-status">${escape(asset.status||'Needs sorting')}</span></button>`).join('')||'<p class="jd-empty">'+(query?'No photographs match this page search.':'No media here. Drop photos or use Upload to add them.')+'</p>';
-   bindImages(grid);
+   const grid=host.querySelector('.jd-contact-sheet');grid.classList.toggle('list',list);grid.dataset.thumbnailSize=thumbnailSize;
+   grid.innerHTML=assets.map(asset=>`<button type="button" class="jd-photo ${selected.has(asset.id)?'selected':''}" data-jd-asset="${escape(asset.id)}" aria-pressed="${selected.has(asset.id)}"><span class="jd-photo-image">${picture(asset)}</span><strong>${escape(asset.fileName)}</strong><small>${escape(asset.collection||'Unclassified')}</small><span class="jd-photo-status">${escape(asset.status||'Needs sorting')}</span></button>`).join('')||'<p class="jd-empty">'+(query?'No photographs match this page search.':submitted?'No photographs available in the current submission.':'No media here. Drop photos or use Upload to add them.')+'</p>';
+   bindImages(grid,{recover:submitted});
    grid.querySelectorAll('[data-jd-asset]').forEach(tile=>{const asset=data.assets.find(a=>a.id===tile.dataset.jdAsset);tile.onclick=()=>{selectedId=asset.id;if(selected.has(asset.id))selected.delete(asset.id);else selected.add(asset.id);syncSelection();};tile.ondblclick=()=>openPreview(asset);tile.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();openPreview(asset);}};});
    syncSelection();
   }
@@ -496,7 +507,7 @@
   function draw(){
    const collections=collectionNames();
    const retained=[...selected].filter(id=>data.assets.some(asset=>asset.id===id));selected.clear();retained.forEach(id=>selected.add(id));
-   host.innerHTML=`<header class="jd-gallery-toolbar"><h2>All Media</h2><div class="jd-gallery-actions" role="group" aria-label="Media actions"><button type="button" class="jd-tool-button" data-open-gallery aria-haspopup="dialog">Gallery</button><button type="button" class="jd-tool-button" data-client-gallery aria-haspopup="dialog">Client Gallery</button></div><div class="jd-gallery-filters" role="group" aria-label="Media filters"><input type="search" data-media-search aria-label="Search this page by filename" placeholder="Search this page" value="${escape(mediaSearch)}"><select data-collection aria-label="Filter media by collection"><option value="">All collections</option>${collections.map(name=>`<option ${name===collection?'selected':''}>${escape(name)}</option>`).join('')}</select><select data-subject-picker data-job-subject aria-label="Filter media by subject"><option value="">All subjects</option>${StudioSubjectPicker.options(data.subjects,subject)}<option value="__details">Subject details…</option></select></div><div class="jd-gallery-actions" role="group" aria-label="Job actions"><span class="jd-drop-hint">⇧ Drop photos or folders to upload</span><div class="jd-view-controls"><button type="button" data-grid aria-label="Grid view" aria-pressed="${!list}">▦</button><button type="button" data-list aria-label="List view" aria-pressed="${list}">☰</button></div>${canEdit?'<button type="button" class="jd-upload" data-add>＋ Upload</button><input type="file" data-files multiple hidden>':''}</div></header><div class="jd-gallery-workspace"><div class="jd-gallery-main"><div class="jd-media-selection" aria-label="Selected photographs"><span data-selection-count aria-live="polite">${selected.size} selected</span>${canEdit?'<button type="button" class="jd-link" data-assign-selected>Assign subject</button><button type="button" class="jd-link" data-move-selected>Move</button><button type="button" class="jd-link" data-send-selected>Send to Client</button><button type="button" class="jd-link" data-photo-links-manage>Download links</button>':''}<button type="button" class="jd-link" data-clear-selected>Clear</button></div><div class="jd-contact-sheet" tabindex="0" aria-label="Job photos and upload target"></div><footer class="jd-gallery-footer"><span>Showing ${data.assets.length?(page-1)*12+1:0}–${(page-1)*12+data.assets.length} of ${data.totalAssets??data.assets.length}</span><div><button type="button" data-previous ${previous.length?'':'disabled'} aria-label="Previous media page">‹</button><span>Page ${page}</span><button type="button" data-next ${data.hasMore?'':'disabled'} aria-label="Next media page">›</button></div></footer></div></div><p class="jd-media-result" role="status" data-media-result></p>`;
+   host.innerHTML=`<header class="jd-gallery-toolbar"><h2>${submitted?'Submitted photographs':'All Media'}</h2><div class="jd-gallery-actions" role="group" aria-label="Media actions"><button type="button" class="jd-tool-button" data-open-gallery aria-haspopup="dialog">Gallery</button><button type="button" class="jd-tool-button" data-client-gallery aria-haspopup="dialog">Client Gallery</button></div><div class="jd-gallery-filters" role="group" aria-label="Media filters"><input type="search" data-media-search aria-label="Search this page by filename" placeholder="Search this page" value="${escape(mediaSearch)}"><select data-collection aria-label="Filter media by collection"><option value="">All collections</option>${collections.map(name=>`<option ${name===collection?'selected':''}>${escape(name)}</option>`).join('')}</select><select data-subject-picker data-job-subject aria-label="Filter media by subject"><option value="">All subjects</option>${StudioSubjectPicker.options(data.subjects,subject)}<option value="__details">Subject details…</option></select></div><div class="jd-gallery-actions" role="group" aria-label="Job actions"><span class="jd-drop-hint">⇧ Drop photos or folders to upload</span><div class="jd-view-controls"><button type="button" data-grid aria-label="Grid view" aria-pressed="${!list}">▦</button><button type="button" data-list aria-label="List view" aria-pressed="${list}">☰</button></div><select data-thumbnail-size aria-label="Thumbnail size" title="Thumbnail size" ${list?'disabled':''}>${['small','medium','large'].map(size=>`<option value="${size}" ${size===thumbnailSize?'selected':''}>${size[0].toUpperCase()+size.slice(1)}</option>`).join('')}</select>${canEdit?'<button type="button" class="jd-upload" data-add>＋ Upload</button><input type="file" data-files multiple hidden>':''}</div></header><div class="jd-gallery-workspace"><div class="jd-gallery-main"><div class="jd-media-selection" aria-label="Selected photographs"><span data-selection-count aria-live="polite">${selected.size} selected</span>${canEdit?'<button type="button" class="jd-link" data-assign-selected>Assign subject</button><button type="button" class="jd-link" data-move-selected>Move</button><button type="button" class="jd-link" data-send-selected>Send to Client</button><button type="button" class="jd-link" data-photo-links-manage>Download links</button>':''}<button type="button" class="jd-link" data-clear-selected>Clear</button></div><div class="jd-contact-sheet" tabindex="0" aria-label="Job photos and upload target"></div><footer class="jd-gallery-footer"><span>Showing ${data.assets.length?(page-1)*pageSize+1:0}–${(page-1)*pageSize+data.assets.length} of ${data.totalAssets??data.assets.length}</span><div><button type="button" data-previous ${previous.length?'':'disabled'} aria-label="Previous media page">‹</button><span>Page ${page}</span><button type="button" data-next ${data.hasMore?'':'disabled'} aria-label="Next media page">›</button><label>Per page <select data-page-size aria-label="Photographs per page">${[24,48,96].map(size=>`<option value="${size}" ${size===pageSize?'selected':''}>${size}</option>`).join('')}</select></label></div></footer></div></div><p class="jd-media-result" role="status" data-media-result></p>`;
    renderTiles();
    host.querySelector('[data-media-search]').oninput=event=>{mediaSearch=event.target.value;renderTiles();};
    if(typeof host.studioOpenTasks==='function'){
@@ -517,8 +528,19 @@
    const send=host.querySelector('[data-send-selected]');if(send)send.onclick=()=>sendClientPhotos(job,data.assets.filter(asset=>selected.has(asset.id)),announce);
    const move=host.querySelector('[data-move-selected]');if(move)move.onclick=()=>editSelection(true);
    const sessionButton=document.createElement('button');sessionButton.type='button';sessionButton.className='jd-tool-button';sessionButton.dataset.jobSessionPlan='';sessionButton.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m4 5h4m-4 3h7"/></svg><span>Session Plan</span>';sessionButton.onclick=()=>root.studioNavigate('session-plan',{jobId:job.id});host.querySelector('.jd-gallery-actions[aria-label="Job actions"]')?.append(sessionButton);
-   for(const [selector,value] of [['[data-grid]',false],['[data-list]',true]])host.querySelector(selector).onclick=()=>{list=value;renderTiles();host.querySelector('[data-grid]').setAttribute('aria-pressed',String(!list));host.querySelector('[data-list]').setAttribute('aria-pressed',String(list));};
+   for(const [selector,value] of [['[data-grid]',false],['[data-list]',true]])host.querySelector(selector).onclick=()=>{list=value;renderTiles();host.querySelector('[data-thumbnail-size]').disabled=list;host.querySelector('[data-grid]').setAttribute('aria-pressed',String(!list));host.querySelector('[data-list]').setAttribute('aria-pressed',String(list));};
    host.querySelector('[data-previous]').onclick=async()=>{if(uploading||pendingBatch){announce('Finish or retry the current upload before changing pages.');return;}selected.clear();selectedId='';after=previous.pop()||'';page--;await load();};
+   const thumbnailControl=host.querySelector('[data-thumbnail-size]');
+   thumbnailControl.onchange=()=>{
+    thumbnailSize=thumbnailControl.value;
+    host.querySelector('.jd-contact-sheet').dataset.thumbnailSize=thumbnailSize;
+   };
+   const pageSizeControl=host.querySelector('[data-page-size]');
+   pageSizeControl.onchange=async()=>{
+    if(uploading||pendingBatch){pageSizeControl.value=String(pageSize);announce('Finish or retry the current upload before changing pages.');return;}
+    pageSize=Number(pageSizeControl.value);after='';page=1;previous.length=0;
+    await load();host.querySelector('[data-page-size]')?.focus();
+   };
    host.querySelector('[data-next]').onclick=async()=>{if(uploading||pendingBatch){announce('Finish or retry the current upload before changing pages.');return;}selected.clear();selectedId='';previous.push(after);after=data.assets.map(a=>a.id).sort().at(-1)||'';page++;await load();};
    if(canEdit){
     const files=host.querySelector('[data-files]');host.querySelector('[data-add]').onclick=()=>files.click();files.onchange=()=>upload(Array.from(files.files));
@@ -563,7 +585,7 @@
    const version=++request;
    host.setAttribute('aria-busy','true');
    try{
-    const q=new URLSearchParams({limit:'12'});for(const [name,value] of Object.entries({collection,subjectId:subject,assetId,after}))if(value)q.set(name,value);
+    const q=new URLSearchParams({limit:String(pageSize)});if(submitted)q.set('submitted','true');for(const [name,value] of Object.entries({collection,subjectId:subject,assetId,after}))if(value)q.set(name,value);
     const access=await json(`/api/jobs/${job.id}/access`);
     if(!current()||version!==request)return;
     if((access.permissions||access).viewAttachments===false){restrict();return;}
@@ -609,7 +631,15 @@
    await root.studioNavigate('session-plan',{jobId:job.id});
   }
 
-  const controller={reload:()=>{const focus=root.studioMediaFocus?.jobId===job.id?root.studioMediaFocus:root.studioMediaPage?.[job.id];if(focus?.subjectId!==undefined){subject=focus.subjectId||'';root.studioMediaFocus=null;after='';page=1;previous.length=0;}return load();},upload:()=>host.querySelector('[data-add]')?.click(),importRoster,dispose:()=>{disposed=true;request++;photoDialog?.close();selectionDialog?.close();publicationDialog?.close();host.ondrop=null;host.ondragover=null;}};
+  function setStage(stage){
+   const showSubmitted=stage==='Awaiting Approval';
+   if(showSubmitted===submitted)return;
+   submitted=showSubmitted;
+   photoDialog?.close();
+   collection='';subject='';assetId='';after='';page=1;previous.length=0;selectedId='';selected.clear();
+   return load();
+  }
+  const controller={setStage,reload:()=>{const focus=root.studioMediaFocus?.jobId===job.id?root.studioMediaFocus:root.studioMediaPage?.[job.id];if(focus?.subjectId!==undefined){subject=focus.subjectId||'';root.studioMediaFocus=null;after='';page=1;previous.length=0;}return load();},upload:()=>host.querySelector('[data-add]')?.click(),importRoster,dispose:()=>{disposed=true;request++;photoDialog?.close();selectionDialog?.close();publicationDialog?.close();host.ondrop=null;host.ondragover=null;}};
   host.studioJobMedia?.dispose();host.studioJobMedia=controller;
   await load();return controller;
  }

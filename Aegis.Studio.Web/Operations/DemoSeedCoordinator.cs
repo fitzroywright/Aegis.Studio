@@ -57,8 +57,6 @@ public sealed class DemoSeedCoordinator
             {
                 throw new InvalidOperationException("A demo recreation is already running. Wait for it to finish before starting another.");
             }
-            StudioFactoryReset.ValidateStorage(storage, configuration);
-
             var reservation = DemoMaintenance.ReserveReset(database);
             try
             {
@@ -146,6 +144,10 @@ public sealed class DemoSeedCoordinator
         bool cleared = false;
         try
         {
+            using var maintenance = DemoMaintenance.EnterReset(database);
+            // The demo environment is disposable: manually created records are demo
+            // business data too. The explicit reset must always run the full rebuild.
+            StudioFactoryReset.ValidateStorage(storage, configuration);
             DemoDataExpansion.PreparePhotos(progress => Write(new DemoSeedRunStatus(id,"Running",progress.Percent,progress.Stage,progress.Current,progress.Total,progress.Message,started,DateTimeOffset.UtcNow)));
             var mock = StudioAuthenticationProvider.ReadMockOptions(configuration.GetSection("MockAuthentication"),
                 environment.EnvironmentName, "Aegis.Studio");
@@ -154,21 +156,10 @@ public sealed class DemoSeedCoordinator
                 configuration.GetValue<bool>("Authentication:Entra:Enabled"));
             DemoStaffAuthentication.EnsureSeedAccounts(mock, provider, accounts, login);
 
-            using var maintenance = DemoMaintenance.EnterReset(database);
-            {
-                using (var existingData = database.OpenConnection())
-                    if (DemoJobScope.ContainsNonDemoJobs(existingData))
-                    {
-                        Write(new DemoSeedRunStatus(id, "Failed", 0, "Checking demo scope", 0, 0,
-                            "This database contains jobs from outside the demo seed. Use a dedicated demo database to recreate the sample data.",
-                            started, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
-                        return;
-                    }
-                Write(new DemoSeedRunStatus(id,"Running",0,"Resetting",0,0,
-                    "Removing Studio business records and files before rebuilding the full demo.",started,DateTimeOffset.UtcNow));
-                await StudioFactoryReset.ExecuteAsync(database,storage,configuration,environment,null,CancellationToken.None);
-                cleared = true;
-            }
+            Write(new DemoSeedRunStatus(id,"Running",0,"Resetting",0,0,
+                "Removing Studio business records and files before rebuilding the full demo.",started,DateTimeOffset.UtcNow));
+            await StudioFactoryReset.ExecuteAsync(database,storage,configuration,environment,null,CancellationToken.None);
+            cleared = true;
             string result = DemoDataEndpoints.Seed(database, storage, login, progress =>
             {
                 Write(new DemoSeedRunStatus(id, "Running", progress.Percent, progress.Stage,

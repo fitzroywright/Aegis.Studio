@@ -5,7 +5,8 @@ namespace Aegis.Studio.Web.Email;
 
 public sealed class GraphEmailDeltaStateStore
 {
-    private const string DeltaKey = "graph-email-delta-link";
+    // Rebuild checkpoints created with an Inbox-wide $top limit. Existing receipts deduplicate the replay.
+    private const string DeltaKey = "graph-email-delta-link-v2";
     private readonly StudioDatabase database;
 
     public GraphEmailDeltaStateStore(StudioDatabase database)

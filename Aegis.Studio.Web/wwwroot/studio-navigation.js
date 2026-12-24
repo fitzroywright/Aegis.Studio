@@ -258,8 +258,8 @@
         if(!current())return;
         let content='';
         switch(view){
-            case 'about': content=`<section class="studio-about-card studio-about" aria-label="Thinking Machines support"><div class="studio-about-card-body"><picture class="studio-about-logo-player"><source media="(prefers-reduced-motion: reduce)" srcset="/thinking-machines-letterhead.png"><img class="studio-about-logo" src="/thinking-machines-about-once.gif" onerror="this.onerror=null;this.src='/thinking-machines-letterhead.png'" alt="Thinking Machines — metallic thinker and pixel-built lettering" width="1086" height="362"></picture>${aboutInfo?.isDemo?'<p class="studio-about-demo-warning" role="status"><strong>DEMO ENVIRONMENT</strong></p>':''}<dl class="studio-about-details"><div><dt>Environment</dt><dd>${esc(aboutInfo?.environment||'Unavailable')}</dd></div><div><dt>Deployed version</dt><dd>${esc(aboutInfo?.deployedVersion||'Unavailable')}</dd></div><div><dt>Deploy date</dt><dd>${esc(window.StudioAdmin.formatDate(aboutInfo?.deployedAtUtc))}</dd></div><div><dt>Support</dt><dd><a href="mailto:it@thinkingmachines.ltd">it@thinkingmachines.ltd</a></dd></div><div><dt>Studio</dt><dd>Bryan’s Photo Studios</dd></div><div><dt>Time zone</dt><dd>America/Jamaica</dd></div><div><dt>Installation</dt><dd>${esc(window.location.origin)}</dd></div></dl>${isAdministrator?'<div class="studio-about-key-actions"><button type="button" class="action studio-about-key" data-about-api-key>Generate API Key</button></div>':''}</div></section>${isAdministrator?`
-                <section class="studio-about-card studio-about-demo" id="studioDemoLoader"><div class="studio-about-demo-main"><div class="studio-about-demo-copy"><h2>Demo Data</h2><p class="studio-about-demo-warning">Reset clears business records and files.<span class="studio-about-demo-line">Staff accounts, configuration and Unassigned are preserved.</span></p></div><div class="studio-about-demo-actions"><button class="action" type="button" data-demo-remove>Remove demo data</button><button class="primary" type="button" data-load-demo>Clear and recreate</button></div></div><div class="studio-about-card-body"><progress data-demo-progress max="100" value="0" aria-label="Demo data loading progress" hidden></progress><p class="admin-demo-status" data-demo-status role="status" aria-live="polite"></p><small data-demo-elapsed hidden></small></div></section>`:''}`;break;
+            case 'about': content=`<section class="studio-about-card studio-about" aria-label="Thinking Machines support"><div class="studio-about-card-body"><picture class="studio-about-logo-player"><source media="(prefers-reduced-motion: reduce)" srcset="/thinking-machines-letterhead.png"><img class="studio-about-logo" src="/thinking-machines-about-once.gif" onerror="this.onerror=null;this.src='/thinking-machines-letterhead.png'" alt="Thinking Machines — metallic thinker and pixel-built lettering" width="1086" height="362"></picture>${aboutInfo?.isDemo?'<p class="studio-about-demo-warning" role="status"><strong>DEMO ENVIRONMENT</strong></p>':''}<dl class="studio-about-details"><div><dt>Environment</dt><dd>${esc(aboutInfo?.environment||'Unavailable')}</dd></div><div><dt>Deployed version</dt><dd>${esc(aboutInfo?.deployedVersion||'Unavailable')}</dd></div><div><dt>Build date</dt><dd>${esc(window.StudioAdmin.formatDate(aboutInfo?.builtAtUtc))}</dd></div><div><dt>Deploy date</dt><dd>${esc(window.StudioAdmin.formatDate(aboutInfo?.deployedAtUtc))}</dd></div><div><dt>Support</dt><dd><a href="mailto:it@thinkingmachines.ltd">it@thinkingmachines.ltd</a></dd></div><div><dt>Product</dt><dd>Aegis.Studio</dd></div><div><dt>Time zone</dt><dd>America/Jamaica</dd></div><div><dt>Installation</dt><dd>${esc(window.location.origin)}</dd></div></dl>${isAdministrator?'<div class="studio-about-key-actions"><button type="button" class="action studio-about-key" data-about-api-key>Generate API Key</button></div>':''}</div></section>${isAdministrator?`
+                <section class="studio-about-card studio-about-demo" id="studioDemoLoader"><div class="studio-about-demo-main"><div class="studio-about-demo-copy"><h2>Demo Data</h2><p class="studio-about-demo-warning">Generate clears all Studio business records and stored files, including manually created records, and rebuilds the full demo.<span class="studio-about-demo-line">System configuration and staff access are preserved.</span></p></div><div class="studio-about-demo-actions"><button class="action" type="button" data-demo-remove>Remove demo data</button><button class="primary" type="button" data-load-demo>Generate demo data</button></div></div><div class="studio-about-card-body"><progress data-demo-progress max="100" value="0" aria-label="Demo data loading progress" hidden></progress><p class="admin-demo-status" data-demo-status role="status" aria-live="polite"></p><small data-demo-elapsed hidden></small></div></section>`:''}`;break;
             case 'staff-roles': content=renderEmployeeDirectorySection();break;
         }
         genericView.innerHTML=StudioPage.html({title,showHeader:false,scroll:view!=='about'&&view!=='staff-roles',summary:view==='about'?'<p>Product information, support and administrator demo tools.</p>':'',content:view==='about'?`<div class="studio-about-scene"><div class="studio-about-panel"><div class="${isAdministrator?'studio-about-grid':'studio-about-info'}">${content}</div></div></div>`:view==='staff-roles'?content:`<div class="admin-generated-sections">${content}</div>`});
@@ -300,10 +300,10 @@
         const runDemo=async(reset=true)=>{
             reset=true;
             const status=panel.querySelector('[data-demo-status]'),meter=panel.querySelector('[data-demo-progress]');
-            if(reset&&!await confirmDemoChange('Reset and rebuild demo data','This clears Studio business records and files, then rebuilds the complete demo including job templates and photographs.','Reset Demo Data'))return;
+            if(reset&&!await confirmDemoChange('Generate demo data','This clears all Studio business records and stored files, including manually created records, and rebuilds the full demo. System configuration and staff access are preserved.','Generate Demo Data'))return;
             if(!current())return;
             const buttons=[...panel.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);panel.setAttribute('aria-busy','true');meter.hidden=false;meter.value=0;
-            status.textContent=reset?'Starting full demo reset and regeneration…':'Starting full demo reset and recreation…';
+            status.textContent='Starting demo generation…';
             try{
                 const run=await window.studioLoadDemoData(progress=>{
                     if(!panel.isConnected)return;
@@ -370,6 +370,7 @@
         'quotation-templates':()=>StudioQuotations.renderTemplates(),
         'commercial-reports':()=>StudioFinancialReports.render(),
         catalog:()=>showCommercialCatalog({tab:window.history.state?.studioCatalogTab}),
+        'business-calendar':()=>window.StudioBusinessCalendar.render(),
         'opening-hours':()=>showCommercialOpeningHours(),
         'session-plan-templates':()=>window.StudioPlanTemplates.render(),
         'job-templates':()=>window.StudioJobTemplates.render(),
@@ -380,7 +381,7 @@
         'session-plan':()=>StudioWorkflowViews.showSessionPlan(window.history.state?.studioJobId),
         'session-plan-import':()=>StudioWorkflowViews.showSessionPlan(window.history.state?.studioJobId),
         delivery:()=>StudioWorkflowViews.showDelivery({workspaceId:window.history.state?.studioWorkspaceId}),
-        register:()=>window.StudioRegister.render(),
+        register:options=>window.StudioRegister.render(options),
         finance:()=>showAccounts(),
         reports:()=>showManagement(),
         management:()=>showManagement()
@@ -458,7 +459,7 @@
             window.studioSetBreadcrumb?.([{label:navigationLabels[view]||view.replace(/(^|\s)\S/g,m=>m.toUpperCase()),view}]);
         }
         try{
-            if(['catalog','opening-hours','job-templates','work-order-templates','workflow-automation','session-plan-templates'].includes(view)){
+            if(['catalog','opening-hours','business-calendar','job-templates','work-order-templates','workflow-automation','session-plan-templates'].includes(view)){
                 const me=await json('/api/auth/me');
                 if(revision!==navigationRevision)return;
                 if((me?.user||me)?.isAdministrator!==true){window.StudioAccess.page({title:navigationLabels[view]});window.StudioShell?.sync(view);return;}

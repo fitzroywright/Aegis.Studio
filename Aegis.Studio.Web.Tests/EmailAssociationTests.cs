@@ -162,6 +162,44 @@ public sealed class EmailAssociationTests
         Assert.Equal(job1.Id,f.Studio.GetConversation(one.ConversationId.Value)!.JobId);Assert.NotEqual(job1.Id,job2.Id);
     }
     [StudioPostgresFact]
+    public async Task NewInboundEmailUsesDirectWorkspaceBeforeCopiedWorkspace()
+    {
+        using var f=await Fixture.Create();
+        var direct=Workspace(f);
+        var copied=Guid.NewGuid();
+        Sql(f,"insert into studio_workspaces(id,name,email_address,route_key,created_at_utc,updated_at_utc) values($1,'Copied','cc@studio.test','copied',now(),now())",copied);
+        var email=Email("direct-workspace") with
+        {
+            ToAddresses=["Studio <WORKSPACE@studio.test>"],
+            CcAddresses=["cc@studio.test"],
+            InternetHeaders=new Dictionary<string,string>{{"X-Aegis-Route","copied"}}
+        };
+
+        var received=await f.Intake.ReceiveAsync(email,default);
+        Assert.True(received.Routed);
+        Assert.Equal(direct,f.Studio.GetConversation(received.ConversationId!.Value)!.WorkspaceId);
+
+        var ambiguous=await f.Intake.ReceiveAsync(Email("multiple-workspaces") with
+        {
+            ToAddresses=["workspace@studio.test","cc@studio.test"]
+        },default);
+        Assert.False(ambiguous.Routed);
+        Assert.NotNull(ambiguous.ReviewId);
+    }
+    [StudioPostgresFact]
+    public async Task InboundMessageRetainsActualToAddressesAndRecoversHistoricalHeader()
+    {
+        using var f=await Fixture.Create();Workspace(f);
+        var email=Email("recipient-addresses") with { ToAddresses=["workspace@studio.test","another@example.test"], CcAddresses=["cc@example.test"] };
+        var received=await f.Intake.ReceiveAsync(email,default);
+        var id=received.ConversationId!.Value;
+        Assert.Equal(new[]{"workspace@studio.test","another@example.test"},Assert.Single(f.Studio.GetConversation(id)!.Messages).RecipientAddresses);
+        Sql(f,"update studio_messages set recipient_header=null where conversation_id=$1",id);
+        Sql(f,"update studio_email_intake_receipts set internet_headers=jsonb_build_object('tO','Studio <original@example.test>, other@example.test') where conversation_id=$1",id);
+        f.Associations.EnsureSchema();
+        Assert.Equal(new[]{"original@example.test","other@example.test"},Assert.Single(f.Studio.GetConversation(id)!.Messages).RecipientAddresses);
+    }
+    [StudioPostgresFact]
     public async Task AttachmentsDuplicatesAndSplitRetainIdentityAndCorrections()
     {
         using var f=await Fixture.Create();Workspace(f);

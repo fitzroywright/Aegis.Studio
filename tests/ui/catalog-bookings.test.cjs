@@ -15,6 +15,24 @@ test('Booking Sessions shares Products and Services and retains unsaved edits ac
  const input=panel.querySelector('[name=name]');input.value='Wedding';input.dispatchEvent(new w.Event('input',{bubbles:true}));w.document.querySelector('[data-catalog-tab=products]').click();await settle();assert.equal(w.document.querySelector('[data-catalog-panel=products]').hidden,false);assert.match(w.document.querySelector('[data-item]').textContent,/Print/);assert.ok(w.document.querySelector('[data-product-add]'));
  w.document.querySelector('[data-catalog-tab="booking-sessions"]').click();await settle();assert.equal(panel.querySelector('[name=name]').value,'Wedding');assert.equal(panel.querySelector('[data-booking-editor] [type=submit]').disabled,false);assert.equal(fixture.calls.filter(call=>call.url==='/api/admin/public-booking/session-types/').length,1);panel.querySelector('[data-booking-editor] [type=submit]').click();await settle();assert.equal(fixture.sessions[0].name,'Wedding');assert.equal(w.history.state.studioCatalogTab,'booking-sessions');
 });
+test('catalog prices, status colors and filtered totals agree across both grids',async t=>{
+ const {w,fixture}=setup(t);fixture.items[0].unitPrice=12345.5;fixture.items.push({...fixture.items[0],id:'retired',name:'Retired frame',code:'F1',isActive:false,unitPrice:500});fixture.sessions[0].priceMinor=1234550;
+ fixture.sessions.push({...fixture.sessions[0],id:'inactive',name:'Retired service',isActive:false,isPublished:false});
+ await w.showCommercialCatalog({tab:'products'});const products=w.document.querySelector('[data-catalog-panel="products"]');
+ assert.equal(products.querySelector('[data-item="print"] .catalog-price-column').textContent,'12,345.50');
+ assert.equal(products.querySelector('[data-item="print"] [data-catalog-status="active"]').textContent,'Active');
+ assert.equal(products.querySelector('[data-item="retired"] [data-catalog-status="inactive"]').textContent,'Inactive');
+ const filter=products.querySelector('[data-product-status]');filter.value='inactive';filter.dispatchEvent(new w.Event('change'));
+ assert.equal(products.querySelector('[data-products-footer-count]').textContent,'1 of 2 products');
+ w.document.querySelector('[data-catalog-tab="booking-sessions"]').click();await settle();const services=w.document.querySelector('[data-catalog-panel="booking-sessions"]');
+ assert.equal(services.querySelector('[data-booking-session="portrait"] .catalog-price-column').textContent,'12,345.50');
+ assert.equal(services.querySelector('[data-booking-session="inactive"] [data-catalog-status="inactive"]').textContent,'Inactive');
+ const status=services.querySelector('[data-booking-filter]');status.value='inactive';status.dispatchEvent(new w.Event('change',{bubbles:true}));
+ assert.match(services.querySelector('[data-booking-footer-note]').textContent,/^1 of 2 services · 0 bookable online$/);
+ w.document.querySelector('[data-catalog-tab="products"]').click();await settle();
+ assert.equal(products.querySelector('[data-products-footer-count]').textContent,'1 of 2 products');
+});
+
 test('catalog product editing keeps the existing save service and item identity',async t=>{
  const {w,fixture}=setup(t);await w.showCommercialCatalog({tab:'products'});w.document.querySelector('[data-item]').click();const form=w.document.querySelector('[data-product-editor] form');form.elements.price.value='750';await form.onsubmit({preventDefault(){},currentTarget:form});const write=fixture.calls.find(call=>call.options?.method==='PUT');assert.equal(write.url,'/api/admin/pos/catalog/print');assert.equal(JSON.parse(write.options.body).unitPrice,750);assert.equal(w.document.querySelector('[data-catalog-panel=products]').hidden,false);
 });

@@ -76,3 +76,12 @@ create table if not exists studio_whatsapp_dispatch (
     status_at timestamptz not null default now(),
     unique(provider_scope,provider_message_id)
 );
+
+-- Preserve conversations, receipts and queued deliveries created with the original provider namespace.
+update studio_whatsapp_events set provider_scope='Meta:'||substr(provider_scope,6) where provider_scope like 'Test:%';
+update studio_whatsapp_contacts set provider_scope='Meta:'||substr(provider_scope,6) where provider_scope like 'Test:%';
+update studio_whatsapp_messages set provider_scope='Meta:'||substr(provider_scope,6) where provider_scope like 'Test:%';
+update studio_whatsapp_dispatch set provider_scope='Meta:'||substr(provider_scope,6) where provider_scope like 'Test:%';
+update studio_outbound_email
+set delivery_metadata=jsonb_set(delivery_metadata,'{WhatsApp.Scope}',to_jsonb('Meta:'||substr(delivery_metadata->>'WhatsApp.Scope',6)))
+where delivery_channel='WhatsApp' and delivery_metadata->>'WhatsApp.Scope' like 'Test:%';

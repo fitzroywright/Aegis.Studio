@@ -10,7 +10,7 @@ The reset validates database cleanup before deleting files. For S3, Studio uses 
 
 After storage purge, the reset clears Studio business data and preserves Unassigned, staff/security/configuration and the active progress record. It then runs the full demo generator: jobs, schedules, clients, messages, payments, eight Job Templates, ten graph scenarios, two Work Order Templates and at least 40 people photographs for every demo job.
 
-Generate Demo Data runs the full generator without purging storage or resetting the database. It reuses existing seed data.
+Generate Demo Data and Reset and Regenerate use the same full reset-and-rebuild coordinator. In a demo-enabled installation, all Studio business records are disposable, including manually created jobs and bookings with no seed provenance. Clear/Remove uses the same guarded factory reset without regenerating. Neither operation bypasses administrator authorization, explicit confirmation, the exclusive-storage requirement or database reset preflight.
 
 ## October 12 storage capability correction
 

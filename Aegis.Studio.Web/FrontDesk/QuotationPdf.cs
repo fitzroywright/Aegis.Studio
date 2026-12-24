@@ -70,8 +70,10 @@ public static class QuotationPdf
 
         public void Header(string webRoot)
         {
-            string logo = Path.Combine(webRoot, "assets", Path.GetFileName(quote.Template.LogoUrl ?? "bryan-studios-logo.png"));
-            if (File.Exists(logo))
+            string? logo = quote.Template.LogoUrl is { Length: > 0 } logoUrl
+                ? Path.Combine(webRoot, "assets", Path.GetFileName(logoUrl))
+                : null;
+            if (logo is not null && File.Exists(logo))
             {
                 using var image = SKImage.FromEncodedData(logo);
                 if (image is { Width: > 0, Height: > 0 })

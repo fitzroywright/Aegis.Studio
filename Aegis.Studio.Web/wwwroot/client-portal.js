@@ -29,7 +29,7 @@ async function load() {
       <section class="panel"><h2>Messages</h2><div class="messages">
         ${data.messages.length ? data.messages.map(message => `<div class="message"><small>${esc(message.author)} · ${new Date(message.createdAtUtc).toLocaleString()}</small>${esc(message.body)}</div>`).join('') : '<p class="meta">No messages yet.</p>'}
       </div>
-      <div class="composer"><h3>Send Bryan Studios a message</h3><textarea id="portalMessage" placeholder="Write your message..."></textarea><button id="sendPortalMessage">Send message</button></div></section>`;
+      <div class="composer"><h3>Send the studio a message</h3><textarea id="portalMessage" placeholder="Write your message..."></textarea><button id="sendPortalMessage">Send message</button></div></section>`;
     document.getElementById('sendPortalMessage').onclick = sendMessage;
   } catch (error) {
     portal.innerHTML = `<div class="error">This client portal link is invalid, expired, or has been revoked.</div>`;

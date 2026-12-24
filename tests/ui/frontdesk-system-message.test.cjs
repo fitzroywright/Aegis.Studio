@@ -177,8 +177,11 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  const message=sidebar.querySelector('.fd-message-box'),note=sidebar.querySelector('.fd-note-box');
  assert.equal(message.querySelector('a').getAttribute('href'),'https://example.test/event');
  assert.ok(message.textContent.includes('Client request '.repeat(50).trim()));
- assert.equal(message.tabIndex,0);
- assert.doesNotMatch(message.textContent,/Jane Smith/);
+ const messageBody=message.querySelector(':scope > .fd-message-body');
+ assert.equal(messageBody.tabIndex,0);
+ assert.equal(messageBody.getAttribute('role'),'region');
+ assert.doesNotMatch(messageBody.querySelector('p:not([hidden])').textContent,/Jane Smith/);
+ assert.equal(messageBody.querySelector('[data-fd-full-email]').hidden,true);
  assert.deepEqual([...note.querySelectorAll('p')].map(item=>item.textContent),[latest,previous]);
  assert.deepEqual([...note.querySelectorAll('.fd-note-author')].map(tag=>tag.textContent),['Tamara & Co.','studio.agent']);
  assert.equal(note.querySelector('[data-fd-saved-notes]').tabIndex,0);

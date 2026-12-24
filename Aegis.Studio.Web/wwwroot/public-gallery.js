@@ -116,7 +116,7 @@ submitSelectionsButton.addEventListener('click', async () => {
   if (!selections.size) return alert('Select at least one photograph first.');
   const clientName = prompt('Your name'); if (clientName === null) return;
   const clientEmail = prompt('Your email address'); if (clientEmail === null) return;
-  const note = prompt('Any notes for Bryan Studios?', '') ?? '';
+  const note = prompt('Any notes for the studio?', '') ?? '';
   try {
     const result = await request(`/public/galleries/${token}/selections/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientName, clientEmail, note }) });
     alert(`Thank you. ${result.selectionCount} selection(s) were submitted.`);

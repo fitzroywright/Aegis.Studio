@@ -2,40 +2,22 @@ using System.Text.RegularExpressions;
 
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
-public sealed class StudioWhatsAppOptions
+public sealed record StudioWhatsAppOptions
 {
-    public bool Enabled { get; init; }
-    public string Mode { get; init; } = "Disabled";
     public string GraphApiVersion { get; init; } = "v23.0";
     public string PhoneNumberId { get; init; } = "";
     public string MessagingAccountId { get; init; } = "";
-    public string TestPhoneNumberId { get; init; } = "";
-    public string TestMessagingAccountId { get; init; } = "";
-    public string[] TestParticipants { get; init; } = [];
+    public string DisplayName { get; init; } = "";
+    public string[] AllowedParticipants { get; init; } = [];
     public string AccessTokenSecretName { get; init; } = "messaging/whatsapp/access-token";
-    public string AppSecretName { get; init; } = "messaging/whatsapp/app-secret";
-    public string VerifyTokenSecretName { get; init; } = "messaging/whatsapp/verify-token";
-    public string DefaultWorkspace { get; init; } = "Front Desk";
+    public string DefaultWorkspace { get; init; } = "Unassigned";
     public WhatsAppTemplate[] Templates { get; init; } = [];
 
-    internal bool UsesMeta => Enabled && Mode.Equals("Test", StringComparison.OrdinalIgnoreCase);
-    internal string Scope => $"Test:{MessagingAccountId}:{PhoneNumberId}";
-    internal bool Allows(string number) => UsesMeta && TestParticipants.Contains(number, StringComparer.Ordinal);
+    internal string Label => string.IsNullOrWhiteSpace(DisplayName) ? PhoneNumberId : DisplayName;
+    internal string Scope => $"Meta:{MessagingAccountId}:{PhoneNumberId}";
 
-    public static StudioWhatsAppOptions Load(IConfiguration configuration, IWebHostEnvironment environment)
-    {
-        var settings = configuration.GetSection("Messaging:WhatsApp").Get<StudioWhatsAppOptions>() ?? new();
-        if (!settings.Enabled || settings.Mode.Equals("Disabled", StringComparison.OrdinalIgnoreCase)) return new();
-        if (!settings.UsesMeta || !environment.IsDevelopment() && !environment.IsEnvironment("Demo") ||
-            settings.PhoneNumberId != settings.TestPhoneNumberId || settings.MessagingAccountId != settings.TestMessagingAccountId ||
-            !IsMetaId(settings.PhoneNumberId) || !IsMetaId(settings.MessagingAccountId) ||
-            !Regex.IsMatch(settings.GraphApiVersion, @"\Av[0-9]+\.[0-9]+\z") ||
-            settings.TestParticipants.Length == 0 || settings.TestParticipants.Any(number => Normalize(number) != number) ||
-            settings.Templates.Any(t => string.IsNullOrWhiteSpace(t.Name) || string.IsNullOrWhiteSpace(t.Language) || t.BodyParameters is < 0 or > 20) ||
-            settings.Templates.DistinctBy(t => (t.Name, t.Language)).Count() != settings.Templates.Length)
-            throw new InvalidOperationException("WhatsApp must use the pinned Meta test IDs and approved participants in Development or Demo.");
-        return settings;
-    }
+    internal bool Allows(string number) =>
+        AllowedParticipants.Length == 0 || AllowedParticipants.Contains(number, StringComparer.Ordinal);
 
     internal static bool IsMetaId(string? value) => value is { Length: > 0 and <= 32 } && value.All(char.IsAsciiDigit);
 
@@ -56,6 +38,70 @@ public sealed class StudioWhatsAppOptions
         Templates.SingleOrDefault(t => t.Name == name && t.Language == language);
 }
 
-// List only templates already approved for the configured Meta test account.
+internal sealed class StudioWhatsAppSettings(IReadOnlyList<StudioWhatsAppOptions> senders,
+    string appSecretName = "messaging/whatsapp/app-secret", string verifyTokenSecretName = "messaging/whatsapp/verify-token")
+{
+    internal IReadOnlyList<StudioWhatsAppOptions> Senders { get; } = senders;
+    internal bool Enabled => Senders.Count > 0;
+    internal string AppSecretName { get; } = appSecretName;
+    internal string VerifyTokenSecretName { get; } = verifyTokenSecretName;
+    internal string[] Scopes { get; } = senders.Select(sender => sender.Scope).ToArray();
+
+    internal StudioWhatsAppOptions? ByScope(string? scope) => Senders.FirstOrDefault(sender => sender.Scope == scope);
+
+    internal StudioWhatsAppOptions? ForWebhook(string? accountId, string? phoneNumberId) =>
+        Senders.FirstOrDefault(sender => sender.MessagingAccountId == accountId && sender.PhoneNumberId == phoneNumberId);
+
+    internal static StudioWhatsAppSettings Load(IConfiguration configuration)
+    {
+        var section = configuration.GetSection("Messaging:WhatsApp");
+        if (!section.GetValue<bool>("Enabled") || string.Equals(section["Mode"], "Disabled", StringComparison.OrdinalIgnoreCase))
+            return new([]);
+
+        var legacy = section.Get<StudioWhatsAppOptions>() ?? new();
+        legacy = legacy with { AllowedParticipants = Participants(section) ?? [] };
+        var senderSections = section.GetSection("Senders").GetChildren().ToArray();
+        StudioWhatsAppOptions[] configured = senderSections.Length == 0
+            ? [legacy]
+            : senderSections.Select(sender => ReadSender(sender, legacy)).ToArray();
+        if (configured.Any(sender => !Valid(sender)) ||
+            configured.DistinctBy(sender => sender.PhoneNumberId).Count() != configured.Length)
+            throw new InvalidOperationException("Configure unique Meta phone number IDs, valid Messaging account IDs and Graph API versions, and any recipient restrictions and templates.");
+
+        string defaultId = section["DefaultPhoneNumberId"] ?? configured[0].PhoneNumberId;
+        if (!configured.Any(sender => sender.PhoneNumberId == defaultId))
+            throw new InvalidOperationException("Configure the default WhatsApp phone number ID as one of the available senders.");
+
+        return new(configured.OrderByDescending(sender => sender.PhoneNumberId == defaultId).ToArray(),
+            section["AppSecretName"] ?? "messaging/whatsapp/app-secret",
+            section["VerifyTokenSecretName"] ?? "messaging/whatsapp/verify-token");
+    }
+
+    private static StudioWhatsAppOptions ReadSender(IConfigurationSection section, StudioWhatsAppOptions defaults)
+    {
+        var sender = section.Get<StudioWhatsAppOptions>() ?? new();
+        return sender with
+        {
+            GraphApiVersion = section[nameof(sender.GraphApiVersion)] ?? defaults.GraphApiVersion,
+            AccessTokenSecretName = section[nameof(sender.AccessTokenSecretName)] ?? defaults.AccessTokenSecretName,
+            DefaultWorkspace = section[nameof(sender.DefaultWorkspace)] ?? defaults.DefaultWorkspace,
+            AllowedParticipants = Participants(section) ?? defaults.AllowedParticipants
+        };
+    }
+
+    private static string[]? Participants(IConfigurationSection section) =>
+        section.GetSection(nameof(StudioWhatsAppOptions.AllowedParticipants)).Get<string[]>() ??
+        section.GetSection("TestParticipants").Get<string[]>();
+
+    private static bool Valid(StudioWhatsAppOptions sender) =>
+        StudioWhatsAppOptions.IsMetaId(sender.PhoneNumberId) && StudioWhatsAppOptions.IsMetaId(sender.MessagingAccountId) &&
+        Regex.IsMatch(sender.GraphApiVersion, @"\Av[0-9]+\.[0-9]+\z") &&
+        !string.IsNullOrWhiteSpace(sender.AccessTokenSecretName) &&
+        sender.AllowedParticipants.All(number => StudioWhatsAppOptions.Normalize(number) == number) &&
+        sender.Templates.All(t => !string.IsNullOrWhiteSpace(t.Name) && !string.IsNullOrWhiteSpace(t.Language) && t.BodyParameters is >= 0 and <= 20) &&
+        sender.Templates.DistinctBy(t => (t.Name, t.Language)).Count() == sender.Templates.Length;
+}
+
+// List only templates already approved for the configured Meta account.
 public sealed record WhatsAppTemplate(string Name, string Language, int BodyParameters = 0);
 internal sealed class WhatsAppDispatchException(string code) : InvalidOperationException(code);

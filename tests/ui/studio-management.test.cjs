@@ -19,7 +19,7 @@ test('About contains product, support and demo tools; Staff and Roles share one 
  assert.equal(w.document.querySelector('.studio-about h2'),null);
  assert.equal(w.document.querySelectorAll('.studio-about-grid > .studio-about-card').length,2);
  assert.equal(w.document.querySelector('.st-content.st-card-scroll'),null);
- assert.equal(w.StudioAdmin.entries.map(entry=>entry.view).join(','),'opening-hours,staff-roles,catalog,taxes-discounts,workspace-management,job-templates,work-order-templates,session-plan-templates,quotation-templates,workflow-automation,intake-diagnostics,service-health,website-sync,operational-audit,about');assert.equal(w.StudioAdmin.entries.some(entry=>['studio-management','demo-data','staff-admin','roles-admin','api-site-key','booking-sessions'].includes(entry.view)),false);
+ assert.equal(w.StudioAdmin.entries.map(entry=>entry.view).join(','),'business-calendar,opening-hours,staff-roles,taxes-discounts,workspace-management,job-templates,work-order-templates,session-plan-templates,quotation-templates,workflow-automation,intake-diagnostics,service-health,website-sync,operational-audit,about');assert.equal(w.StudioAdmin.entries.some(entry=>['studio-management','demo-data','staff-admin','roles-admin','api-site-key','booking-sessions'].includes(entry.view)),false);
  for(const [view,text] of [['staff-roles','Staff directory']]){
   await w.studioNavigate(view);assert.ok(w.document.getElementById('genericView').textContent.includes(text),view);assert.equal(w.document.querySelector('[data-service-status],#studioDemoLoader'),null);assert.equal(w.location.hash.includes('studio='+view),true);
   if(view==='staff-roles')assert.match(w.document.getElementById('genericView').textContent,/Staff directory.*Roles/s);
@@ -33,7 +33,7 @@ test('Staff and Roles retains its administrator access check',async t=>{
 test('ordinary signed-in staff can open About without privileged controls or API reads',async t=>{
  const {w}=setup(t,false);await new Promise(resolve=>w.setTimeout(resolve,0));const read=w.json,calls=[];w.json=async(url,options)=>{calls.push(url);return read(url,options);};
  await w.studioNavigate('about');
- assert.match(w.document.querySelector('.studio-about').textContent,/it@thinkingmachines.ltd.*Bryan’s Photo Studios/s);
+ assert.match(w.document.querySelector('.studio-about').textContent,/it@thinkingmachines\.ltd.*Aegis\.Studio/s);
  assert.equal(w.document.querySelector('.st-page').getAttribute('aria-label'),'About');
  assert.equal(w.document.querySelector('[data-about-api-key],[data-api-key-generate],[data-service-audit],[data-service-status],#studioDemoLoader'),null);
  assert.equal(calls.some(url=>url.startsWith('/api/admin/')||url==='/api/security/roles'||url==='/api/workspace-access'),false);
@@ -81,12 +81,24 @@ test('About retains demo removal confirmation and does not mutate data on cancel
 
 
 
+test('Demo generation warns that manually created records are cleared and cancellation does not start a run',async t=>{
+ const {w}=setup(t);await new Promise(resolve=>w.setTimeout(resolve,0));await w.studioNavigate('about');
+ const panel=w.document.querySelector('#studioDemoLoader');
+ assert.match(panel.querySelector('.studio-about-demo-warning').textContent,/clears all Studio business records and stored files, including manually created records/);
+ let started=0;w.studioLoadDemoData=async()=>{started++;return{message:'Demo regenerated.'};};
+ w.studioDialogDecision=async(title,markup)=>{assert.match(markup,/including manually created records/);return null;};
+ await panel.querySelector('[data-load-demo]').onclick();assert.equal(started,0);
+ w.studioDialogDecision=async()=>({confirmation:'REMOVE STUDIO DEMO DATA'});
+ await panel.querySelector('[data-load-demo]').onclick();assert.equal(started,1);
+ assert.match(panel.querySelector('[data-demo-status]').textContent,/Demo regenerated/);
+});
+
 test('About shows deployment metadata, Jamaica dates and Demo label to signed-in staff',async t=>{
  const {w}=setup(t,false);await new Promise(resolve=>w.setTimeout(resolve,0));await w.studioNavigate('about');
  const card=w.document.querySelector('.studio-about');
  assert.match(card.textContent,/DEMO ENVIRONMENT/);assert.match(card.textContent,/Deployed versionabc123/);
  assert.match(card.textContent,/Deploy date.*Jamaica/s);
- assert.equal(card.querySelectorAll('dl dt').length,7);
+ assert.deepEqual(Array.from(card.querySelectorAll('dl dt'),field=>field.textContent),['Environment','Deployed version','Build date','Deploy date','Support','Product','Time zone','Installation']);
 });
 test('Production never shows Demo and missing timestamps are explicit',async t=>{
  const {w}=setup(t,false);await new Promise(resolve=>w.setTimeout(resolve,0));const read=w.json;

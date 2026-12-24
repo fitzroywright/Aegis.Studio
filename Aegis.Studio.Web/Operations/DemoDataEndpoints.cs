@@ -106,6 +106,7 @@ public static class DemoDataEndpoints
             report?.Invoke(new(28 + 2 * statementNumber / SeedStatements.Length, "Base records", statementNumber, SeedStatements.Length, "Creating demo workspaces, conversations and jobs."));
         }
 
+        DemoCommercialData.SeedBaseBookingPrices(connection,transaction);
         CreateDemoWorkspaces(connection, transaction, login);
         bool expanded = DemoDataExpansion.Seed(connection, transaction, login, storage, report);
         report?.Invoke(new(30, "Presentation records", 0, 0, "Linking wedding people, tasks and announcements."));

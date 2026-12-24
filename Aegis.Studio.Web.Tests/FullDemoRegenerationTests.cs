@@ -107,10 +107,9 @@ public class FullDemoRegenerationTests
             var configuration=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{{"Storage:FactoryResetExclusiveRoot","true"}}).Build();
             if(tracked)
             {
-                Sql(ctx.Connection, """
-                    insert into studio_frontdesk_requests(id,workspace_id,payload,created_by,job_id)
-                    values($1,$2,'{}','demo-seed',$3)
-                    """, Guid.NewGuid(), ctx.Workspace, ctx.Job);
+                // The existing fixture job is manually created, with no seed provenance.
+                // Reset and regenerate must clear it rather than taking a partial seed path.
+                Assert.True(DemoJobScope.ContainsNonDemoJobs(ctx.Connection));
                 // Model a deployed database whose Front Desk role predates CRM.
                 Sql(ctx.Connection, """
                     delete from studio_global_operational_role_permissions p using studio_global_operational_roles r
@@ -138,6 +137,9 @@ public class FullDemoRegenerationTests
                     while (!run.Completed && !run.Failed && DateTime.UtcNow < deadline);
                     Assert.True(run.Completed, run.Message);
                     Assert.Equal(100, run.Percent);
+                    Assert.False((bool)WorkflowStore.Scalar(ctx.Connection, null,
+                        "select exists(select 1 from studio_jobs where id=$1)", ctx.Job)!);
+                    Assert.False(File.Exists(Path.Combine(ctx.Root,"old-demo.txt")));
 
                     foreach (string login in new[] { "demo.frontdesk", "demo.production" })
                     {

@@ -15,24 +15,11 @@ window.StudioClients=(()=>{
  function select(name,label,values,value=''){return `<label>${esc(label)}<select name="${name}">${values.map(v=>{const [key,title]=Array.isArray(v)?v:[v,v];return `<option value="${esc(key)}" ${key===String(value||'')?'selected':''}>${esc(title)}</option>`;}).join('')}</select></label>`;}
  function input(name,label,value='',type='text',extra=''){return `<label>${esc(label)}<input name="${name}" type="${type}" value="${esc(value||'')}" ${extra}></label>`;}
  function table(columns,rows){return `<div class="crm-table-scroll"><table class="crm-table"><thead><tr>${columns.map(c=>`<th scope="col">${esc(c[1])}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${columns.map(c=>`<td>${c[2]?c[2](row):esc(row[c[0]]??'—')}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${columns.length}">No records available.</td></tr>`}</tbody></table></div>`;}
- async function render(options={}){
-  closeGalleryLink();const token=++revision;activeActions={};const live=()=>token===revision&&document.body.dataset.studioView==='clients';
-  conversationView.classList.add('hidden');genericView.classList.remove('hidden');genericView.innerHTML='<p role="status">Loading CRM…</p>';
-  try{
-   const caps=await json(api+'/capabilities');if(!live())return;
-   const can=key=>caps.permissions.includes(prefix+key);
-   if(!can('view')){StudioAccess.render(genericView,{title:'Clients'});return;}
-   const workspaces=await json('/api/workspaces');if(!live())return;
-   const workspaceOptions=[['','Choose workspace'],...workspaces.map(w=>[w.id,w.name])];
-   const status=(host,error)=>{const target=host.querySelector('[role=alert]');if(target)target.textContent=error.message||error;};
-   function bindJobs(host){host.querySelectorAll('[data-job]').forEach(b=>b.onclick=()=>openWorkspaceJob(b.dataset.job).catch(e=>status(genericView,e)));host.querySelectorAll('[data-enquiry]').forEach(b=>b.onclick=()=>StudioNextActions.openEnquiry(b.dataset.enquiry).catch(e=>status(genericView,e)));host.querySelectorAll('[data-client]').forEach(b=>b.onclick=()=>studioNavigate('clients',{clientId:b.dataset.client}));}
-   const jobButton=row=>row.jobId?`<button class="client-text-link" data-job="${esc(row.jobId)}">Open job</button>`:row.id?`<button class="client-text-link" data-enquiry="${esc(row.id)}">Open enquiry</button>`:'';
-   activeActions.newClient=()=>editClient(null);
-   activeActions.editClient=async clientId=>{if(!can('edit'))throw Error('You do not have permission to edit customers.');if(!clientId)throw Error('This record has no linked customer.');const client=await json(api+'/clients/'+encodeURIComponent(clientId));if(!live())throw Error('The Clients page is no longer active.');if(client.mergedIntoId)throw Error('This customer was merged. Open the current customer profile to edit it.');return editClient(client);};
-   activeActions.newBooking=async()=>{try{await openPendingBookingForm(null,options.clientId?await json(api+'/clients/'+options.clientId):null);}catch(e){status(genericView,e);}};
-   async function editClient(client){
+ async function clientEditor(client,{caps,workspaceOptions,live=()=>true,prefill={},onSaved,checkDuplicates}={}){
+    const editing=!!client;client=client||prefill;
     const metadata=client?.metadata||{};
-    const d=studioDialog(client?'Edit client':'Create client',`<form class="studio-compact-form crm-client-editor">
+    let savedId=null,duplicateApproval=null;
+    const d=studioDialog(editing?'Edit client':onSaved?'Create new client and assign':'Create client',`<form class="studio-compact-form crm-client-editor">
         <div class="studio-dialog-pair">${input('displayName','Display name',client?.displayName,'text','required autofocus maxlength="200"')}${select('clientType','Client type',caps.types,client?.clientType||'Individual')}</div>
         <div class="studio-dialog-pair">${input('email','Primary email',client?.email,'email','maxlength="320"')}${input('phone','Primary telephone',client?.phone,'tel','maxlength="80"')}</div>
         <div class="studio-dialog-pair">${select('primaryWorkspaceId','Primary workspace',workspaceOptions,client?.primaryWorkspaceId)}${select('relationshipStatus','Relationship status',caps.statuses.filter(s=>s!=='Archived'||client?.relationshipStatus==='Archived'),client?.relationshipStatus||'Active')}</div>
@@ -61,12 +48,49 @@ window.StudioClients=(()=>{
             ${input('consentReference','Evidence / reference')}
           </div><p>${(metadata.consentRecords||[]).length} existing consent decisions retained.</p></fieldset>
         </details>
-        <p role="alert"></p>${studioDialogActions('Save client')}
+        <p role="alert"></p>${studioDialogActions(onSaved?'Create and assign':'Save client')}
     </form>`,{size:'form'});
     const f=d.querySelector('form');
     f.addEventListener('invalid',event=>{const section=event.target.closest('details');if(section)section.open=true;},true);
-    f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('[type=submit]');b.disabled=true;try{const value=name=>f.elements[name].value.trim();const pairs=(text,field)=>Object.fromEntries(text.split('\n').filter(Boolean).map(line=>{const i=line.indexOf(':');if(i<1){field.closest('details').open=true;field.focus();throw Error('Use one label: value pair per line.');}return [line.slice(0,i).trim(),line.slice(i+1).trim()];}));const payload={...client,displayName:value('displayName'),clientType:value('clientType'),legalName:value('legalName')||null,firstName:value('firstName')||null,lastName:value('lastName')||null,organisationName:value('organisationName')||null,email:value('email')||null,phone:value('phone')||null,primaryWorkspaceId:value('primaryWorkspaceId')||null,accountOwner:value('accountOwner')||null,relationshipStatus:value('relationshipStatus'),clientSince:value('clientSince')||null,source:value('source')||null,tags:value('tags').split(',').map(t=>t.trim()).filter(Boolean),metadata:{...metadata,address:value('address'),alternateNames:value('alternateNames'),preferredCommunication:value('preferredCommunication'),additionalContacts:value('additionalContacts').split('\n').filter(Boolean).map(v=>{const i=v.indexOf(':');return i<0?{label:'Other',value:v}:{label:v.slice(0,i).trim(),value:v.slice(i+1).trim()};}),importantDates:pairs(value('importantDates'),f.elements.importantDates),customFields:pairs(value('customFields'),f.elements.customFields),communicationPreferences:{...metadata.communicationPreferences,...Object.fromEntries(['emailAllowed','smsAllowed','whatsappAllowed','optOut'].map(k=>[k,f.elements[k].checked]))},consentRecords:[...(metadata.consentRecords||[]),...(value('consentChannel')?[{channel:value('consentChannel'),granted:value('consentGranted')==='true',reference:value('consentReference'),recordedAt:new Date().toISOString()}]:[])]}};const saved=await send(api+'/clients'+(client?'/'+client.id:''),client?'PUT':'POST',payload);d.close();if(live())await studioNavigate('clients',{clientId:saved.id});}catch(error){status(d,error);b.disabled=false;}};
+    const status=(host,error)=>{host.querySelector('[role=alert]').textContent=error.message||error;};
+    f.addEventListener('input',()=>{if(duplicateApproval&&!savedId){duplicateApproval=null;f.querySelector('[type=submit]').textContent='Create and assign';f.querySelector('[role=alert]').textContent='';}});
+    f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('[type=submit]');b.disabled=true;try{const value=name=>f.elements[name].value.trim();const pairs=(text,field)=>Object.fromEntries(text.split('\n').filter(Boolean).map(line=>{const i=line.indexOf(':');if(i<1){field.closest('details').open=true;field.focus();throw Error('Use one label: value pair per line.');}return [line.slice(0,i).trim(),line.slice(i+1).trim()];}));const payload={...client,displayName:value('displayName'),clientType:value('clientType'),legalName:value('legalName')||null,firstName:value('firstName')||null,lastName:value('lastName')||null,organisationName:value('organisationName')||null,email:value('email')||null,phone:value('phone')||null,primaryWorkspaceId:value('primaryWorkspaceId')||null,accountOwner:value('accountOwner')||null,relationshipStatus:value('relationshipStatus'),clientSince:value('clientSince')||null,source:value('source')||null,tags:value('tags').split(',').map(t=>t.trim()).filter(Boolean),metadata:{...metadata,address:value('address'),alternateNames:value('alternateNames'),preferredCommunication:value('preferredCommunication'),additionalContacts:value('additionalContacts').split('\n').filter(Boolean).map(v=>{const i=v.indexOf(':');return i<0?{label:'Other',value:v}:{label:v.slice(0,i).trim(),value:v.slice(i+1).trim()};}),importantDates:pairs(value('importantDates'),f.elements.importantDates),customFields:pairs(value('customFields'),f.elements.customFields),communicationPreferences:{...metadata.communicationPreferences,...Object.fromEntries(['emailAllowed','smsAllowed','whatsappAllowed','optOut'].map(k=>[k,f.elements[k].checked]))},consentRecords:[...(metadata.consentRecords||[]),...(value('consentChannel')?[{channel:value('consentChannel'),granted:value('consentGranted')==='true',reference:value('consentReference'),recordedAt:new Date().toISOString()}]:[])]}};if(!savedId){const duplicateKey=JSON.stringify([payload.displayName,payload.email,payload.phone]);if(checkDuplicates&&duplicateApproval!==duplicateKey){const matches=await checkDuplicates(payload);if(matches.length){duplicateApproval=duplicateKey;b.textContent='Create separate client and assign';status(d,Error('Possible existing clients: '+matches.map(c=>c.displayName||c.name).join(', ')+'. Cancel to select an existing client, or confirm that this is a separate client.'));b.disabled=false;return;}}const saved=await send(api+'/clients'+(editing?'/'+client.id:''),editing?'PUT':'POST',payload);savedId=saved.id;}if(onSaved){await onSaved(savedId);d.close();}else{d.close();if(live())await studioNavigate('clients',{clientId:savedId});}}catch(error){if(savedId&&onSaved){for(const field of f.querySelectorAll('input,select,textarea'))field.disabled=true;b.textContent='Retry client association';status(d,Error('Client was created. Association could not be completed: '+error.message+' Retry to link the saved client without creating another.'));}else status(d,error);b.disabled=false;}};
+    return d;
    }
+ async function createForEnquiry(prefill,caps,onSaved,candidates=[]){
+    if(!caps.permissions.includes(prefix+'create')||!caps.permissions.includes(prefix+'view'))throw Error('You do not have permission to create clients.');
+    const workspaces=await json('/api/workspaces');
+    const workspaceOptions=[['','Choose workspace'],...workspaces.map(w=>[w.id,w.name])];
+    const normalize=value=>String(value||'').trim().toLowerCase();
+    const telephone=value=>String(value||'').replace(/\D/g,'');
+    const checkDuplicates=async payload=>{
+        const terms=[...new Set([payload.email,payload.phone,payload.displayName].filter(Boolean))];
+        const pages=await Promise.all(terms.map(term=>json(api+'/clients?'+new URLSearchParams({search:term,page:'1',pageSize:'200'}))));
+        const matches=new Map();
+        for(const item of pages.flatMap(page=>page.items)){
+            if((payload.email&&normalize(item.email)===normalize(payload.email))||(payload.phone&&telephone(payload.phone)&&telephone(item.phone)===telephone(payload.phone))||normalize(item.displayName)===normalize(payload.displayName))matches.set(item.id,item);
+        }
+        if(payload.email&&normalize(payload.email)===normalize(prefill.email))for(const item of candidates)matches.set(item.id,item);
+        return [...matches.values()];
+    };
+    return clientEditor(null,{caps,workspaceOptions,prefill,onSaved,checkDuplicates});
+ }
+ async function render(options={}){
+  closeGalleryLink();const token=++revision;activeActions={};const live=()=>token===revision&&document.body.dataset.studioView==='clients';
+  conversationView.classList.add('hidden');genericView.classList.remove('hidden');genericView.innerHTML='<p role="status">Loading CRM…</p>';
+  try{
+   const caps=await json(api+'/capabilities');if(!live())return;
+   const can=key=>caps.permissions.includes(prefix+key);
+   if(!can('view')){StudioAccess.render(genericView,{title:'Clients'});return;}
+   const workspaces=await json('/api/workspaces');if(!live())return;
+   const workspaceOptions=[['','Choose workspace'],...workspaces.map(w=>[w.id,w.name])];
+   const status=(host,error)=>{const target=host.querySelector('[role=alert]');if(target)target.textContent=error.message||error;};
+   function bindJobs(host){host.querySelectorAll('[data-job]').forEach(b=>b.onclick=()=>openWorkspaceJob(b.dataset.job).catch(e=>status(genericView,e)));host.querySelectorAll('[data-enquiry]').forEach(b=>b.onclick=()=>StudioNextActions.openEnquiry(b.dataset.enquiry).catch(e=>status(genericView,e)));host.querySelectorAll('[data-client]').forEach(b=>b.onclick=()=>studioNavigate('clients',{clientId:b.dataset.client}));}
+   const jobButton=row=>row.jobId?`<button class="client-text-link" data-job="${esc(row.jobId)}">Open job</button>`:row.id?`<button class="client-text-link" data-enquiry="${esc(row.id)}">Open enquiry</button>`:'';
+   activeActions.newClient=()=>editClient(null);
+   activeActions.editClient=async clientId=>{if(!can('edit'))throw Error('You do not have permission to edit customers.');if(!clientId)throw Error('This record has no linked customer.');const client=await json(api+'/clients/'+encodeURIComponent(clientId));if(!live())throw Error('The Clients page is no longer active.');if(client.mergedIntoId)throw Error('This customer was merged. Open the current customer profile to edit it.');return editClient(client);};
+   activeActions.newBooking=async()=>{try{await openPendingBookingForm(null,options.clientId?await json(api+'/clients/'+options.clientId):null);}catch(e){status(genericView,e);}};
+   const editClient=client=>clientEditor(client,{caps,workspaceOptions,live});
    let directoryRevision=0, previewRevision=0;
    const shortDate=v=>v?new Date(v).toLocaleDateString():'—';
    const overdue=v=>v&&Date.parse(v)<Date.now();
@@ -339,5 +363,5 @@ window.StudioClients=(()=>{
         const doc=popup.document;doc.title=name+' — Client statement';
         const style=doc.createElement('style');style.textContent='body{font:12px Arial,sans-serif;color:#142d46;padding:24px}table{width:100%;border-collapse:collapse;margin:12px 0 24px}th,td{padding:7px;border-bottom:1px solid #ccc;text-align:left}small{display:block}button{display:none}p{line-height:1.5}.client-statement-heading{margin-bottom:12px}.client-finance-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.client-finance-card{border:1px solid #ccc;padding:12px;break-inside:avoid}.client-finance-card h5{margin:0 0 8px;font-size:13px}.client-finance-label{display:block;margin-top:10px}.client-finance-amount{display:block;font-size:20px;margin:6px 0}.client-finance-card dl{font-size:11px}.client-statement-section{margin-top:20px}.client-statement-section>header{display:flex;align-items:center;justify-content:space-between}';doc.head.append(style);doc.body.append(source.cloneNode(true));popup.focus();popup.print();
     }
- return {render,newClient(){return activeActions.newClient?.();},editClient(clientId){if(!activeActions.editClient)throw Error('The customer editor is not available.');return activeActions.editClient(clientId);},newBooking(){return activeActions.newBooking?.();},invalidate(){++revision;activeActions={};closeGalleryLink();}};
+ return {render,createForEnquiry,newClient(){return activeActions.newClient?.();},editClient(clientId){if(!activeActions.editClient)throw Error('The customer editor is not available.');return activeActions.editClient(clientId);},newBooking(){return activeActions.newBooking?.();},invalidate(){++revision;activeActions={};closeGalleryLink();}};
 })();

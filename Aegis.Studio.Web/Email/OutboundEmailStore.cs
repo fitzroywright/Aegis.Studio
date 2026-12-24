@@ -1,3 +1,4 @@
+using Aegis.Studio.Web.Configuration;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
@@ -8,11 +9,13 @@ public sealed class OutboundEmailStore
 {
     private readonly StudioDatabase database;
     private readonly WorkspaceStore workspaces;
+    private readonly string customerName;
 
-    public OutboundEmailStore(StudioDatabase database, WorkspaceStore workspaces)
+    public OutboundEmailStore(StudioDatabase database, WorkspaceStore workspaces, IConfiguration? configuration = null)
     {
         this.database = database;
         this.workspaces = workspaces;
+        customerName = InstallationBranding.CustomerName(configuration);
     }
 
     public OutboundEmail Queue(
@@ -44,7 +47,7 @@ public sealed class OutboundEmailStore
     {
         if (ExistsAcknowledgement(conversation.Id)) return null;
         string jobReference = GetEmailReference(conversation.Id);
-        string body = $"Hello {conversation.ContactName},\n\nWe received your message and it is saved for Front Desk review. Our team will contact you with next steps. Receipt does not confirm availability, payment or booking.\n\nReference: {jobReference}\nPlease keep this reference in the subject when starting a separate email about the same request.\n\nBryan's Studio";
+        string body = $"Hello {conversation.ContactName},\n\nWe received your message and it is saved for Front Desk review. Our team will contact you with next steps. Receipt does not confirm availability, payment or booking.\n\nReference: {jobReference}\nPlease keep this reference in the subject when starting a separate email about the same request.\n\n{customerName}";
         string subject = $"[{jobReference}] We received your message - {conversation.Subject}";
         return QueueMessage(conversation, body, subject, "Acknowledgement");
     }

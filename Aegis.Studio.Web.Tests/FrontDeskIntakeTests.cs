@@ -121,6 +121,32 @@ public sealed class FrontDeskIntakeTests
     }
 
     [StudioPostgresFact]
+    public async Task WhatsAppIntakeFilterFindsMessagesWithTheOriginalChannel()
+    {
+        await using var fixture = await FrontDeskBookingRequestTests.DatabaseFixture.Create();
+        Guid whatsapp = Guid.NewGuid();
+        using (var connection = fixture.Database.OpenConnection())
+        using (var command = new NpgsqlCommand("""
+            insert into studio_conversations(id, workspace_id, channel, is_closed, created_at_utc)
+            values ($1, $2, 'WhatsApp', false, '2026-11-02T15:00:00Z'),
+                   ($3, $2, 'Email', false, '2026-11-02T15:00:00Z')
+            """, connection))
+        {
+            command.Parameters.AddWithValue(whatsapp);
+            command.Parameters.AddWithValue(fixture.Workspace);
+            command.Parameters.AddWithValue(Guid.NewGuid());
+            command.ExecuteNonQuery();
+        }
+
+        Assert.Contains("WhatsApp", FrontDeskIntakeStore.SelectableSources);
+        var store = new FrontDeskIntakeStore(fixture.Database);
+        var result = Assert.Single(store.List("any", null, null, "WhatsApp", TimeZoneInfo.Utc, DateTimeOffset.UtcNow));
+        Assert.Equal(whatsapp, result.ConversationId);
+        Assert.Equal("WhatsApp", result.Source);
+        Assert.Equal("WhatsApp", FrontDeskIntakeStore.Source("WhatsApp", "{\"conversationId\":\"linked-enquiry\"}"));
+    }
+
+    [StudioPostgresFact]
     public async Task EmailUsesOriginalIncomingTimestampAndUnknownHistoryStaysUnknown()
     {
         await using var fixture=await FrontDeskBookingRequestTests.DatabaseFixture.Create();

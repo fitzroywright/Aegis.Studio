@@ -5,6 +5,7 @@ using Aegis.Studio.Domain.Bookings;
 using Aegis.Studio.Domain.Pricing;
 using System.Security.Claims;
 using System.Text.Json;
+using Aegis.Studio.Web.Configuration;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Npgsql;
@@ -16,7 +17,10 @@ using Aegis.Studio.Web.Crm;
 namespace Aegis.Studio.Web.FrontDesk;
 
 public sealed record BookingPriceSnapshot(string SessionTypeId,string SessionType,long CatalogRevision,long PriceMinor,long DepositMinor,string Currency,IReadOnlyDictionary<string,int> ResourceRequirements,int SetupBufferMinutes=0,int CleanupBufferMinutes=0,Aegis.Studio.Web.Bookings.PublicBookingTax? Tax=null);
-public sealed record PendingBookingRequest(Guid WorkspaceId,string ClientName,string ClientEmail,string Title,DateOnly EventDate,decimal RequiredDeposit,string Currency,string? Notes,Guid? ConversationId=null,Guid? ClientId=null,string? ExternalBookingId=null,DateTimeOffset? StartsAtUtc=null,DateTimeOffset? EndsAtUtc=null,string? Location=null,string? ClientPhone=null,string? Destination=null,string BookingSource="FrontDesk",Guid? JobTemplateId=null,Guid[]? SelectedServiceIds=null,BookingPriceSnapshot? PriceSnapshot=null,string? Source=null,Guid? QuotationId=null,string? QuotationReference=null,PriceSnapshot? AgreedPricing=null,QuotationLine[]? AgreedLines=null,Guid[]? ProposedResourceIds=null);
+public sealed record PendingBookingRequest(Guid WorkspaceId,string ClientName,string ClientEmail,string Title,DateOnly EventDate,decimal RequiredDeposit,string Currency,string? Notes,Guid? ConversationId=null,Guid? ClientId=null,string? ExternalBookingId=null,DateTimeOffset? StartsAtUtc=null,DateTimeOffset? EndsAtUtc=null,string? Location=null,string? ClientPhone=null,string? Destination=null,string BookingSource="FrontDesk",Guid? JobTemplateId=null,Guid[]? SelectedServiceIds=null,BookingPriceSnapshot? PriceSnapshot=null,string? Source=null,Guid? QuotationId=null,string? QuotationReference=null,PriceSnapshot? AgreedPricing=null,QuotationLine[]? AgreedLines=null,Guid[]? ProposedResourceIds=null)
+{
+    public BookingPriceReview? StaffPricing { get; init; }
+}
 public sealed record VerifiedDepositRequest(decimal Amount,string Currency,string Provider,string Reference,DateOnly? DepositDate=null,string? Notes=null,string? Purpose=null, decimal? CashReceived=null);
 public sealed record BookingPaymentBatch(IReadOnlyList<VerifiedDepositRequest> Payments,string? TerminalId=null,Guid? SessionId=null,Guid? OperationId=null);
 public sealed record FrontDeskRequest(Guid Id,PendingBookingRequest Request,string Status,Guid? JobId,decimal RecordedDeposit,DateTimeOffset CreatedAtUtc,string? IntakeReference=null);
@@ -165,7 +169,32 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
             if (currentWorkspace != request.WorkspaceId)
                 Execute(connection,tx,"update studio_conversations set workspace_id=$2 where id=$1",request.ConversationId.Value,request.WorkspaceId);
         }
-        var (id, _) = InsertPending(connection, tx, request, user);
+        bool reviewedStaffPrice = request.StaffPricing is not null;
+        if (request.StaffPricing is { } review)
+        {
+            if (staffScope is null) throw new UnauthorizedAccessException();
+            var priced = FrontDeskBookingPricing.Calculate(connection, tx, request.WorkspaceId,
+                request.RequiredDeposit, review.Items);
+            if (priced.Version != review.Version)
+                throw new ArgumentException("Booking pricing changed. Review the current total before saving.");
+            request = request with
+            {
+                StaffPricing = null,
+                SelectedServiceIds = priced.Lines.Select(line => line.CatalogItemId!.Value).ToArray(),
+                AgreedLines = priced.Lines,
+                AgreedPricing = priced.Pricing
+            };
+        }
+        else if (staffScope is not null && request.SelectedServiceIds is { Length: > 0 })
+        {
+            throw new ArgumentException("Review the price for the selected services and products before saving.");
+        }
+        var (id, job) = InsertPending(connection, tx, request, user);
+        if (reviewedStaffPrice && request.AgreedPricing is { } pricing)
+            Execute(connection,tx,"""
+                insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc)
+                values($1,$2,'Charge',$3,'Agreed Front Desk booking price',$4,now())
+                """,id,job,pricing.Total,user);
         tx.Commit();return GetAll().Single(x=>x.Id==id);
     }
     public bool HasPendingConversation(Guid conversationId)
@@ -201,7 +230,8 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
         if(request.RequiredDeposit<=0)throw new ArgumentException("No deposit is required for this booking.");
         string recipient=channel=="Email"?request.ClientEmail:DepositDeliveryRules.Mobile(phone);
         Guid message=Guid.NewGuid();
-        string body=$"Hello {request.ClientName},\n\nPlease arrange the outstanding deposit of {request.Currency} {outstanding:0.00} for {request.Title}. Contact Bryan's to arrange payment and provide your receipt/reference.\n\nBooking reference: {id:D}\nThis is a deposit request, not confirmation of payment or booking.\n\nBryan's";
+        string customerName = InstallationBranding.CustomerName(configuration);
+        string body=$"Hello {request.ClientName},\n\nPlease arrange the outstanding deposit of {request.Currency} {outstanding:0.00} for {request.Title}. Contact {customerName} to arrange payment and provide your receipt/reference.\n\nBooking reference: {id:D}\nThis is a deposit request, not confirmation of payment or booking.\n\n{customerName}";
         var metadata=new Dictionary<string,string>();
         if(channel=="WhatsApp"&&!string.IsNullOrWhiteSpace(configuration?["Messaging:WhatsApp:DepositTemplateName"]))
         {
@@ -452,7 +482,11 @@ public sealed class FrontDeskBookingRequestStore(StudioDatabase database)
                     using var check=CommercialTemplateStore.Command(c,tx,"select exists(select 1 from studio_pos_catalog where id=$1 and is_active)",service);
                     if(!(bool)check.ExecuteScalar()!)throw new ArgumentException("Choose an active catalog service.");
                     CommercialTemplateStore.Execute(c,tx,"insert into studio_job_catalog_agreements(id,job_id,catalog_item_id,quantity) select $1,$2,$3,1 where not exists(select 1 from studio_job_catalog_agreements where job_id=$2 and catalog_item_id=$3)",Guid.NewGuid(),job,service);
-                    CommercialTemplateStore.Execute(c,tx,"update studio_job_catalog_agreements set workflow_selected=true where job_id=$1 and catalog_item_id=$2",job,service);
+                    int? quantity = r.AgreedLines?.FirstOrDefault(line => line.CatalogItemId == service)?.Quantity;
+                    CommercialTemplateStore.Execute(c,tx,"""
+                        update studio_job_catalog_agreements set workflow_selected=true,
+                            quantity=coalesce($3::integer,quantity) where job_id=$1 and catalog_item_id=$2
+                        """,job,service,(object?)quantity??DBNull.Value);
                 }
             }
         }
@@ -489,7 +523,7 @@ public static class FrontDeskBookingRequestEndpoints
                 .Where(request => workspaces.Contains(request.Request.WorkspaceId)).ToArray());
         });
         group.MapGet("/intake-options",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration)=>
-            Allowed(user,db)?Results.Ok(new{sources=BookingSources.Selectable,timeZone=configuration["Studio:TimeZoneId"]??"America/Jamaica"}):Results.Forbid());
+            Allowed(user,db)?Results.Ok(new{sources=FrontDeskIntakeStore.SelectableSources,timeZone=configuration["Studio:TimeZoneId"]??"America/Jamaica"}):Results.Forbid());
         group.MapGet("/intake",(ClaimsPrincipal user,StudioDatabase db,IConfiguration configuration,StudioSystemMessages messages,string? received,DateOnly? from,DateOnly? to,string? source)=>
         {
             if(!Allowed(user,db))return Results.Forbid();
@@ -668,6 +702,17 @@ public static class FrontDeskBookingRequestEndpoints
                 catch(UnauthorizedAccessException) { return Results.Forbid(); }
                 new FrontDeskIntakeStore(db).DismissSystemMessage(id,Name(user));
                 return Results.NoContent();
+            });
+        });
+        group.MapPost("/booking-requests/price-preview",(BookingPricePreview request,ClaimsPrincipal user,StudioDatabase db)=>
+        {
+            if (!Allowed(user,db)) return Results.Forbid();
+            return RegisterEndpoints.Run(() =>
+            {
+                new CrmAccess(db,user).Workspace(request.WorkspaceId);
+                using var connection = db.OpenConnection();
+                return Results.Ok(FrontDeskBookingPricing.Calculate(connection, null, request.WorkspaceId,
+                    request.RequiredDeposit, request.Items));
             });
         });
         group.MapPost("/booking-requests",(PendingBookingRequest request,ClaimsPrincipal user,StudioDatabase db,ILogger<FrontDeskBookingRequestStore> logger,HttpContext context)=>

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Versioning;
+using Aegis.Studio.Web.Workflow;
 using Npgsql;
 
 namespace Aegis.Studio.Web.Media;
@@ -71,12 +72,28 @@ public sealed class MediaProductionStore(StudioDatabase database, StudioVersionS
         page ??= new();
         page.Validate();
         using var c=database.OpenConnection();
+        string? manifest = null;
+        if(page.Submitted)
+        {
+            manifest = "[]";
+            if(Scalar(c,null,"select status from studio_jobs where id=$1",job) as string == "Awaiting Approval")
+            {
+                try { manifest = WorkflowStore.ReadCurrentPendingSubmission(c, null, job, "Finished"); }
+                catch (ArgumentException) { /* The workflow action area supplies the review blocker. */ }
+            }
+        }
         using var cmd=new NpgsqlCommand("""
-            with matching as (select a.* from studio_media_assets a
+            with submitted as (
+              select item."assetId" as asset_id, item."versionId" as version_id, item.sha256
+              from jsonb_to_recordset($9::jsonb) as item("assetId" uuid,"versionId" uuid,sha256 text)
+            ), matching as (select a.*,s.version_id as submitted_version from studio_media_assets a
+              left join submitted s on s.asset_id=a.id
               left join studio_job_asset_collections col on col.job_id=a.job_id and col.asset_key=a.asset_key
               where a.job_id=$1 and a.deleted_at_utc is null and ($2::text is null or coalesce(col.collection_name,'Unclassified')=$2)
               and ($3::uuid is null or exists(select 1 from studio_media_asset_subjects x where x.asset_id=a.id and x.subject_id=$3))
-              and ($4::text is null or a.production_status=$4) and ($8::uuid is null or a.id=$8)),
+              and ($4::text is null or a.production_status=$4) and ($8::uuid is null or a.id=$8)
+              and ($9::jsonb is null or exists(select 1 from studio_asset_versions sv
+                  where sv.id=s.version_id and sv.job_id=a.job_id and sv.asset_key=a.asset_key and sv.sha256=s.sha256))),
             page as (select * from matching where ($5::uuid is null or id>$5) order by id limit $6)
             select jsonb_build_object(
             'totalAssets',(select count(*) from matching),
@@ -85,7 +102,7 @@ public sealed class MediaProductionStore(StudioDatabase database, StudioVersionS
             'collectionCounts',coalesce((select jsonb_object_agg(collection_name,asset_count) from
               (select coalesce(col.collection_name,'Unclassified') as collection_name,count(*) as asset_count from studio_media_assets a
                left join studio_job_asset_collections col on col.job_id=a.job_id and col.asset_key=a.asset_key
-               where a.job_id=$1 group by coalesce(col.collection_name,'Unclassified')) q),'{}'::jsonb),
+               where a.job_id=$1 and ($9::jsonb is null or a.id in (select asset_id from submitted)) group by coalesce(col.collection_name,'Unclassified')) q),'{}'::jsonb),
             'hasMore',exists(select 1 from matching where id>(select max(id::text)::uuid from page)),
             'gallery',(select to_jsonb(g) from studio_media_galleries g where id=$1),
             'collections',coalesce((select jsonb_agg(name order by name) from studio_media_collections where job_id=$1),'[]'::jsonb),
@@ -93,14 +110,14 @@ public sealed class MediaProductionStore(StudioDatabase database, StudioVersionS
               'approvedVersionId',a.approved_version_id,'approvedVersionNumber',(select version_number from studio_asset_versions where id=a.approved_version_id),'approvedFileName',(select file_name from studio_asset_versions where id=a.approved_version_id),'previewStatus',coalesce(d.status,'Pending'),'versionId',v.id,'fileName',v.file_name,'contentType',v.content_type,'sizeBytes',v.size_bytes,'version',v.version_number,'uploadedAtUtc',v.created_at_utc,'uploadedBy',v.created_by,'photographer',(select assigned_to from studio_jobs where id=$1),'shootDate',(select event_date from studio_jobs where id=$1),
               'originalFileName',(select file_name from studio_asset_versions where job_id=$1 and asset_key=a.asset_key order by version_number limit 1),
               'collection',coalesce(col.collection_name,''),'subjects',coalesce((select jsonb_agg(subject_id) from studio_media_asset_subjects where asset_id=a.id),'[]'::jsonb)) order by a.id)
-              from page a join lateral(select * from studio_asset_versions where job_id=a.job_id and asset_key=a.asset_key order by version_number desc limit 1)v on true
+              from page a join lateral(select * from studio_asset_versions where job_id=a.job_id and asset_key=a.asset_key and ($9::jsonb is null or id=a.submitted_version) order by version_number desc limit 1)v on true
               left join studio_media_derivatives d on d.version_id=v.id
               left join studio_job_asset_collections col on col.job_id=a.job_id and col.asset_key=a.asset_key),'[]'::jsonb),
             'subjects',coalesce((select jsonb_agg(jsonb_build_object('id',s.id,'name',s.name,'reference',s.reference,'notes',s.notes,'collection',s.collection_name,'scheduledAtUtc',s.scheduled_at_utc,'scheduleLocation',s.schedule_location,'contactName',s.contact_name,'contactEmail',s.contact_email,'contactPhone',s.contact_phone,'photoNotes',s.photo_notes,'isSystem',s.is_system,'status',coalesce((select p.status from studio_workday_roster_progress p where p.id=s.id),case when s.production_status='Not Photographed' and exists(select 1 from studio_media_asset_subjects where subject_id=s.id) then 'Photographed' else s.production_status end),'attributes',s.attributes,
               'imageCount',(select count(*) from studio_media_asset_subjects where subject_id=s.id))) from (select * from studio_job_subjects where job_id=$1 and ($7::text is null or name ilike '%'||$7||'%' or reference ilike '%'||$7||'%') order by is_system desc,name,id limit 500) s),'[]'::jsonb),
             'unmatched',coalesce((select jsonb_agg(jsonb_build_object('id',u.id,'fileName',v.file_name,'versionId',v.id,'reason',u.reason)) from studio_media_unmatched u join studio_asset_versions v on v.id=u.version_id where u.job_id=$1 and u.resolved_asset_id is null),'[]'::jsonb))::text
             """,c);
-        foreach(var value in new object?[]{job,page.Collection,page.SubjectId,page.Status,page.After,page.Limit,page.SubjectSearch,page.AssetId})cmd.Parameters.AddWithValue(value??DBNull.Value);
+        foreach(var value in new object?[]{job,page.Collection,page.SubjectId,page.Status,page.After,page.Limit,page.SubjectSearch,page.AssetId,manifest})cmd.Parameters.AddWithValue(value??DBNull.Value);
         return JsonSerializer.Deserialize<JsonElement>((string)cmd.ExecuteScalar()!);
     }
     public void SoftDeleteAsset(Guid job,Guid id,string user,bool restore=false)
@@ -367,7 +384,7 @@ public sealed class MediaProductionStore(StudioDatabase database, StudioVersionS
     private static string AssetKey(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,Guid asset)=>Scalar(c,tx,"select asset_key from studio_media_assets where id=$1 and job_id=$2",asset,job) as string??throw new ArgumentException("Image is missing or belongs to another job.");
     internal static void Audit(NpgsqlConnection c,NpgsqlTransaction tx,Guid job,string action,string user,string detail)=>Execute(c,tx,"insert into studio_operational_audit(id,job_id,action,user_name,detail,created_at_utc) values($1,$2,$3,$4,$5,now())",Guid.NewGuid(),job,action,user,detail);
     internal static int Execute(NpgsqlConnection c,NpgsqlTransaction tx,string sql,params object[] args){using var cmd=new NpgsqlCommand(sql,c,tx);foreach(var value in args)cmd.Parameters.AddWithValue(value);return cmd.ExecuteNonQuery();}
-    internal static object? Scalar(NpgsqlConnection c,NpgsqlTransaction tx,string sql,params object[] args){using var cmd=new NpgsqlCommand(sql,c,tx);foreach(var value in args)cmd.Parameters.AddWithValue(value);return cmd.ExecuteScalar();}
+    internal static object? Scalar(NpgsqlConnection c,NpgsqlTransaction? tx,string sql,params object[] args){using var cmd=new NpgsqlCommand(sql,c,tx);foreach(var value in args)cmd.Parameters.AddWithValue(value);return cmd.ExecuteScalar();}
 }
 public sealed record MediaAssetUpdate(string Status,string? Collection,Guid[]? Subjects,string? AssignedTo,DateTimeOffset? CaptureAtUtc=null,string[]? Tags=null);
 public sealed record RosterImport(string Csv,string NameColumn,string IdColumn);
@@ -376,7 +393,7 @@ public sealed record MediaExportRequest(Guid[] Assets);
 public sealed record MatchUploadRequest(Guid AssetId);
 
 
-public sealed record MediaPageQuery(string? Collection=null,Guid? SubjectId=null,string? Status=null,Guid? After=null,int Limit=100,string? SubjectSearch=null,Guid? AssetId=null)
+public sealed record MediaPageQuery(string? Collection=null,Guid? SubjectId=null,string? Status=null,Guid? After=null,int Limit=100,string? SubjectSearch=null,Guid? AssetId=null,bool Submitted=false)
 {
     public void Validate()
     {

@@ -33,9 +33,7 @@
  function bind(host,row,options={}){
   const fail=error=>{const node=host.querySelector('[data-next-error]');if(node)node.textContent=error.message||String(error);};
   host.querySelector('[data-next-activate]')?.addEventListener('click',event=>{event.stopPropagation();
-   if(row.action.route==='finished-work'&&options.inlineFinished){
-    if(!options.inlineFinished.hasChildNodes())
-     root.StudioJobDetails.mountFinishedWork(options.inlineFinished,{id:row.jobId},()=>options.inlineFinished.isConnected);
+   if(row.action.route==='finished-work'&&options.inlineFinished&&!options.inlineFinished.hidden){
     options.inlineFinished.querySelector('button')?.focus();
     return;
    }
@@ -57,7 +55,7 @@
    const conversation=await json('/api/conversations/'+row.conversationId),dialog=studioDialog('Client association','<div data-association-host></div>');
    await StudioInquiryAssociation.mount(dialog.querySelector('[data-association-host]'),row.conversationId,conversation,async()=>{dialog.close();changed();});return dialog;
   }
-  if(a.route==='reply')return openEnquiry(row.entityId,{focusReply:true});
+  if(a.route==='requirements')return chooseEnquiryProgress(row);
   if(a.route==='quotes'){
    if(!row.clientId)throw Error('Assign a client before preparing a quotation.');
    const dialog=await showClientQuotes(row.clientId);dialog?.addEventListener('close',()=>changed(),{once:true});return dialog;
@@ -73,6 +71,30 @@
   if(a.route==='task')return StudioJobGraph.launchTask(row.jobId,a.taskId,trigger);
   const dialog=await StudioWorkflow.open(row.jobId,a.selector||null);
   dialog?.addEventListener('close',()=>changed(),{once:true});return dialog;
+ }
+ async function chooseEnquiryProgress(row){
+  if(!row.canManage)throw Error('You do not have permission to progress this enquiry.');
+  if(!row.clientId)throw Error('Assign a client before progressing this enquiry.');
+  const dialog=studioDialog('Confirm requirements',`<p>Confirm the customer’s requirements, then choose how to proceed.</p>
+   <div class="studio-dialog-tools"><button type="button" class="action" data-next-quotation>Prepare Quotation</button>
+    <button type="button" class="primary" data-next-booking>Prepare Booking</button></div>
+   <p role="alert"></p>`,{size:'small'});
+  const buttons=[...dialog.querySelectorAll('[data-next-quotation],[data-next-booking]')];
+  const proceed=async (booking)=>{
+   buttons.forEach(button=>button.disabled=true);
+   try{
+    const current=await get('enquiry',row.entityId);
+    if(!current||current.action.key!==row.action.key||!current.clientId)throw Error('This enquiry has changed. Reopen it to see its current action.');
+    if(!current.canManage)throw Error('You do not have permission to progress this enquiry.');
+    if(document.body.dataset.studioView!=='frontdesk')await root.studioNavigate('frontdesk');
+    if(booking)await openEnquiryBooking(current.conversationId,current.clientId);
+    else await showClientQuotes(current.clientId);
+    dialog.close();changed();
+   }catch(error){dialog.querySelector('[role=alert]').textContent=error.message||String(error);buttons.forEach(button=>button.disabled=false);}
+  };
+  dialog.querySelector('[data-next-quotation]').onclick=()=>proceed(false);
+  dialog.querySelector('[data-next-booking]').onclick=()=>proceed(true);
+  return dialog;
  }
  async function edit(row){
   const people=await json('/api/studio-employees?assignable=true&limit=100');
@@ -97,11 +119,15 @@
   dialog.classList.add('studio-enquiry-dialog');
   const host=dialog.querySelector('.studio-enquiry');
   try{
-   const [conversation,row,identities]=await Promise.all([json('/api/conversations/'+id),get('enquiry',id),json('/api/conversations/'+id+'/sending-identities')]);
+   const [conversation,identities]=await Promise.all([json('/api/conversations/'+id),json('/api/conversations/'+id+'/sending-identities')]);
    if(!dialog.isConnected)return dialog;
    if(conversation.jobId){host.innerHTML='<p>This enquiry is now linked to a job.</p><button type="button" class="action studio-enquiry-button" data-linked-job>Open job →</button>';host.querySelector('button').onclick=()=>{dialog.close();root.studioNavigate('workspaces',{jobId:conversation.jobId});};return dialog;}
-   const messages=conversation.messages||[],canReply=Boolean(row?.canManage);
-   const senders=(identities.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
+   const messages=conversation.messages||[],canReply=identities.canReply===true;
+   const whatsapp=conversation.channel==='WhatsApp'
+    ?await json('/api/conversations/'+id+'/whatsapp')
+    :null;
+   if(!dialog.isConnected)return dialog;
+   const senders=whatsapp?[]:(identities.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
    const defaultSender=senders.find(identity=>identity.type===identities.defaultIdentity)
     ||senders.find(identity=>identity.isDefault)||senders[0];
    const workspaceSender=senders.find(identity=>identity.type==='Workspace');
@@ -112,7 +138,7 @@
    host.innerHTML=`
     <${contentTag} class="studio-enquiry-content${canReply?' studio-enquiry-reply':''}"${canReply?' aria-label="Message composer"':''}>
     <header class="studio-enquiry-recipient">
-     <h3>${esc(conversation.subject)}</h3>
+     <h3>${esc(whatsapp?StudioWhatsAppReply.subject(conversation.subject):conversation.subject)}</h3>
      <p>${esc(contact||'Contact not supplied')}</p>
     </header>
     <section class="studio-enquiry-thread" aria-label="Messages and reply">
@@ -131,14 +157,15 @@
      </details>
      ${canReply?`<div class="studio-compact-form studio-enquiry-composer">
       <h3>Reply</h3>
-      <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="10000" placeholder="Write your reply…"></textarea></label>
+      <label><span class="sr-only">Reply message</span><textarea name="body" rows="3" required maxlength="${whatsapp?4096:10000}" placeholder="Write your reply…"></textarea></label>
+      ${whatsapp?StudioWhatsAppReply.fields(whatsapp,{showTemplatesWhileOpen:false}):''}
       <p role="alert"></p>
      </div>`:'<p class="studio-enquiry-readonly">You do not have permission to reply to this enquiry.</p>'}
     </section>
     <footer class="studio-enquiry-footer">
      <div class="studio-enquiry-workflow-actions" role="group" aria-label="Enquiry actions"></div>
      ${canReply?`<div class="studio-enquiry-reply-actions">
-        ${row.canAttach?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
+        ${!whatsapp&&identities.canAttach===true?`<div class="studio-enquiry-attachments"><label class="studio-enquiry-attach studio-enquiry-button"><input class="sr-only" name="files" type="file" multiple>Attach files</label><small data-reply-files aria-live="polite"></small></div>`:''}
         <div class="studio-enquiry-send" role="group" aria-label="Send message">
          <button type="submit" class="primary studio-enquiry-button"${defaultSender?` title="${esc(defaultSender.label)}"`:''}>Send</button>
          <details class="studio-enquiry-send-options">
@@ -176,14 +203,27 @@
     const choices=[...options.querySelectorAll('button')];
     const uploads=new Map();
     const alert=form.querySelector('.studio-enquiry-composer [role=alert]');
-    let mode='';
+    let mode='',sending=false;
+    const whatsappReply=whatsapp?StudioWhatsAppReply.bind(form,whatsapp,{
+     replyToMessageId:messages.findLast(message=>message.externalMessageId)?.id,
+     bodyLabel:form.elements.body.closest('label'),
+     isInternal:()=>mode==='Internal',
+     onChange:()=>updateSend(),
+     showTemplatesWhileOpen:false
+    }):null;
+    const updateSend=()=>{
+     const canSend=whatsappReply?.update()??true;
+     send.disabled=sending||!canSend;
+    };
+    updateSend();
     choices.forEach(choice=>{
      choice.onclick=()=>{
       mode=choice.value;
       send.textContent=choice.textContent;
       send.title=choice.title;
       options.open=false;
-      send.focus();
+      updateSend();
+      (send.disabled ? form.elements.template : send).focus();
      };
     });
     form.elements.files?.addEventListener('change',()=>{
@@ -200,6 +240,7 @@
     };
     form.onsubmit=async event=>{
      event.preventDefault();
+     updateSend();
      if(send.disabled)return;
      const isInternal=mode==='Internal';
      const sendingIdentity=isInternal?'Workspace':mode||defaultSender?.type||'Workspace';
@@ -210,6 +251,7 @@
       studioReportError(alert,Error('These attachments were already submitted with a different visibility. Retry using the same send option or remove the attached files.'));
       return;
      }
+     sending=true;
      send.disabled=true;
      choices.forEach(choice=>{choice.disabled=true;});
      options.open=false;
@@ -222,16 +264,21 @@
        await json('/api/conversations/'+id+'/attachments?visibility='+visibility,{method:'POST',body:data});
        upload.complete=true;
       }
-      await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({body:form.elements.body.value,isInternal,sendingIdentity})});
-      form.elements.body.value='';if(form.elements.files)form.elements.files.value='';changed();dialog.close();await openEnquiry(id);
+      const payload=whatsappReply?.payload()??{body:form.elements.body.value,isInternal,sendingIdentity};
+      await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      dialog.close();
+      changed();
+      if(isInternal)await openEnquiry(id);
      }catch(error){
       studioReportError(alert,error);
-      send.disabled=false;
+     }finally{
+      sending=false;
+      updateSend();
       choices.forEach(choice=>{choice.disabled=false;});
-      send.focus();
+      if(form.isConnected&&!send.disabled)send.focus();
      }
     };
-    if(focusReply)form.elements.body.focus();
+    if(focusReply)(form.elements.body.hidden ? form.elements.template : form.elements.body).focus();
    }
   }catch(error){if(dialog.isConnected){host.replaceChildren();const p=document.createElement('p');p.setAttribute('role','alert');p.textContent='Unable to load enquiry: '+error.message;const retry=document.createElement('button');retry.type='button';retry.textContent='Retry';retry.onclick=()=>{dialog.close();openEnquiry(id,{focusReply});};host.append(p,retry);}}
   return dialog;

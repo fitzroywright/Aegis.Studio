@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
-internal sealed record WhatsAppEvent(string Key, string Kind, string Participant, JsonElement Payload);
+internal sealed record WhatsAppEvent(string Scope, string Key, string Kind, string Participant, JsonElement Payload);
 internal sealed record WhatsAppIncoming(string Id, string Sender, string Name, string Type, string Body,
     DateTimeOffset At, string? ReplyTo, string? BusinessScopedUserId);
 
@@ -22,9 +22,9 @@ internal static class StudioWhatsAppWebhook
         webhook.MapPost("", ReceiveAsync).DisableAntiforgery();
     }
 
-    private static async Task<IResult> VerifyAsync(HttpContext context, StudioWhatsAppOptions settings, ISecretProvider secrets)
+    private static async Task<IResult> VerifyAsync(HttpContext context, StudioWhatsAppSettings settings, ISecretProvider secrets)
     {
-        if (!settings.UsesMeta) return Results.NotFound();
+        if (!settings.Enabled) return Results.NotFound();
         var query = context.Request.Query;
         string challenge = query["hub.challenge"].ToString();
         if (query["hub.mode"] != "subscribe" || query["hub.verify_token"].Count != 1 ||
@@ -39,10 +39,10 @@ internal static class StudioWhatsAppWebhook
             : Results.StatusCode(403);
     }
 
-    private static async Task<IResult> ReceiveAsync(HttpContext context, StudioWhatsAppOptions settings,
+    private static async Task<IResult> ReceiveAsync(HttpContext context, StudioWhatsAppSettings settings,
         ISecretProvider secrets, StudioWhatsAppInbound inbound)
     {
-        if (!settings.UsesMeta) return Results.NotFound();
+        if (!settings.Enabled) return Results.NotFound();
         var request = context.Request;
         if (request.Headers["X-Hub-Signature-256"].Count != 1) return Results.StatusCode(403);
         if (request.ContentLength > MaximumBody) return Results.StatusCode(413);
@@ -113,28 +113,28 @@ internal static class StudioWhatsAppWebhook
     }
 
     // A Meta app can serve several accounts. Accept only matching changes in a mixed batch.
-    internal static IReadOnlyList<WhatsAppEvent>? Parse(JsonElement root, StudioWhatsAppOptions settings)
+    internal static IReadOnlyList<WhatsAppEvent>? Parse(JsonElement root, StudioWhatsAppSettings settings)
     {
         if (Text(root, "object") != "whatsapp_business_account") return null;
         List<WhatsAppEvent> events = [];
         bool matched = false;
         foreach (var entry in Array(root, "entry"))
         {
-            if (Text(entry, "id") != settings.MessagingAccountId) continue;
+            string? accountId = Text(entry, "id");
             foreach (var change in Array(entry, "changes"))
             {
                 if (Text(change, "field") != "messages") continue;
                 var value = Field(change, "value");
-                if (Text(Field(value, "metadata"), "phone_number_id") != settings.PhoneNumberId ||
-                    Text(value, "messaging_product") != "whatsapp") continue;
+                var sender = settings.ForWebhook(accountId, Text(Field(value, "metadata"), "phone_number_id"));
+                if (sender is null || Text(value, "messaging_product") != "whatsapp") continue;
                 matched = true;
                 foreach (var message in Array(value, "messages"))
                 {
                     string? number = StudioWhatsAppOptions.Normalize(Text(message, "from"));
                     string? id = Text(message, "id");
-                    if (number is null || !settings.Allows(number) || !ValidMessageId(id)) continue;
+                    if (number is null || !sender.Allows(number) || !ValidMessageId(id)) continue;
                     var contact = Array(value, "contacts").FirstOrDefault(c => Text(c, "wa_id") == Text(message, "from"));
-                    events.Add(new("message:" + id, "message", number,
+                    events.Add(new(sender.Scope, "message:" + id, "message", number,
                         JsonSerializer.SerializeToElement(new { message, contact = contact.ValueKind == JsonValueKind.Undefined ? (JsonElement?)null : contact })));
                 }
                 foreach (var status in Array(value, "statuses"))
@@ -142,10 +142,10 @@ internal static class StudioWhatsAppWebhook
                     string? number = StudioWhatsAppOptions.Normalize(Text(status, "recipient_id"));
                     string? id = Text(status, "id");
                     string? state = Text(status, "status");
-                    if (number is null || !settings.Allows(number) || !ValidMessageId(id) ||
+                    if (number is null || !sender.Allows(number) || !ValidMessageId(id) ||
                         state is not ("sent" or "delivered" or "read" or "failed")) continue;
                     if (!long.TryParse(Text(status, "timestamp"), NumberStyles.None, CultureInfo.InvariantCulture, out long timestamp)) continue;
-                    events.Add(new($"status:{id}:{state}:{timestamp}", "status", number, status));
+                    events.Add(new(sender.Scope, $"status:{id}:{state}:{timestamp}", "status", number, status));
                 }
             }
         }
@@ -162,7 +162,7 @@ internal static class StudioWhatsAppWebhook
         {
             "text" => Text(data, "body") ?? "Empty WhatsApp message",
             "audio" => IsVoice(data) ? "WhatsApp voice note (open in WhatsApp)" : "WhatsApp audio (open in WhatsApp)",
-            "image" => "WhatsApp image (open in WhatsApp). " + Text(data, "caption"),
+            "image" => ImageBody(data),
             "video" => "WhatsApp video (open in WhatsApp). " + Text(data, "caption"),
             "document" => "WhatsApp document (open in WhatsApp). " + Text(data, "caption"),
             "location" => string.Join("\n", new[] { Text(data, "name"), Text(data, "address"), Coordinates(data) }.Where(x => !string.IsNullOrEmpty(x))),
@@ -174,6 +174,9 @@ internal static class StudioWhatsAppWebhook
             type, body, Timestamp(message, now), Text(Field(message, "context"), "id"),
             Text(message, "from_user_id") ?? Text(contact, "user_id"));
     }
+
+    private static string ImageBody(JsonElement image) =>
+        Text(image, "caption")?.Trim() is { Length: > 0 } caption ? caption : "Image attachment";
 
     internal static bool IsVoice(JsonElement media) => Field(media, "voice").ValueKind == JsonValueKind.True;
     internal static string? Text(JsonElement value, string key) => Field(value, key) is { ValueKind: JsonValueKind.String } element ? element.GetString() : null;

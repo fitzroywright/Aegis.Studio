@@ -23,14 +23,14 @@
         const category=tax.categoryName&&tax.categoryName!==rate?` · ${tax.categoryName}`:'';
         return `${rate}${category} (${tax.rate??0}%, ${mode.toLowerCase()})`;
     }
-    function moneyRows(rows,currency='JMD',{asTable=false,label='Payment summary'}={}){
+    function moneyRows(rows,currency='JMD',{asTable=false,label='Payment summary',missingAmount='Unavailable'}={}){
         const [rowTag,labelTag,valueTag]=asTable?['tr','th','td']:['div','dt','dd'];
         const content=rows.map(([name,amount,strong])=>
-            `<${rowTag}${strong?' class="studio-payment-emphasis"':''}><${labelTag}${asTable?' scope="row"':''}>${esc(name)}</${labelTag}><${valueTag}>${amount==null?'Unavailable':StudioPayment.format(amount,currency)}</${valueTag}></${rowTag}>`).join('');
+            `<${rowTag}${strong?' class="studio-payment-emphasis"':''}><${labelTag}${asTable?' scope="row"':''}>${esc(name)}</${labelTag}><${valueTag}>${amount==null?esc(missingAmount):StudioPayment.format(amount,currency)}</${valueTag}></${rowTag}>`).join('');
         return asTable?`<table class="studio-payment-summary" aria-label="${esc(label)}"><tbody>${content}</tbody></table>`:
             `<dl class="studio-payment-summary">${content}</dl>`;
     }
-    function priceSummary(snapshot,payment=null,{hideTotal=false,asTable=false}={}){
+    function priceSummary(snapshot,payment=null,{hideTotal=false,asTable=false,missingAmount}={}){
         const currency=snapshot?.currency||payment?.currency||'JMD';
         const booking=payment?.bookingTax;
         const total=payment?.totalCharges??snapshot?.total??null;
@@ -72,7 +72,7 @@
         }
         const incomplete=payment?.incompletePricing||tax===null||snapshot?.taxBreakdown?.some(t=>t.tax.treatment===0||t.tax.treatment==='Unrecorded')||booking?.recorded===false;
         const known=rows.filter(([,amount])=>amount!=null);
-        const history=incomplete||booking?.recorded&&!rates.length
+        const history=!(missingAmount&&total===null)&&(incomplete||booking?.recorded&&!rates.length)
             ?'<small class="muted">This transaction has incomplete historical tax or discount records. The amount due uses the recorded charges and payments.</small>':'';
         const totalRows=totals.filter(([label,amount])=>label!=='Total tax'||amount!=null);
         if(asTable)return moneyRows([...known,...totalRows],currency,{asTable:true})+taxDetails+history;

@@ -6,6 +6,7 @@
 - Never add duplicate renderers, duplicate implementations, appended CSS override blocks, or workaround layers to make a change appear to work.
 - Before changing a page, trace the current renderer and stylesheet owner. Edit that owner in place and remove obsolete competing code when consolidating behavior.
 - Do not keep parallel fallback renderers for the same UI. Normalize the available data and pass it through one renderer.
+- Use uniform, thin borders and theme-aware background tints for ordinary cards, calendar entries and selection states. Use compact status badges or dots, and retain visible keyboard-focus outlines. Reserve thick leading-edge accents for quoted correspondence and diagnostic error/warning callouts.
 - Avoid `!important` and repeated selector/property declarations. If a behavior needs different values at a breakpoint, keep the responsive rule in the component's owning CSS section.
 - Before committing, inspect the full diff and search the affected page for duplicate render paths, duplicate selectors/properties, and stale rules. Run relevant tests when the environment supports them; state clearly when a check could not be run.
 

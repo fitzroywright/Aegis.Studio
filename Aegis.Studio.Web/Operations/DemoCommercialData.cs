@@ -15,6 +15,34 @@ internal static class DemoCommercialData
         JsonSerializer.Serialize(PricingEngine.Calculate([new(line, amount, 1, new(TaxTreatment.OutsideScope))],
             [], "JMD", 2, at), PricingConfigurationStore.Json);
 
+    internal static void RecordBookingCharge(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid charge, Guid job, decimal price)
+    {
+        var pricedAt = DateTimeOffset.UtcNow.AddDays(-1);
+        Execute(connection,transaction,"""
+            insert into studio_financial_events(id,job_id,kind,amount,note,recorded_by,created_at_utc,pricing_snapshot)
+            values($1,$2,'Charge',$3,'DEMO booking charge','demo-seed',$4,$5::jsonb)
+            on conflict(id) do update set amount=excluded.amount,pricing_snapshot=excluded.pricing_snapshot
+            """,charge,job,price,pricedAt,NonTaxableCharge(charge,price,pricedAt));
+    }
+
+    internal static void SeedBaseBookingPrices(NpgsqlConnection connection,NpgsqlTransaction transaction)
+    {
+        // Each base scenario has a deterministic fictional deposit from SeedStatements.
+        (int Number, decimal Price)[] prices =
+            [(1,15000m),(2,5000m),(4,80000m),(5,50000m),(7,35000m),(8,20000m)];
+        foreach (var (number, price) in prices)
+        {
+            var job = DemoDataExpansion.Id(3,number);
+            using var eligible = Command(connection,transaction,"""
+                select exists(select 1 from studio_financial_events
+                    where id=$1 and job_id=$2 and kind='Deposit')
+                """,DemoDataExpansion.Id(5,number),job);
+            if (eligible.ExecuteScalar() is true && JobPaymentSummary.Read(connection,transaction,job).TotalCharges is null)
+                RecordBookingCharge(connection,transaction,DemoDataExpansion.Id(50,number),job,price);
+        }
+    }
+
     private const string Marker = "demo-data-commercial-v1";
     private static Guid Id(int id) => DemoDataExpansion.Id(149, id);
 

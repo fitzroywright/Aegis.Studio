@@ -14,6 +14,76 @@ namespace Aegis.Studio.Web.Tests;
 public sealed class PaymentConsolidationTests
 {
     [StudioPostgresFact]
+    public async Task DemoGenerationRequiresExclusiveStorageEvenWithManuallyCreatedJobs()
+    {
+        using var fixture = new IntegratedWorkflowTests.WorkflowContext();
+        Assert.True(DemoJobScope.ContainsNonDemoJobs(fixture.Connection));
+        var coordinator = new DemoSeedCoordinator(fixture.Database,new Common.Storage.LocalFileStorage(fixture.Root),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DemoSeedCoordinator>.Instance,
+            new ConfigurationBuilder().Build(),null!,null!);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = coordinator.Start("demo-admin");
+        while (!run.Completed && !run.Failed)
+        {
+            await Task.Delay(100,timeout.Token);
+            run = coordinator.Get(run.RunId)!;
+        }
+
+        Assert.True(run.Failed,run.Message);
+        using var connection = fixture.Database.OpenConnection();
+        using var original = new NpgsqlCommand("select status from studio_jobs where id=$1",connection);
+        original.Parameters.AddWithValue(fixture.Job);
+        Assert.Equal("In Production",original.ExecuteScalar());
+        using var requests = new NpgsqlCommand("select count(*) from studio_frontdesk_requests where created_by='demo-seed'",connection);
+        Assert.Equal(0L,requests.ExecuteScalar());
+    }
+
+    [StudioPostgresFact]
+    public void DemoPendingBookingsHavePricesAndMatchingDeposits()
+    {
+        using var fixture = new IntegratedWorkflowTests.WorkflowContext();
+        using var connection = fixture.Database.OpenConnection();
+        using var transaction = connection.BeginTransaction();
+        foreach (var n in new[] { 1, 2, 3, 4 })
+        {
+            using var command = new NpgsqlCommand(
+                "insert into studio_workspaces(id,name,created_at_utc,updated_at_utc) values($1,$2,now(),now())",
+                connection,transaction);
+            command.Parameters.AddWithValue(DemoDataExpansion.Id(1,n));
+            command.Parameters.AddWithValue($"Demo workspace {n}");
+            command.ExecuteNonQuery();
+        }
+        foreach (var n in new[] { 1, 2, 10, 11 })
+        {
+            using var command = new NpgsqlCommand("insert into studio_clients(id,display_name) values($1,$2)",
+                connection,transaction);
+            command.Parameters.AddWithValue(DemoDataExpansion.Id(40,n));
+            command.Parameters.AddWithValue($"Demo client {n}");
+            command.ExecuteNonQuery();
+        }
+
+        DemoFullStudioData.SeedFrontDeskRequests(connection,transaction);
+
+        foreach (var (number, total, paid, depositDue) in new[]
+        {
+            (701,50000m,0m,25000m), (702,100000m,25000m,25000m),
+            (703,30000m,5000m,10000m), (704,80000m,0m,40000m)
+        })
+        {
+            using var command = new NpgsqlCommand("select job_id from studio_frontdesk_requests where id=$1",
+                connection,transaction);
+            command.Parameters.AddWithValue(DemoDataExpansion.Id(57,number));
+            var job = Assert.IsType<Guid>(command.ExecuteScalar());
+            var summary = JobPaymentSummary.Read(connection,transaction,job);
+            Assert.Equal(total,summary.Pricing?.Total);
+            Assert.Equal(total,summary.TotalCharges);
+            Assert.Equal(paid,summary.Paid);
+            Assert.Equal(total-paid,summary.Balance);
+            Assert.Equal(depositDue,summary.DepositOutstanding);
+        }
+    }
+
+    [StudioPostgresFact]
     public async Task ExternalBookingConfirmationsSerializeAndReplayWithoutOverpayment()
     {
         using var fixture = new IntegratedWorkflowTests.WorkflowContext();

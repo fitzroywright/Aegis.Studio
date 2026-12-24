@@ -69,6 +69,22 @@ public sealed class NotificationService
         Insert(userName,"InApp",eventType,subject,body,referenceType,referenceId,"Delivered",null);
     }
 
+    internal void PublishCalendarAlert(string user, string eventType, string subject, string body, string key, bool slack)
+    {
+        var profile = profiles.GetAll().FirstOrDefault(p => string.Equals(p.UserName, user, StringComparison.OrdinalIgnoreCase));
+        if (profile is null) return;
+        if (profile.Messaging.InAppEnabled) Queue("InApp", "Delivered");
+        if (slack && profile.Messaging.SlackEnabled) Queue("Slack", "Pending");
+
+        void Queue(string channel, string status)
+        {
+            var identity = System.Text.Encoding.UTF8.GetBytes(
+                $"StudioCalendar|{profile.UserName.ToUpperInvariant()}|{channel}|{eventType}|{key}");
+            var id = new Guid(System.Security.Cryptography.SHA256.HashData(identity).AsSpan(0, 16));
+            Insert(profile.UserName, channel, eventType, subject, body, "BusinessCalendar", key, status, null, id);
+        }
+    }
+
     public void PublishToUser(string userName, string eventType, string subject, string body, string? referenceType = null, string? referenceId = null)
     {
         StudioUserProfile? profile = profiles.GetAll().FirstOrDefault(x =>
@@ -124,15 +140,16 @@ public sealed class NotificationService
         if (preferences.WhatsAppEnabled && !string.IsNullOrWhiteSpace(profile.Messaging.WhatsAppMobile)) Insert(profile.UserName, "WhatsApp", eventType, subject, body, referenceType, referenceId, "Pending", profile.Messaging.WhatsAppMobile);
     }
 
-    private Guid Insert(string userName, string channel, string eventType, string subject, string body, string? referenceType, string? referenceId, string status, string? destination)
+    private Guid Insert(string userName, string channel, string eventType, string subject, string body, string? referenceType, string? referenceId, string status, string? destination, Guid? notificationId = null)
     {
-        Guid id = Guid.NewGuid();
+        Guid id = notificationId ?? Guid.NewGuid();
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();
         command.CommandText = """
             insert into studio_notifications
             (id,user_name,channel,event_type,subject,body,reference_type,reference_id,status,destination,attempts,last_error,is_read,created_at_utc,delivered_at_utc)
             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,null,false,now(),case when $9='Delivered' then now() else null end)
+            on conflict(id) do nothing
             """;
         command.Parameters.AddWithValue(id);
         command.Parameters.AddWithValue(userName);

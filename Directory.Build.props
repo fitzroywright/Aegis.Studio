@@ -1,6 +1,9 @@
 <Project>
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
+    <StudioVersionMajor>1</StudioVersionMajor>
+    <StudioVersionMinor>0</StudioVersionMinor>
+    <VersionPrefix>$(StudioVersionMajor).$(StudioVersionMinor).0</VersionPrefix>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>preview</LangVersion>

@@ -7,20 +7,20 @@ using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
 
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
-internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhatsAppOptions options,
-    StudioWhatsAppConversations conversations)
+internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhatsAppSettings settings,
+    StudioWhatsAppConversations conversations, StudioWhatsAppImages images)
 {
     public async Task EnqueueAsync(IReadOnlyList<WhatsAppEvent> events, CancellationToken token)
     {
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
-        foreach (var item in events.OrderBy(item => item.Key, StringComparer.Ordinal))
+        foreach (var item in events.OrderBy(item => item.Scope, StringComparer.Ordinal).ThenBy(item => item.Key, StringComparer.Ordinal))
         {
             using var command = new NpgsqlCommand("""
                 insert into studio_whatsapp_events(provider_scope,event_key,kind,participant,payload)
                 values($1,$2,$3,$4,$5::jsonb) on conflict do nothing
                 """, c, tx);
-            Add(command, options.Scope, item.Key, item.Kind, item.Participant, item.Payload.GetRawText());
+            Add(command, item.Scope, item.Key, item.Kind, item.Participant, item.Payload.GetRawText());
             await command.ExecuteNonQueryAsync(token);
         }
         await tx.CommitAsync(token);
@@ -32,24 +32,31 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
         using var next = new NpgsqlCommand("""
-            select event_key,kind,participant,payload::text,attempts from studio_whatsapp_events
-            where provider_scope=$1 and state='Pending' and next_attempt_at<=now()
+            select provider_scope,event_key,kind,participant,payload::text,attempts from studio_whatsapp_events
+            where provider_scope=any($1) and state='Pending' and next_attempt_at<=now()
             order by case when kind='message' then 0 else 1 end,next_attempt_at,received_at
             for update skip locked limit 1
             """, c, tx);
-        Add(next, options.Scope);
+        next.Parameters.AddWithValue(settings.Scopes);
         using var row = await next.ExecuteReaderAsync(token);
         if (!await row.ReadAsync(token)) return false;
-        using var payload = JsonDocument.Parse(row.GetString(3));
-        var item = new WhatsAppEvent(row.GetString(0), row.GetString(1), row.GetString(2), payload.RootElement);
-        int attempts = row.GetInt32(4);
+        using var payload = JsonDocument.Parse(row.GetString(4));
+        var item = new WhatsAppEvent(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3), payload.RootElement);
+        int attempts = row.GetInt32(5);
         await row.CloseAsync();
         string? failure = null;
         try
         {
-            if (options.UsesMeta && !options.Allows(item.Participant))
+            var sender = settings.ByScope(item.Scope);
+            if (sender is null || !sender.Allows(item.Participant))
                 throw new WhatsAppDispatchException("ParticipantNotApproved");
-            if (item.Kind == "message") Import(item);
+            if (item.Kind == "message")
+            {
+                var incoming = ReadIncoming(item, DateTimeOffset.UtcNow);
+                var (conversationId, messageId) = Import(sender, item, incoming);
+                if (incoming.Type == "image")
+                    await images.ImportAsync(sender, item, incoming, conversationId, messageId, token);
+            }
             else if (!ApplyStatus(item)) throw new WhatsAppDispatchException("AwaitingOutboundCorrelation");
         }
         catch (Exception ex) when (!token.IsCancellationRequested)
@@ -63,12 +70,12 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         }
         using var save = new NpgsqlCommand("""
             update studio_whatsapp_events set attempts=attempts+1,
-                state=case when $3::text is null then 'Complete' when attempts+1>=12 then 'Failed' else 'Pending' end,
+                state=case when $3::text is null then 'Complete' when $3=$5 or attempts+1>=12 then 'Failed' else 'Pending' end,
                 next_attempt_at=now()+$4 * interval '1 second',
                 completed_at=case when $3::text is null then now() else null end,failure_code=$3
             where provider_scope=$1 and event_key=$2
             """, c, tx);
-        Add(save, options.Scope, item.Key, failure, Math.Min(3600, 5 * (1 << Math.Min(10, attempts))));
+        Add(save, item.Scope, item.Key, failure, Math.Min(3600, 5 * (1 << Math.Min(10, attempts))), StudioWhatsAppImages.RejectedCode);
         await save.ExecuteNonQueryAsync(token);
         await tx.CommitAsync(token);
         return true;
@@ -77,13 +84,30 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
     public void Maintain()
     {
         using var c = database.OpenConnection();
-        using var cmd = new NpgsqlCommand("""
+        using var retention = new NpgsqlCommand("""
             update studio_whatsapp_events set payload=null
-            where provider_scope=$1 and payload is not null and received_at<now()-$2 * interval '1 day'
-            and state in ('Complete','Failed');
+            where provider_scope=any($1) and payload is not null and received_at<now()-$2 * interval '1 day'
+              and state in ('Complete','Failed')
             """, c);
-        Add(cmd, options.Scope, 30);
-        cmd.ExecuteNonQuery();
+        Add(retention, settings.Scopes, 30);
+        retention.ExecuteNonQuery();
+
+        // Older releases retained incoming image events without saving their attachments.
+        using var backfill = new NpgsqlCommand("""
+            update studio_whatsapp_events e
+            set state='Pending', attempts=0, next_attempt_at=now(), completed_at=null
+            from studio_whatsapp_messages m
+            where e.provider_scope=$1 and e.provider_scope=m.provider_scope and e.kind='message'
+              and e.state='Complete' and e.payload->'message'->>'type'='image'
+              and (cardinality($2::text[])=0 or e.participant=any($2))
+              and e.event_key='message:'||m.provider_message_id and not (m.metadata ? 'attachmentId')
+            """, c);
+        foreach (var sender in settings.Senders)
+        {
+            backfill.Parameters.Clear();
+            Add(backfill, sender.Scope, sender.AllowedParticipants);
+            backfill.ExecuteNonQuery();
+        }
     }
 
     public void RetryFailed()
@@ -91,9 +115,9 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         using var c = database.OpenConnection();
         using var cmd = new NpgsqlCommand("""
             update studio_whatsapp_events set attempts=0,state='Pending',next_attempt_at=now(),failure_code=null
-            where provider_scope=$1 and state='Failed' and payload is not null
+            where provider_scope=any($1) and state='Failed' and payload is not null
             """, c);
-        Add(cmd, options.Scope);
+        cmd.Parameters.AddWithValue(settings.Scopes);
         cmd.ExecuteNonQuery();
     }
 
@@ -101,45 +125,54 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
     {
         using var c = database.OpenConnection();
         using var cmd = new NpgsqlCommand("""
-            select kind,failure_code,count(*) from studio_whatsapp_events where provider_scope=$1 and state='Failed'
+            select kind,failure_code,count(*) from studio_whatsapp_events where provider_scope=any($1) and state='Failed'
             group by kind,failure_code order by kind,failure_code
             """, c);
-        Add(cmd, options.Scope);
+        cmd.Parameters.AddWithValue(settings.Scopes);
         using var r = cmd.ExecuteReader();
         List<object> rows = [];
         while (r.Read()) rows.Add(new { kind = r.GetString(0), code = r.GetString(1), count = r.GetInt64(2) });
         return rows;
     }
 
-    private void Import(WhatsAppEvent item)
+    private (Guid ConversationId, Guid MessageId) Import(StudioWhatsAppOptions sender, WhatsAppEvent item, WhatsAppIncoming incoming)
     {
-        var incoming = ReadIncoming(item, DateTimeOffset.UtcNow);
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
-        Guid conversation = conversations.GetOrCreate(c, tx, item.Participant, incoming.Name, incoming.Sender, incoming.At);
+        Guid conversation = conversations.GetOrCreate(c, tx, sender, item.Participant, incoming.Name, incoming.Sender, incoming.At);
         using var prior = new NpgsqlCommand("""
-            select exists(select 1 from studio_whatsapp_messages where provider_scope=$1 and provider_message_id=$2)
+            select m.conversation_id,m.id from studio_whatsapp_messages w join studio_messages m on m.id=w.message_id
+            where w.provider_scope=$1 and w.provider_message_id=$2
             """, c, tx);
-        Add(prior, options.Scope, incoming.Id);
-        if (!(bool)prior.ExecuteScalar()!)
+        Add(prior, item.Scope, incoming.Id);
+        using var existing = prior.ExecuteReader();
+        if (existing.Read())
         {
-            using var insert = new NpgsqlCommand("""
-                with created as (
-                    insert into studio_messages(id,conversation_id,author_display_name,visibility,body,created_at_utc,external_message_id)
-                    values($1,$2,$3,'External',$4,$5,$6) returning id
-                )
-                insert into studio_whatsapp_messages(message_id,provider_scope,provider_message_id,provider_type,reply_to_provider_id,metadata)
-                select id,$7,$6,$8,$9,$10::jsonb from created
-                """, c, tx);
-            Add(insert, Guid.NewGuid(), conversation, incoming.Name, incoming.Body, incoming.At, incoming.Id, options.Scope,
-                incoming.Type, incoming.ReplyTo, JsonSerializer.Serialize(new
-                {
-                    sender = incoming.Sender, recipient = item.Participant, phoneNumberId = options.PhoneNumberId,
-                    messagingAccountId = options.MessagingAccountId, businessScopedUserId = incoming.BusinessScopedUserId
-                }));
-            insert.ExecuteNonQuery();
+            var match = (existing.GetGuid(0), existing.GetGuid(1));
+            existing.Close();
+            tx.Commit();
+            return match;
         }
+        existing.Close();
+
+        Guid message = Guid.NewGuid();
+        using var insert = new NpgsqlCommand("""
+            with created as (
+                insert into studio_messages(id,conversation_id,author_display_name,visibility,body,created_at_utc,external_message_id)
+                values($1,$2,$3,'External',$4,$5,$6) returning id
+            )
+            insert into studio_whatsapp_messages(message_id,provider_scope,provider_message_id,provider_type,reply_to_provider_id,metadata)
+            select id,$7,$6,$8,$9,$10::jsonb from created
+            """, c, tx);
+        Add(insert, message, conversation, incoming.Name, incoming.Body, incoming.At, incoming.Id, item.Scope,
+            incoming.Type, incoming.ReplyTo, JsonSerializer.Serialize(new
+            {
+                sender = incoming.Sender, recipient = item.Participant, phoneNumberId = sender.PhoneNumberId,
+                messagingAccountId = sender.MessagingAccountId, businessScopedUserId = incoming.BusinessScopedUserId
+            }));
+        insert.ExecuteNonQuery();
         tx.Commit();
+        return (conversation, message);
     }
 
     private bool ApplyStatus(WhatsAppEvent item)
@@ -159,7 +192,7 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
                 (provider_message_id=$3 or (delivery_id=$4::uuid and provider_message_id is null and status in ('Submitting','Uncertain')))
             for update
             """, c, tx);
-        Add(find, options.Scope, item.Participant, provider, callback);
+        Add(find, item.Scope, item.Participant, provider, callback);
         using var r = find.ExecuteReader();
         if (!r.Read()) return false;
         Guid delivery = r.GetGuid(0);

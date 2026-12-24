@@ -11,7 +11,7 @@ using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
 
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
-internal sealed class StudioWhatsAppChannel(StudioWhatsAppOptions options, StudioWhatsAppConversations conversations,
+internal sealed class StudioWhatsAppChannel(StudioWhatsAppSettings settings, StudioWhatsAppConversations conversations,
     StudioDatabase database, IHttpClientFactory clients, IChannelSecretResolver secrets) : IExternalMessageChannel
 {
     internal const string ClientName = "StudioWhatsApp";
@@ -24,42 +24,43 @@ internal sealed class StudioWhatsAppChannel(StudioWhatsAppOptions options, Studi
     {
         string number = StudioWhatsAppOptions.Normalize(recipient.Mobile) ?? throw new WhatsAppDispatchException("Invalid WhatsApp recipient.");
         var metadata = request.Metadata;
-        if (!options.Allows(number) || metadata?.GetValueOrDefault("WhatsApp.Scope") != options.Scope)
-            throw new WhatsAppDispatchException("Only approved recipients in the configured Meta test account are available.");
-        if (Find(id, number) is { } prior) return Accepted(prior);
-        conversations.CheckDispatch(id, number, metadata);
+        var sender = settings.ByScope(metadata?.GetValueOrDefault("WhatsApp.Scope"));
+        if (sender is null || metadata is null || !sender.Allows(number))
+            throw new WhatsAppDispatchException("This recipient or conversation is unavailable for the configured WhatsApp account.");
+        if (Find(sender.Scope, id, number) is { } prior) return Accepted(prior);
+        conversations.CheckDispatch(sender, id, number, metadata);
         using var graph = clients.CreateClient(ClientName);
-        using var handler = new Submission(this, graph, id, number, metadata.GetValueOrDefault("WhatsApp.ReplyTo"));
+        using var handler = new Submission(this, graph, sender.Scope, id, number, metadata.GetValueOrDefault("WhatsApp.ReplyTo"));
         using var http = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(35) };
         var transport = new WhatsAppMessageChannel(http, new WhatsAppMessageOptions
         {
-            Enabled = true, PhoneNumberId = options.PhoneNumberId, GraphApiVersion = options.GraphApiVersion,
-            AccessTokenSecretName = options.AccessTokenSecretName
+            Enabled = true, PhoneNumberId = sender.PhoneNumberId, GraphApiVersion = sender.GraphApiVersion,
+            AccessTokenSecretName = sender.AccessTokenSecretName
         }, secrets);
         await transport.SendAsync(recipient with { Mobile = number }, request, id, token);
         return handler.Result ?? throw Uncertain();
     }
 
-    private Receipt? Find(Guid id, string number)
+    private Receipt? Find(string scope, Guid id, string number)
     {
         using var c = database.OpenConnection();
         using var cmd = new NpgsqlCommand("""
             select status,provider_message_id from studio_whatsapp_dispatch
             where delivery_id=$1 and provider_scope=$2 and participant=$3
             """, c);
-        Add(cmd, id, options.Scope, number);
+        Add(cmd, id, scope, number);
         using var r = cmd.ExecuteReader();
         return r.Read() ? new(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1)) : null;
     }
 
-    private bool TryMarkSubmitting(Guid id, string number)
+    private bool TryMarkSubmitting(string scope, Guid id, string number)
     {
         using var c = database.OpenConnection();
         using var cmd = new NpgsqlCommand("""
             insert into studio_whatsapp_dispatch(delivery_id,provider_scope,participant,status)
             values($1,$2,$3,'Submitting') on conflict(delivery_id) do nothing
             """, c);
-        Add(cmd, id, options.Scope, number);
+        Add(cmd, id, scope, number);
         return cmd.ExecuteNonQuery() == 1;
     }
 
@@ -79,7 +80,7 @@ internal sealed class StudioWhatsAppChannel(StudioWhatsAppOptions options, Studi
     private static Receipt Accepted(Receipt receipt) => receipt.ProviderId is not null ? receipt :
         receipt.State == "Rejected" ? throw new WhatsAppDispatchException("Meta rejected this WhatsApp message.") : throw Uncertain();
 
-    private sealed class Submission(StudioWhatsAppChannel owner, HttpClient graph, Guid id, string number, string? replyTo) : HttpMessageHandler
+    private sealed class Submission(StudioWhatsAppChannel owner, HttpClient graph, string scope, Guid id, string number, string? replyTo) : HttpMessageHandler
     {
         public Receipt? Result { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -92,9 +93,9 @@ internal sealed class StudioWhatsAppChannel(StudioWhatsAppOptions options, Studi
             using var submission = new HttpRequestMessage(HttpMethod.Post, request.RequestUri);
             submission.Headers.Authorization = request.Headers.Authorization;
             submission.Content = JsonContent.Create(payload);
-            if (!owner.TryMarkSubmitting(id, number))
+            if (!owner.TryMarkSubmitting(scope, id, number))
             {
-                Result = Accepted(owner.Find(id, number) ?? throw Uncertain());
+                Result = Accepted(owner.Find(scope, id, number) ?? throw Uncertain());
                 return new HttpResponseMessage(HttpStatusCode.OK);
             }
             try
@@ -110,7 +111,7 @@ internal sealed class StudioWhatsAppChannel(StudioWhatsAppOptions options, Studi
                 string? provider = Text(Array(json.RootElement, "messages").FirstOrDefault(), "id");
                 if (!ValidMessageId(provider)) throw Uncertain();
                 owner.SetResult(id, "Accepted", provider);
-                Result = Accepted(owner.Find(id, number) ?? throw Uncertain());
+                Result = Accepted(owner.Find(scope, id, number) ?? throw Uncertain());
                 return new HttpResponseMessage(HttpStatusCode.OK);
             }
             catch (Exception ex) when (ex is not WhatsAppDispatchException)

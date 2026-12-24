@@ -10,17 +10,23 @@ for(const workspaceId of ['workspace','unassigned']) test(`pending booking form 
  const w=dom.window;t.after(()=>w.close());
  w.genericView=w.document.querySelector('main');
  w.esc=value=>String(value??'');
- let submitted;
+ let submitted, priceRequest;
  const previews=[],rosters=[];
  w.json=async (url, options)=>{
+  if(url==='/api/conversations/inquiry')return {id:'inquiry',workspaceId,contactName:'Client',contactAddress:'client@example.test',channel:'Email',subject:'Session'};
   if(url==='/api/frontdesk/workspaces')return [{id:'unassigned',name:'Unassigned',isUnassigned:true},{id:'workspace',name:'Weddings'}];
   if(url==='/api/commercial/templates/Job')return [{id:'portrait',definition:{name:'Portrait',products:[{catalogItemId:'prints'}]}}];
   if(url==='/api/pos/catalog')return [{id:'prints',name:'Prints',isActive:true},{id:'retouch',name:'Retouching',isActive:true}];
   if(options?.method!=='POST')return [];
+  if(url.endsWith('/price-preview')){
+   priceRequest=JSON.parse(options.body);
+   return {version:'price-version',pricing:{total:120}};
+  }
   submitted=JSON.parse(options.body);
   return {id:'saved-booking',jobId:'saved-job',request:{eventDate:'2027-01-12'}};
  };
 
+ w.StudioCommercialUI={priceSummary:pricing=>String(pricing.total)};
  w.StudioGraphTemplates={preview:(template,products,selected)=>previews.push(selected)};
  w.openIntakeRoster=id=>rosters.push(id);
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -28,13 +34,14 @@ for(const workspaceId of ['workspace','unassigned']) test(`pending booking form 
  w.eval(fs.readFileSync(path.join(root,'frontdesk.js'),'utf8')+
   "\nfrontDeskPage=3;"+
   "window.bookingSelection=()=>({tab:frontDeskTab,page:frontDeskPage,bookingId:frontDeskSelectedEntry});");
- await w.openPendingBookingForm({id:'inquiry',workspaceId,contactName:'Client',contactAddress:'client@example.test',channel:'Email',subject:'Session'},null);
+ await w.openEnquiryBooking('inquiry','existing-client');
  const form=w.document.querySelector('dialog form');
  assert.ok(form);
- assert.deepEqual([...form.querySelectorAll('legend')].map(legend=>legend.textContent),['Booking details','Customer','Services and deposit']);
+ assert.deepEqual([...form.querySelectorAll('legend')].map(legend=>legend.textContent),['Booking details','Customer','Services, products and deposit']);
+ assert.deepEqual([...form.querySelectorAll('[data-booking-section]')].map(section=>section.dataset.bookingSection),['details','customer','pricing']);
  assert.equal(form.querySelector('.fd-prepare-booking-notes').open,false);
  const services=form.querySelector('[data-template-services]');
- assert.equal(services.hidden,true);
+ assert.equal(services.querySelectorAll('[data-service]:checked').length,0);
  form.elements.jobTemplate.value='portrait';
  form.elements.jobTemplate.dispatchEvent(new w.Event('change'));
  assert.equal(services.hidden,false);
@@ -54,13 +61,22 @@ for(const workspaceId of ['workspace','unassigned']) test(`pending booking form 
   assert.equal(workspace.value,'');
   assert.equal(form.checkValidity(),false);
   workspace.value='workspace';
+  workspace.dispatchEvent(new w.Event('change'));
  }
  assert.equal(form.checkValidity(),true);
  await form.onsubmit(new w.Event('submit'));
+ assert.equal(submitted,undefined);
+ await form.querySelector('[data-booking-price-preview]').onclick();
+ assert.deepEqual(priceRequest.items,[{catalogItemId:'prints',quantity:1},{catalogItemId:'retouch',quantity:1}]);
+ assert.equal(form.querySelector('[data-booking-price]').textContent,'120');
+ await form.onsubmit(new w.Event('submit'));
  assert.equal(submitted.workspaceId,'workspace');
  assert.equal(submitted.conversationId,'inquiry');
+ assert.equal(submitted.clientId,'existing-client');
+ assert.equal(submitted.quotationId,undefined);
  assert.equal(submitted.jobTemplateId,'portrait');
  assert.deepEqual(submitted.selectedServiceIds,['prints','retouch']);
+ assert.deepEqual(submitted.staffPricing,{items:priceRequest.items,version:'price-version'});
  const selection=w.bookingSelection();
  assert.equal(selection.tab,'all');
  assert.equal(selection.page,1);

@@ -8,6 +8,8 @@ const source=fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot
 function fixture(){
     const dom=new JSDOM('<div id="conversationView"></div><div id="genericView"></div>',{url:'https://studio.test/',runScripts:'outside-only'});
     const w=dom.window,requests=[];
+    w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
     w.genericView=w.document.getElementById('genericView');w.conversationView=w.document.getElementById('conversationView');
     w.esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     w.StudioPage={begin:()=>()=>true,html:o=>o.content,bind(){},setCount(){}};
@@ -25,7 +27,7 @@ function fixture(){
         if(url==='/api/messages/identity')return {displayName:'Paul',emailAddress:'paul@studio.test'};
         return [];
     };
-    for(const name of ['studio-dialog.js','studio-status-order.js','subject-picker.js','studio-email-body.js','studio-message-card.js'])w.eval(fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot',name),'utf8'));
+    for(const name of ['studio-dialog.js','studio-status-order.js','subject-picker.js','studio-email-body.js','studio-message-card.js','studio-whatsapp-reply.js'])w.eval(fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot',name),'utf8'));
     w.ResizeObserver=class{observe(){}disconnect(){}};w.requestAnimationFrame=fn=>w.setTimeout(fn,0);
     w.eval(source);return {dom,w,requests};
 }
@@ -137,11 +139,11 @@ test('scrolled inbox selection and the following read refresh preserve the seven
  }finally{dom.window.close();}
 });
 
-test('bell count uses unified inbox total including incoming email and ignores internal thread totals',async t=>{
+test('bell count uses personal unread total and ignores internal thread totals',async t=>{
  const dom=new JSDOM('<button id="notificationButton"><span id="messageUnreadBadge"></span></button>',{url:'https://studio.test',runScripts:'outside-only'}),w=dom.window;t.after(()=>w.close());
  let poll,total=7,fail=false;const requests=[];
  w.setInterval=fn=>{poll=fn;return 1;};w.clearInterval=()=>{};w.setTimeout=()=>0;
- w.fetch=async()=>({ok:false});w.json=async url=>{requests.push(url);if(url==='/api/messages/inbox?offset=0&limit=1&unreadOnly=true'){if(fail)throw Error('offline');return {items:[{isUnread:true}],total};}return [];};
+ w.fetch=async()=>({ok:false});w.json=async url=>{requests.push(url);if(url==='/api/messages/inbox?offset=0&limit=1&unreadOnly=true&mailbox=mine'){if(fail)throw Error('offline');return {items:[{isUnread:true}],total};}return [];};
  w.eval(source);await new Promise(resolve=>setImmediate(resolve));
  const badge=w.document.getElementById('messageUnreadBadge'),bell=w.document.getElementById('notificationButton');
  assert.equal(badge.textContent,'7');assert.equal(bell.getAttribute('aria-label'),'Messages, 7 unread');
@@ -149,7 +151,7 @@ test('bell count uses unified inbox total including incoming email and ignores i
  total=120;await poll();assert.equal(badge.textContent,'99+');assert.match(bell.title,/120 unread/);
  fail=true;await poll();assert.equal(badge.textContent,'?');assert.match(bell.title,/unavailable/);
  fail=false;total=3;await poll();assert.equal(badge.textContent,'3');
- assert.ok(requests.includes('/api/messages/inbox?offset=0&limit=1&unreadOnly=true'));
+ assert.ok(requests.includes('/api/messages/inbox?offset=0&limit=1&unreadOnly=true&mailbox=mine'));
 });
 
 test('Opening a specific inbox message preserves its job filter and selects that exact message',async()=>{
@@ -197,8 +199,6 @@ test('System Message opens its complete original in the Unified Inbox reading pa
 
 test('New Message autocompletes clients and staff into removable recipient tokens',async t=>{
  const {dom,w}=fixture();t.after(()=>dom.window.close());
- w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
- w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
  const read=w.json,requests=[];
  w.json=url=>url==='/api/messages/address-book'?Promise.resolve([
   {id:'client-1',displayName:'Élise Wright',emailAddress:'elise@example.test',contactType:'Client',status:'Active',deliveryMode:'ExternalOnly'},
@@ -287,10 +287,14 @@ test('WhatsApp Inbox filters, marks messages read and queues text replies in the
    return base(url,options);
   };
   await w.showStudioMessages();
+  assert.equal(w.document.querySelector('[aria-label="WhatsApp"] svg'),null);
+  const mailbox=w.document.getElementById('studioInboxMailbox');
+  mailbox.value='workspace';mailbox.dispatchEvent(new w.Event('change'));
+  await new Promise(resolve=>setImmediate(resolve));
   const channel=w.document.getElementById('studioInboxChannel');
   channel.value='WhatsApp';channel.dispatchEvent(new w.Event('change'));
   await new Promise(resolve=>setImmediate(resolve));
-  assert(requests.some(url=>url.includes('channel=WhatsApp')));
+  assert(requests.some(url=>url.includes('mailbox=workspace')&&url.includes('channel=WhatsApp')));
   assert(w.document.querySelector('[aria-label="WhatsApp"] svg'));
   await w.document.querySelector('[data-inbox-message]').onclick();
   const pane=w.document.getElementById('messageConversationPane');
@@ -307,5 +311,43 @@ test('WhatsApp Inbox filters, marks messages read and queues text replies in the
   assert.equal(posts[0].isInternal,false);
   assert.equal(posts[0].replyToMessageId,inbound);
   assert.match(posts[0].requestId,/^[a-f0-9-]{36}$/);
+ } finally {dom.window.close();}
+});
+
+test('New WhatsApp messages preselect the default number and allow a different sender',async()=>{
+ const {dom,w}=fixture();
+ try{
+  const base=w.json, posts=[];
+  const route='/api/messages/whatsapp/compose';
+  const senders=[{phoneNumberId:'101',label:'Main line'},{phoneNumberId:'100',label:'Bookings'}];
+  w.json=async(url,options)=>{
+   if(url===route){
+    if(!options)return {senders};
+    posts.push(JSON.parse(options.body));
+    return {conversationId:'whatsapp-compose'};
+   }
+   if(url==='/api/conversations/whatsapp-compose')return {channel:'WhatsApp',messages:[],subject:'WhatsApp enquiry',contactAddress:'+18765550101'};
+   if(url==='/api/conversations/whatsapp-compose/whatsapp')return {messages:[],templates:[],canSend:true,senderLabel:'Main line'};
+   return base(url,options);
+  };
+  await w.showStudioMessages();
+  const compose=[...w.document.querySelectorAll('button')].find(button=>button.textContent==='New WhatsApp message');
+  compose.click();
+  let form=w.document.querySelector('dialog form');
+  assert.equal(form.elements.phoneNumberId.value,'101');
+  assert.equal(form.elements.phoneNumberId.selectedOptions[0].textContent,'Main line');
+  form.elements.number.value='+18765550101';
+  await form.onsubmit({preventDefault(){}});
+  assert.match(w.document.getElementById('studioMessageContext').textContent,/Main line/);
+
+  compose.click();
+  form=w.document.querySelector('dialog form');
+  form.elements.phoneNumberId.value='100';
+  form.elements.number.value='+18765550101';
+  await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(posts,[
+   {number:'+18765550101',phoneNumberId:'101'},
+   {number:'+18765550101',phoneNumberId:'100'}
+  ]);
  } finally {dom.window.close();}
 });

@@ -144,7 +144,19 @@ public sealed class GalleryPushWorker(StudioDatabase database,IFileStorage stora
                     if(media.Count==0||media.Count!=JsonSerializer.Deserialize<JsonElement>(p.Manifest).GetArrayLength())throw new InvalidOperationException("Pinned media unavailable.");
                     var staged=await site.PostJson("/api/v1/galleries",new{id=p.Id,clientId=p.Client.ToString("D"),title=p.Title,clientName=p.ClientName,sessionDate=p.SessionDate,finalDeliveryAvailable=true,items=media.Select(m=>new{versionId=m.Version,fileName=m.Name,collection=m.Collection}).ToArray()},ct);
                     var stored=staged.TryGetProperty("storedVersionIds",out var versions)?versions.EnumerateArray().Select(x=>x.GetGuid()).ToHashSet():new HashSet<Guid>();
-                    foreach(var m in media.Where(m=>!stored.Contains(m.Version))){await using var file=await storage.OpenReadAsync("VersionStore/"+m.Path,ct);await site.PutFile($"/api/v1/galleries/{p.Id:D}/media/{m.Version:D}",file,m.Type,ct);}
+                    int transferred=media.Count(m=>stored.Contains(m.Version));
+                    WorkflowStore.Sql(c,null,"""
+                      insert into studio_gallery_exports(publication_id,state,job_id,client_id,transferred_photo_count)
+                      values($1,'Pending',$2,$3,$4) on conflict(publication_id) do update
+                      set state='Pending',last_error=null,transferred_photo_count=excluded.transferred_photo_count
+                      """,p.Id,p.Job,p.Client,transferred);
+                    foreach(var m in media.Where(m=>!stored.Contains(m.Version)))
+                    {
+                        await using var file=await storage.OpenReadAsync("VersionStore/"+m.Path,ct);
+                        await site.PutFile($"/api/v1/galleries/{p.Id:D}/media/{m.Version:D}",file,m.Type,ct);
+                        WorkflowStore.Sql(c,null,"update studio_gallery_exports set transferred_photo_count=$2 where publication_id=$1",
+                            p.Id,++transferred);
+                    }
                     // The review conversation and export state commit together. A retry reuses the conversation.
                     using var tx=c.BeginTransaction();
                     Guid conversation=WorkflowStore.Scalar(c,tx,"select coalesce((select conversation_id from studio_gallery_exports where publication_id=$1),(select conversation_id from studio_messages where external_message_id=$2))",p.Id,"gallery-publication:"+p.Id) is Guid existing?existing:Guid.NewGuid();

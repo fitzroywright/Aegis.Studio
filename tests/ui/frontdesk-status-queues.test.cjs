@@ -94,7 +94,7 @@ test('the appointment sidebar shows one deposit explanation and keeps distinct c
         if(url==='/api/jobs/expected/connected-workflow')return {data:{stage:'Pending'},canFrontDesk:true,bookingConfirmationBlocker:blocker};
         if(url==='/api/work/next-actions')return [
             {kind:'job',entityId:'expected',action,canManage:true},
-            {kind:'enquiry',entityId:'inquiry',action:{key:'reply',title:'Reply to enquiry',reason:'The customer is waiting for a reply.'},canManage:true}
+            {kind:'enquiry',entityId:'inquiry',action:{key:'match-client',title:'Assign a client',reason:'The sender has not been matched to a client record.'},canManage:true}
         ];
     };
     w.eval(readFileSync(resolve(__dirname,'../../Aegis.Studio.Web/wwwroot/studio-next-actions.js'),'utf8'));
@@ -121,9 +121,9 @@ test('the appointment sidebar shows one deposit explanation and keeps distinct c
     selectEnquiries(w);
     await settle();
     const enquiry=w.document.querySelector('.fd-enquiry-panel');
-    assert.equal(enquiry.querySelector('[data-next-activate]'),null);
+    assert.match(enquiry.querySelector('[data-next-activate]').textContent,/Assign a client/);
     assert.equal(enquiry.querySelector('[data-fd-conversation]').textContent,'Reply');
-    assert.match(enquiry.querySelector('.studio-next-reason').textContent,/waiting for a reply/);
+    assert.match(enquiry.querySelector('.studio-next-reason').textContent,/not been matched to a client record/);
 });
 
 test('the future appointment countdown switches to the arrival flow at midnight in Jamaica', async t => {
@@ -195,4 +195,42 @@ test('past appointments show the last recorded stage or that no arrival was reco
     assert.equal(w.document.querySelector('.fd-arrival-progress'), null);
     assert.equal(w.document.querySelector('[data-fd-reception-action]'), null);
     assert.equal((await select('expected')).textContent, 'No arrival recorded');
+});
+
+ test('email message sidebar displays original To addresses, not sender or workspace guesses', async t => {
+    const {w, fixture, render, settle} = setup(t);
+    let recipientAddresses=['studio@example.test','alias@example.test'];
+    fixture.custom=url=>url==='/api/conversations/inquiry'?{channel:'Email',messages:[
+        {visibility:'Internal',body:'Private note',recipientAddresses:['wrong@example.test']},
+        {visibility:'External',body:'Please quote.\n\nOn Monday, Studio wrote:\n> Previous message',recipientAddresses}
+    ]}:undefined;
+    await render();
+    selectEnquiries(w);
+    await settle();
+    const recipient=()=>w.document.querySelector('.fd-context-title [data-fd-message-recipient]');
+    assert.equal(recipient().textContent,'To: studio@example.test, alias@example.test');
+    assert.match(w.document.querySelector('.fd-message-box p').textContent,/^Please quote\./);
+    const box=w.document.querySelector('.fd-message-box');
+    const body=box.querySelector(':scope > .fd-message-body');
+    const footer=box.querySelector(':scope > .fd-message-footer');
+    const toggle=footer.querySelector('[data-fd-expand-email]');
+    assert.ok(toggle);
+    assert.equal(body.nextElementSibling,footer);
+    assert.equal(body.contains(toggle),false);
+    assert.equal(toggle.checked,false);
+    assert.equal(body.querySelector('[data-fd-full-email]').hidden,true);
+    body.scrollTop=100;
+    toggle.click();
+    assert.equal(body.querySelector('p').hidden,true);
+    assert.equal(body.querySelector('[data-fd-full-email]').hidden,false);
+    assert.equal(body.scrollTop,0);
+    toggle.click();
+    assert.equal(body.querySelector('p').hidden,false);
+    assert.equal(body.querySelector('[data-fd-full-email]').hidden,true);
+    recipientAddresses=[];
+    w.fdTest.clearDetails();
+    await render();
+    selectEnquiries(w);
+    await settle();
+    assert.equal(recipient().textContent,'To: Not recorded');
 });

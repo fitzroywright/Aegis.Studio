@@ -62,3 +62,9 @@ create table if not exists studio_shared_message_reads(
 );
 
 alter table studio_email_intake_receipts add column if not exists original_subject text;
+
+-- Recover historical recipients only from an actual stored To header, never the current workspace address.
+update studio_messages m set recipient_header=h.value
+from studio_email_intake_receipts r
+cross join lateral (select value from jsonb_each_text(r.internet_headers) where lower(key)='to' limit 1) h
+where m.external_message_id=r.external_message_id and m.recipient_header is null and btrim(h.value)<>'';

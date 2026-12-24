@@ -167,7 +167,7 @@ test('viewer crosses API pages, skips documents and fetches only the open job',a
   w.json=async(url,options)=>{
    if(url.startsWith('/api/jobs/job/media?')){
     requests.push(url);const q=new URL(url,'https://studio.test').searchParams;
-    if(q.get('limit')==='12')return {assets:[assets[99]],subjects:[],collections:['Selections'],totalAssets:103,totalSubjects:0,hasMore:false};
+    if(q.get('limit')==='24')return {assets:[assets[99]],subjects:[],collections:['Selections'],totalAssets:103,totalSubjects:0,hasMore:false};
     const matching=assets.filter(a=>!q.get('after')||a.id>q.get('after'));return {assets:matching.slice(0,100),subjects:[],collections:['Selections'],totalAssets:103,totalSubjects:0,hasMore:matching.length>100};
    }
    return original(url,options);
