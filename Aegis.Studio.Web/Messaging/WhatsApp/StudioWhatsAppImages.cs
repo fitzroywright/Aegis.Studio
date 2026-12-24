@@ -10,24 +10,24 @@ using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
 
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
-internal sealed class StudioWhatsAppImages(StudioWhatsAppOptions options, IHttpClientFactory clients,
+internal sealed class StudioWhatsAppImages(IHttpClientFactory clients,
     ISecretProvider secrets, AttachmentStore attachments, StudioDatabase database)
 {
     private const int MaximumImageBytes = 5 * 1024 * 1024;
     internal const string RejectedCode = "ImageRejected";
 
-    internal async Task ImportAsync(WhatsAppEvent item, WhatsAppIncoming incoming, Guid conversationId,
+    internal async Task ImportAsync(StudioWhatsAppOptions sender, WhatsAppEvent item, WhatsAppIncoming incoming, Guid conversationId,
         Guid messageId, CancellationToken token)
     {
         var media = Field(Field(item.Payload, "message"), "image");
         string? mediaId = Text(media, "id");
         if (!StudioWhatsAppOptions.IsMetaId(mediaId)) throw Rejected();
 
-        string sourceKey = $"whatsapp:{options.Scope}:{incoming.Id}";
+        string sourceKey = $"whatsapp:{sender.Scope}:{incoming.Id}";
         var attachment = attachments.GetBySourceKey(sourceKey);
         if (attachment is null)
         {
-            var (bytes, mime, filename) = await DownloadAsync(mediaId!, media, token);
+            var (bytes, mime, filename) = await DownloadAsync(sender, mediaId!, media, token);
             attachment = await attachments.AddBytesAsync(conversationId, filename, mime, bytes, "External",
                 "WhatsApp", token, sourceKey, correlationId: messageId.ToString("D"));
         }
@@ -48,18 +48,18 @@ internal sealed class StudioWhatsAppImages(StudioWhatsAppOptions options, IHttpC
     }
 
     private async Task<(byte[] Bytes, string Mime, string FileName)> DownloadAsync(
-        string mediaId, JsonElement media, CancellationToken token)
+        StudioWhatsAppOptions sender, string mediaId, JsonElement media, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         CancellationToken ct = deadline.Token;
 
-        string? accessToken = await ReadSecretAsync(secrets, options.AccessTokenSecretName, ct);
+        string? accessToken = await ReadSecretAsync(secrets, sender.AccessTokenSecretName, ct);
         if (accessToken is null) throw new WhatsAppDispatchException("ImageTokenUnavailable");
 
         using var client = clients.CreateClient(StudioWhatsAppChannel.ClientName);
         client.MaxResponseContentBufferSize = 64 * 1024;
-        using var lookup = Request($"https://graph.facebook.com/{options.GraphApiVersion}/{mediaId}?phone_number_id={options.PhoneNumberId}", accessToken);
+        using var lookup = Request($"https://graph.facebook.com/{sender.GraphApiVersion}/{mediaId}?phone_number_id={sender.PhoneNumberId}", accessToken);
         using var metadata = await client.SendAsync(lookup, HttpCompletionOption.ResponseContentRead, ct);
         metadata.EnsureSuccessStatusCode();
         using var json = JsonDocument.Parse(await metadata.Content.ReadAsByteArrayAsync(ct));

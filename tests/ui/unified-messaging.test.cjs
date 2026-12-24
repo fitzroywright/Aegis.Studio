@@ -8,6 +8,8 @@ const source=fs.readFileSync(path.join(__dirname,'../../Aegis.Studio.Web/wwwroot
 function fixture(){
     const dom=new JSDOM('<div id="conversationView"></div><div id="genericView"></div>',{url:'https://studio.test/',runScripts:'outside-only'});
     const w=dom.window,requests=[];
+    w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
     w.genericView=w.document.getElementById('genericView');w.conversationView=w.document.getElementById('conversationView');
     w.esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     w.StudioPage={begin:()=>()=>true,html:o=>o.content,bind(){},setCount(){}};
@@ -197,8 +199,6 @@ test('System Message opens its complete original in the Unified Inbox reading pa
 
 test('New Message autocompletes clients and staff into removable recipient tokens',async t=>{
  const {dom,w}=fixture();t.after(()=>dom.window.close());
- w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
- w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
  const read=w.json,requests=[];
  w.json=url=>url==='/api/messages/address-book'?Promise.resolve([
   {id:'client-1',displayName:'Élise Wright',emailAddress:'elise@example.test',contactType:'Client',status:'Active',deliveryMode:'ExternalOnly'},
@@ -311,5 +311,43 @@ test('WhatsApp Inbox filters, marks messages read and queues text replies in the
   assert.equal(posts[0].isInternal,false);
   assert.equal(posts[0].replyToMessageId,inbound);
   assert.match(posts[0].requestId,/^[a-f0-9-]{36}$/);
+ } finally {dom.window.close();}
+});
+
+test('New WhatsApp messages preselect the default number and allow a different sender',async()=>{
+ const {dom,w}=fixture();
+ try{
+  const base=w.json, posts=[];
+  const route='/api/messages/whatsapp/compose';
+  const senders=[{phoneNumberId:'101',label:'Main line'},{phoneNumberId:'100',label:'Bookings'}];
+  w.json=async(url,options)=>{
+   if(url===route){
+    if(!options)return {senders};
+    posts.push(JSON.parse(options.body));
+    return {conversationId:'whatsapp-compose'};
+   }
+   if(url==='/api/conversations/whatsapp-compose')return {channel:'WhatsApp',messages:[],subject:'WhatsApp enquiry',contactAddress:'+18765550101'};
+   if(url==='/api/conversations/whatsapp-compose/whatsapp')return {messages:[],templates:[],canSend:true,senderLabel:'Main line'};
+   return base(url,options);
+  };
+  await w.showStudioMessages();
+  const compose=[...w.document.querySelectorAll('button')].find(button=>button.textContent==='New WhatsApp message');
+  compose.click();
+  let form=w.document.querySelector('dialog form');
+  assert.equal(form.elements.phoneNumberId.value,'101');
+  assert.equal(form.elements.phoneNumberId.selectedOptions[0].textContent,'Main line');
+  form.elements.number.value='+18765550101';
+  await form.onsubmit({preventDefault(){}});
+  assert.match(w.document.getElementById('studioMessageContext').textContent,/Main line/);
+
+  compose.click();
+  form=w.document.querySelector('dialog form');
+  form.elements.phoneNumberId.value='100';
+  form.elements.number.value='+18765550101';
+  await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(posts,[
+   {number:'+18765550101',phoneNumberId:'101'},
+   {number:'+18765550101',phoneNumberId:'100'}
+  ]);
  } finally {dom.window.close();}
 });

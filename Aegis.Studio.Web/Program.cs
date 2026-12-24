@@ -213,10 +213,10 @@ if (graphEmailEnabled)
     global::Common.Messaging.Hosting.ChannelServiceCollectionExtensions
         .AddMicrosoftGraphEmailMessagingChannel(builder.Services, graphOptions);
 }
-var whatsAppOptions = StudioWhatsAppOptions.Load(builder.Configuration);
-builder.Services.AddSingleton(whatsAppOptions);
+var whatsAppSettings = StudioWhatsAppSettings.Load(builder.Configuration);
+builder.Services.AddSingleton(whatsAppSettings);
 // Hosting Diagnostics includes the query string in its request-start event.
-if (whatsAppOptions.Enabled)
+if (whatsAppSettings.Enabled)
     builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 builder.Services.AddSingleton<StudioWhatsAppInbound>();
 builder.Services.AddSingleton<StudioWhatsAppConversations>();
@@ -224,7 +224,7 @@ builder.Services.AddSingleton<StudioWhatsAppImages>();
 builder.Services.AddHttpClient(StudioWhatsAppChannel.ClientName, client => client.Timeout = TimeSpan.FromSeconds(45))
     .RemoveAllLoggers()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-if (whatsAppOptions.Enabled)
+if (whatsAppSettings.Enabled)
 {
     builder.Services.AddSingleton<StudioWhatsAppChannel>();
     builder.Services.AddSingleton<global::Common.Messaging.IExternalMessageChannel>(sp => sp.GetRequiredService<StudioWhatsAppChannel>());

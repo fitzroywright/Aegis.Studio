@@ -1,6 +1,6 @@
 # WhatsApp text messaging on Atlas
 
-Studio staff can read messages in **Unified Inbox**, filter by **WhatsApp**, and reply in the conversation. To start a conversation, choose **Inbox tools → New WhatsApp message** and enter the recipient’s WhatsApp number with its country code. Meta requires an approved template when the recipient has yet to write to Studio or their 24-hour customer service window has closed. Studio uses the same text messaging workflow for every configured Meta sender. Front Desk displays incoming messages in the usual enquiry layout with a **Reply** action and **Send** button. The reply window closes when Studio queues the reply. The **Source** filter identifies the channel. Received JPEG and PNG images appear with the conversation’s normal attachments for staff with attachment access. If Studio retained an earlier image event and Meta can still supply the file, Studio recovers it automatically. [Meta Cloud API setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) · [Customer service window](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages#customer-service-windows)
+Studio staff can read messages in **Unified Inbox**, filter by **WhatsApp**, and reply in the conversation. To start a conversation, choose **Inbox tools → New WhatsApp message** and enter the recipient’s WhatsApp number with its country code. Studio preselects the default sender. Staff can choose another available number, and replies always use the number that received the original message. Meta requires an approved template when the recipient has yet to write to Studio or their 24-hour customer service window has closed. Studio uses the same text messaging workflow for every configured Meta sender. Front Desk displays incoming messages in the usual enquiry layout with a **Reply** action and **Send** button. The reply window closes when Studio queues the reply. The **Source** filter identifies the channel. Received JPEG and PNG images appear with the conversation’s normal attachments for staff with attachment access. If Studio retained an earlier image event and Meta can still supply the file, Studio recovers it automatically. [Meta Cloud API setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) · [Customer service window](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages#customer-service-windows)
 
 ## Configure the test account
 
@@ -21,6 +21,30 @@ Messaging__WhatsApp__Templates__0__BodyParameters=0
 ```
 
 WhatsApp defaults to disabled and uses the same settings for any configured Meta sender. Use the matching account token. `AllowedParticipants` is an optional Studio rollout restriction that applies to incoming and outgoing messages and delivery receipts. For this demo, set it to the single approved recipient. Meta enforces its own restrictions for developer test numbers. [Meta webhook payload formats](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview)
+
+## Add another Studio number
+
+Register each number with Meta and subscribe the same Meta app to each Messaging account you use. All numbers use the existing callback URL, app secret, and verification token. A sender can use the shared access token if Meta authorizes it for that sender, or point to a separate logical secret in Cerberus. Give staff a recognizable **Send from** label, such as the public number.
+
+When using `Senders`, include the existing number with its original Meta IDs, recipient restrictions and approved templates. Studio uses that pair of IDs to keep its conversations and pending replies connected to the same sender. The legacy configuration above still works for one number.
+
+```ini
+Messaging__WhatsApp__Enabled=true
+Messaging__WhatsApp__DefaultPhoneNumberId=<EXISTING_PHONE_NUMBER_ID>
+Messaging__WhatsApp__Senders__0__PhoneNumberId=<EXISTING_PHONE_NUMBER_ID>
+Messaging__WhatsApp__Senders__0__MessagingAccountId=<EXISTING_MESSAGING_ACCOUNT_ID>
+Messaging__WhatsApp__Senders__0__DisplayName=Main line
+Messaging__WhatsApp__Senders__0__AllowedParticipants__0=<APPROVED_EXISTING_RECIPIENT_IN_E164>
+Messaging__WhatsApp__Senders__0__Templates__0__Name=hello_world
+Messaging__WhatsApp__Senders__0__Templates__0__Language=en_US
+Messaging__WhatsApp__Senders__1__PhoneNumberId=<ADDITIONAL_PHONE_NUMBER_ID>
+Messaging__WhatsApp__Senders__1__MessagingAccountId=<ADDITIONAL_MESSAGING_ACCOUNT_ID>
+Messaging__WhatsApp__Senders__1__DisplayName=Bookings
+Messaging__WhatsApp__Senders__1__AccessTokenSecretName=messaging/whatsapp/bookings/access-token
+Messaging__WhatsApp__Senders__1__AllowedParticipants__0=<APPROVED_ADDITIONAL_RECIPIENT_IN_E164>
+```
+
+The first configured sender is the default when `DefaultPhoneNumberId` is omitted. Studio offers senders only when staff can reply in their configured workspace and preselects the first available sender when the default is unavailable to that staff member. Each sender inherits `GraphApiVersion`, `AccessTokenSecretName`, `DefaultWorkspace` and `AllowedParticipants` from the top-level settings when omitted. Configure approved templates for each sender. Use one entry per Meta phone number ID. [Meta account subscription](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview) · [Meta send endpoint](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages)
 
 ## Enter the secrets in Cerberus
 
@@ -106,6 +130,8 @@ Send the approved template to the test recipient. Reply from that approved accou
 Meta retries webhook delivery with decreasing frequency for up to seven days. Atlas cannot acknowledge new requests while stopped, and delayed retries might arrive after it restarts. For dependable intake across shutdowns, use an always-on signed receiver with a durable queue and forward stored events to Studio. Completed event payloads are cleared after 30 days while message history and deduplication IDs are retained. [Meta webhook retry behavior](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview#webhook-delivery-failure)
 
 ## Rollback
+
+To return to the previous single-number Studio build, restore the previous release and its top-level WhatsApp configuration. Studio keeps the original sender's provider scope and existing inbox history. Preserve the other senders' records and pending deliveries so they can be reviewed or resumed when a build with multiple-number support is restored.
 
 Set `Messaging__WhatsApp__Enabled=false` and restart the Studio demo service. Remove the exact Nginx location and reload after `nginx -t`. Unsubscribe the app from the test Messaging account when retiring the integration. Keep the additive tables and existing inbox history. Keep pending test work for inspection before enabling it again. Rotate or revoke the Meta test token through the operator workflow if the account is being retired.
 

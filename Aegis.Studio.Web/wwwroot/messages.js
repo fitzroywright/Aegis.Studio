@@ -607,23 +607,25 @@
 
     async function attachWhatsAppCompose(toolList) {
         const route='/api/messages/whatsapp/compose';
-        try { await json(route); } catch { return; }
-        if(!toolList.isConnected) return;
+        let senders;
+        try { ({senders}=await json(route)); } catch { return; }
+        if(!toolList.isConnected || !senders?.length) return;
         const button=document.createElement('button');
         button.className='action';button.type='button';button.textContent='New WhatsApp message';
         toolList.append(button);
         button.onclick=()=>{
+            const senderField=senders.length>1?`<label>Send from<select name="phoneNumberId">${senders.map(sender=>
+                `<option value="${esc(sender.phoneNumberId)}">${esc(sender.label)}</option>`).join('')}</select></label>`:'';
             const dialog=studioDialog('New WhatsApp message',`<form class="studio-compact-form">
                 <label>Recipient phone number<input name="number" type="tel" placeholder="+1…" required></label>
-                <p role="status"></p>${studioDialogActions('Open conversation')}</form>`,{size:'form'});
+                ${senderField}<p role="status"></p>${studioDialogActions('Open conversation')}</form>`,{size:'form'});
             const form=dialog.querySelector('form');
-            form.querySelector('[data-studio-dialog-cancel]').onclick=()=>dialog.close();
             form.onsubmit=async event=>{
                 event.preventDefault();
                 const submit=form.querySelector('[type=submit]');submit.disabled=true;
                 try {
                     const value=await json(route,{method:'POST',headers:{'Content-Type':'application/json'},
-                        body:JSON.stringify({number:form.elements.number.value})});
+                        body:JSON.stringify({number:form.elements.number.value,phoneNumberId:form.elements.phoneNumberId?.value||senders[0].phoneNumberId})});
                     dialog.close();
                     await openLegacyConversation(value.conversationId);
                 } catch(error) { form.querySelector('[role=status]').textContent=error.message; }
@@ -646,7 +648,7 @@
         const messageStates=new Map((state?.messages||[]).map(message=>[message.messageId,message]));
         const providerMessages=new Map(conversation.messages.map(message=>[message.externalMessageId||messageStates.get(message.id)?.providerMessageId,message]));
         const pane=document.getElementById('messageConversationPane');if(!pane||pane!==target||revision!==threadRevision)return false;
-        setConversationContext(subject,'Client conversation',identities?.identities?.find(i=>i.isDefault)?.label||'Workspace',conversation.contactName);
+        setConversationContext(subject,'Client conversation',state?.senderLabel||identities?.identities?.find(i=>i.isDefault)?.label||'Workspace',conversation.contactName);
         const senders=(identities?.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
         const replyChoices=whatsapp?[{type:'WhatsApp',label:'Reply'}]:senders.length?senders:[{type:'Workspace',label:'Reply'}];
         const defaultSender=senders.find(identity=>identity.type===identities?.defaultIdentity)?.type||senders.find(identity=>identity.isDefault)?.type||senders[0]?.type||'Workspace';

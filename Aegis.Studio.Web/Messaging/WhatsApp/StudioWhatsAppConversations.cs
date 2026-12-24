@@ -11,25 +11,22 @@ using static Aegis.Studio.Web.Messaging.StudioUnifiedMessaging;
 
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
-internal sealed class StudioWhatsAppConversations(StudioDatabase database, StudioWhatsAppOptions options,
+internal sealed class StudioWhatsAppConversations(StudioDatabase database, StudioWhatsAppSettings settings,
     StudioStore store, WorkspaceStore workspaces, WorkspaceAccessService workspaceAccess, JobAccessService jobs)
 {
     internal static void Map(WebApplication app)
     {
         var inbox = app.MapGroup("/api/messages/whatsapp").RequireAuthorization();
-        inbox.MapGet("/compose", (ClaimsPrincipal user, StudioWhatsAppConversations service) => Execute(() =>
-        {
-            service.AssertCanStart(user);
-            return Results.NoContent();
-        }));
+        inbox.MapGet("/compose", (ClaimsPrincipal user, StudioWhatsAppConversations service) =>
+            Execute(() => Results.Ok(new { senders = service.ComposeOptions(user) })));
         inbox.MapPost("/compose", (StartRequest input, ClaimsPrincipal user, StudioWhatsAppConversations service) =>
-            Execute(() => Results.Ok(new { conversationId = service.Start(input.Number, user) })));
+            Execute(() => Results.Ok(new { conversationId = service.Start(input, user) })));
         app.MapGet("/api/conversations/{id:guid}/whatsapp", (Guid id, ClaimsPrincipal user, StudioWhatsAppConversations service) =>
             Execute(() => Results.Ok(service.State(id, user)))).RequireAuthorization();
         var admin = app.MapGroup("/api/admin/whatsapp").RequireAuthorization(new AuthorizeAttribute { Roles = "Administrator" });
-        admin.MapGet("/failed-events", (StudioWhatsAppOptions settings, StudioWhatsAppInbound inbound) =>
+        admin.MapGet("/failed-events", (StudioWhatsAppSettings settings, StudioWhatsAppInbound inbound) =>
             settings.Enabled ? Results.Ok(inbound.Failures()) : Results.NotFound());
-        admin.MapPost("/retry-inbound", (StudioWhatsAppOptions settings, StudioWhatsAppInbound inbound) =>
+        admin.MapPost("/retry-inbound", (StudioWhatsAppSettings settings, StudioWhatsAppInbound inbound) =>
         {
             if (!settings.Enabled) return Results.NotFound();
             inbound.RetryFailed();
@@ -37,15 +34,15 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
         });
     }
 
-    internal Guid GetOrCreate(NpgsqlConnection c, NpgsqlTransaction tx, string number, string name, string providerSender, DateTimeOffset? inboundAt)
+    internal Guid GetOrCreate(NpgsqlConnection c, NpgsqlTransaction tx, StudioWhatsAppOptions sender, string number, string name, string providerSender, DateTimeOffset? inboundAt)
     {
-        LockRequest(c, tx, "whatsapp-contact:" + options.Scope + ":" + number);
+        LockRequest(c, tx, "whatsapp-contact:" + sender.Scope + ":" + number);
         using var find = new NpgsqlCommand("""
             update studio_whatsapp_contacts set last_inbound_at=greatest(last_inbound_at,$3::timestamptz),
                 provider_sender=case when $3::timestamptz is null then provider_sender else $4 end
             where provider_scope=$1 and participant=$2 returning conversation_id
             """, c, tx);
-        Add(find, options.Scope, number, inboundAt, providerSender);
+        Add(find, sender.Scope, number, inboundAt, providerSender);
         if (find.ExecuteScalar() is Guid existing) return existing;
 
         Guid id = Guid.NewGuid();
@@ -59,42 +56,50 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
             insert into studio_whatsapp_contacts(provider_scope,participant,conversation_id,provider_sender,last_inbound_at)
             select $7,$5,id,$8,$9::timestamptz from created
             """, c, tx);
-        Add(insert, id, DefaultWorkspace().Id, "WhatsApp · " + name, name, number, client, options.Scope, providerSender, inboundAt);
+        var workspace = DefaultWorkspace(sender) ?? throw new WhatsAppDispatchException("Choose one enabled workspace for incoming messages.");
+        Add(insert, id, workspace.Id, "WhatsApp · " + name, name, number, client, sender.Scope, providerSender, inboundAt);
         insert.ExecuteNonQuery();
         if (client.HasValue) StudioInquiryAssociations.History(c, tx, id, null, "Automatic client match", "Studio WhatsApp", null, client);
         return id;
     }
 
-    private Guid Start(string number, ClaimsPrincipal user)
+    internal Guid Start(StartRequest input, ClaimsPrincipal user)
     {
-        AssertCanStart(user);
-        string normalized = StudioWhatsAppOptions.Normalize(number) ?? throw new ArgumentException("Enter a valid WhatsApp number with its country code.");
-        if (!options.Allows(normalized)) throw new WhatsAppDispatchException("This recipient is outside the configured WhatsApp recipient list.");
+        var eligible = AvailableSenders(user);
+        var sender = input.PhoneNumberId is null
+            ? eligible[0]
+            : eligible.FirstOrDefault(sender => sender.PhoneNumberId == input.PhoneNumberId) ?? throw new UnauthorizedAccessException();
+        string number = StudioWhatsAppOptions.Normalize(input.Number) ?? throw new ArgumentException("Enter a valid WhatsApp number with its country code.");
+        if (!sender.Allows(number)) throw new WhatsAppDispatchException("This recipient is outside the configured WhatsApp recipient list.");
         using var c = database.OpenConnection();
         using var tx = c.BeginTransaction();
-        Guid id = GetOrCreate(c, tx, normalized, normalized, normalized.TrimStart('+'), null);
+        Guid id = GetOrCreate(c, tx, sender, number, number, number.TrimStart('+'), null);
         var conversation = store.GetConversation(id);
         if (conversation is not null && !Can(conversation, user, "ReplyRequester")) throw new UnauthorizedAccessException();
         tx.Commit();
         return id;
     }
 
-    private void AssertCanStart(ClaimsPrincipal user)
+    internal IReadOnlyList<ComposeSender> ComposeOptions(ClaimsPrincipal user) =>
+        AvailableSenders(user).Select(sender => new ComposeSender(sender.PhoneNumberId, sender.Label)).ToArray();
+
+    private StudioWhatsAppOptions[] AvailableSenders(ClaimsPrincipal user)
     {
-        if (!options.Enabled) throw new KeyNotFoundException();
-        if (!workspaceAccess.HasPermission(user, DefaultWorkspace().Id, "ReplyRequester")) throw new UnauthorizedAccessException();
+        if (!settings.Enabled) throw new KeyNotFoundException();
+        var eligible = settings.Senders.Where(sender => DefaultWorkspace(sender) is { } workspace &&
+            workspaceAccess.HasPermission(user, workspace.Id, "ReplyRequester")).ToArray();
+        return eligible.Length > 0 ? eligible : throw new UnauthorizedAccessException();
     }
 
-    private StudioWorkspaceDefinition DefaultWorkspace()
+    private StudioWorkspaceDefinition? DefaultWorkspace(StudioWhatsAppOptions sender)
     {
-        if (string.Equals(options.DefaultWorkspace, "Unassigned", StringComparison.OrdinalIgnoreCase))
-            return workspaces.Get(WorkflowRules.UnassignedWorkspaceId) is { IsEnabled: true } unassigned
-                ? unassigned : throw new WhatsAppDispatchException("The Unassigned workspace is unavailable.");
+        if (string.Equals(sender.DefaultWorkspace, "Unassigned", StringComparison.OrdinalIgnoreCase))
+            return workspaces.Get(WorkflowRules.UnassignedWorkspaceId) is { IsEnabled: true } unassigned ? unassigned : null;
 
-        var matches = workspaces.GetAll().Where(w => w.Name.Equals(options.DefaultWorkspace, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(w.RouteKey, options.DefaultWorkspace, StringComparison.OrdinalIgnoreCase) ||
-            w.Id.ToString("D") == options.DefaultWorkspace).ToArray();
-        return matches.Length == 1 ? matches[0] : throw new WhatsAppDispatchException("Choose one enabled workspace for incoming messages.");
+        var matches = workspaces.GetAll().Where(w => w.Name.Equals(sender.DefaultWorkspace, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(w.RouteKey, sender.DefaultWorkspace, StringComparison.OrdinalIgnoreCase) ||
+            w.Id.ToString("D") == sender.DefaultWorkspace).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     internal IResult Queue(StudioConversation conversation, AddMessageRequest request, ClaimsPrincipal user) => Execute(() =>
@@ -103,7 +108,8 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
         if (request.RequestId is not Guid id || id == Guid.Empty) throw new ArgumentException("A WhatsApp reply identifier is required.");
         string body = request.Body?.Trim() ?? "";
         var validity = Contact(conversation.Id);
-        if (validity.Scope != options.Scope || !options.Allows(validity.Number))
+        var sender = settings.ByScope(validity.Scope);
+        if (sender is null || !sender.Allows(validity.Number))
             throw new WhatsAppDispatchException("This conversation is unavailable for the configured WhatsApp account or recipient restrictions.");
         string actor = CurrentUser(user);
         var metadata = new Dictionary<string, string> { ["WhatsApp.Scope"] = validity.Scope };
@@ -119,7 +125,7 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
 
         if (request.WhatsAppTemplate is string name)
         {
-            var template = options.ApprovedTemplate(name, request.WhatsAppTemplateLanguage)
+            var template = sender.ApprovedTemplate(name, request.WhatsAppTemplateLanguage)
                 ?? throw new ArgumentException("Choose an approved WhatsApp template.");
             var fields = request.WhatsAppTemplateParameters ?? [];
             if (fields.Length != template.BodyParameters || fields.Any(p => string.IsNullOrWhiteSpace(p) || p.Length > 1024 || p.Contains('|')))
@@ -163,7 +169,7 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
                 sending_identity_type,delivery_channel,delivery_metadata)
             select id,$2,$6,$7,$8,$5,'Pending',now(),'Reply',$3,'Workspace','WhatsApp',$9::jsonb from created
             """, c, tx);
-        Add(insert, id, conversation.Id, actor, user.Identity?.Name ?? actor, body, options.PhoneNumberId, validity.Number,
+        Add(insert, id, conversation.Id, actor, user.Identity?.Name ?? actor, body, sender.PhoneNumberId, validity.Number,
             conversation.Subject, JsonSerializer.Serialize(metadata));
         insert.ExecuteNonQuery();
         tx.Commit();
@@ -182,7 +188,7 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
         return (r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetFieldValue<DateTimeOffset>(2));
     }
 
-    internal void CheckDispatch(Guid delivery, string number, IReadOnlyDictionary<string, string> metadata)
+    internal void CheckDispatch(StudioWhatsAppOptions sender, Guid delivery, string number, IReadOnlyDictionary<string, string> metadata)
     {
         using var c = database.OpenConnection();
         using var query = new NpgsqlCommand("""
@@ -192,15 +198,16 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
                    and studio_crm_normalize_phone(p.phone)=substring($3 from 2) and not studio_crm_channel_allowed(p.id,'WhatsApp'))
             from studio_outbound_email e join studio_conversations v on v.id=e.conversation_id
             join studio_whatsapp_contacts w on w.conversation_id=v.id left join studio_jobs j on j.id=v.job_id
-            where e.id=$1 and w.provider_scope=$2 and w.participant=$3 and e.to_address=$3 and e.delivery_channel='WhatsApp'
+            where e.id=$1 and w.provider_scope=$2 and w.participant=$3 and e.to_address=$3
+                and e.from_address=$4 and e.delivery_channel='WhatsApp'
             """, c);
-        Add(query, delivery, options.Scope, number);
+        Add(query, delivery, sender.Scope, number, sender.PhoneNumberId);
         using var r = query.ExecuteReader();
         if (!r.Read() || !r.GetBoolean(1)) throw new WhatsAppDispatchException("Client communication preferences or routing block WhatsApp.");
         bool open = !r.IsDBNull(0) && r.GetFieldValue<DateTimeOffset>(0) > DateTimeOffset.UtcNow;
         if (metadata.GetValueOrDefault("WhatsAppTemplateName") is string name)
         {
-            if (options.ApprovedTemplate(name, metadata.GetValueOrDefault("WhatsAppTemplateLanguage")) is null)
+            if (sender.ApprovedTemplate(name, metadata.GetValueOrDefault("WhatsAppTemplateLanguage")) is null)
                 throw new WhatsAppDispatchException("The WhatsApp template is no longer configured.");
         }
         else if (!open) throw ClosedWindow();
@@ -226,8 +233,14 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
             messageId = r.GetGuid(0), replyTo = ReadText(r, 1), status = ReadText(r, 2),
             detail = ReadText(r, 3), providerMessageId = ReadText(r, 4)
         });
-        return new { contact.WindowCloses, messages, canSend = contact.Scope == options.Scope && options.Allows(contact.Number) &&
-            Can(conversation, user, "ReplyRequester"), templates = options.Templates };
+        var sender = settings.ByScope(contact.Scope);
+        return new
+        {
+            contact.WindowCloses, messages,
+            canSend = sender?.Allows(contact.Number) == true && Can(conversation, user, "ReplyRequester"),
+            templates = sender?.Templates ?? [],
+            senderLabel = settings.Senders.Count > 1 ? sender?.Label : null
+        };
     }
 
     private bool Can(StudioConversation c, ClaimsPrincipal user, string permission) =>
@@ -250,5 +263,6 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
         }
     }
 
-    internal sealed record StartRequest(string Number);
+    internal sealed record StartRequest(string Number, string? PhoneNumberId = null);
+    internal sealed record ComposeSender(string PhoneNumberId, string Label);
 }
