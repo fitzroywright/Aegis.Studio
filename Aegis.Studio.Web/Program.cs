@@ -549,8 +549,10 @@ app.MapGet("/api/conversations/{id:guid}", (Guid id, ClaimsPrincipal user, Studi
     bool allowed = value.Channel == "WhatsApp" && value.JobId is Guid whatsappJob
         ? jobAccess.HasPermission(user, whatsappJob, "ViewConversation")
         : workspaceAccess.HasPermission(user, value.WorkspaceId, "View") || (value.JobId.HasValue && jobAccess.HasPermission(user, value.JobId.Value, "ViewConversation"));
-    return allowed ? Results.Ok(value) : Results.Forbid();
+    return allowed ? Results.Ok(store.WithMessagePresentation(value)) : Results.Forbid();
 });
+app.MapGet("/api/jobs/{id:guid}/conversation-links", (Guid id, ClaimsPrincipal user, StudioStore store, JobAccessService access) =>
+    access.HasPermission(user, id, "ViewConversation") ? Results.Ok(store.GetJobConversationIds(id)) : Results.Forbid());
 app.MapPost("/api/interactions", (IncomingInteractionRequest request, ClaimsPrincipal user, StudioStore store, NotificationService notifications, WorkspaceAccessService access) =>
 {
     if (request.WorkspaceId.HasValue && !access.HasPermission(user, request.WorkspaceId.Value, "ReplyRequester")) return Results.Forbid();
@@ -841,7 +843,7 @@ app.MapGet("/api/conversations/{id:guid}/attachments", (Guid id, ClaimsPrincipal
 {
     StudioConversation? conversation = store.GetConversation(id); if (conversation is null) return Results.NotFound();
     bool allowed = workspaceAccess.HasPermission(user, conversation.WorkspaceId, "ViewAttachments") || (conversation.JobId.HasValue && jobAccess.HasPermission(user, conversation.JobId.Value, "ViewAttachments"));
-    return allowed ? Results.Ok(attachments.GetForConversation(id)) : Results.Forbid();
+    return allowed ? Results.Ok(attachments.GetForConversation(id, includeMessageLinks: true)) : Results.Forbid();
 });
 app.MapPost("/api/conversations/{id:guid}/attachments", async (Guid id, IFormFile file, string? visibility, ClaimsPrincipal user, StudioStore store, AttachmentStore attachments, WorkspaceAccessService workspaceAccess, JobAccessService jobAccess, StudioOperationsFlowPublisher operationsFlows, CancellationToken token) =>
 {

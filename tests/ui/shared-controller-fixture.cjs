@@ -31,7 +31,7 @@ function api(u){const p=u.pathname;
  if(p==='/api/frontdesk/clients')return jobs.map((j,i)=>({id:j.clientId,displayName:j.clientName,email:'client'+i+'@example.invalid',phone:'876-555-000'+i}));
  if(p==='/api/notifications')return jobs.map((j,i)=>({id:'n'+i,subject:j.title,eventType:'WorkspaceMessage',body:'Please confirm our session and delivery timing.',referenceType:'Job',referenceId:j.id,isRead:false,createdAtUtc:iso(10)}));
  if(p.includes('/sending-identities'))return {identities:[{type:'Workspace',isDefault:true},{type:'Self'}]};
- if(p.includes('/conversations/c'))return {id:'c0',channel:'Email',subject:'Client session',contactName:'Sarah Miller',messages:[{id:'m1',body:'Please confirm our session and package.',authorDisplayName:'Sarah Miller',visibility:'External',createdAt:iso(10,-1)}]};
+ if(/^\/api\/conversations\/c\d$/.test(p))return {id:p.split('/').pop(),channel:'Email',subject:'Client session',contactName:'Sarah Miller',messages:[{id:'m1',body:'Please confirm our session and package.',author:'Sarah Miller',direction:'Incoming',visibility:'External',createdAt:iso(10,-1)}]};
  if(p.includes('/messages/threads/Job/'))return {id:'thread'};if(p.includes('/messages/threads/'))return [];
  if(p.includes('settings'))return {};
  return [];

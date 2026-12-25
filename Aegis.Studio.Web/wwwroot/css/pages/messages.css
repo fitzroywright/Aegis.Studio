@@ -208,9 +208,6 @@
   background:var(--inbox-tint);
   overscroll-behavior:contain;
 }
-.st-inbox .studio-chat-message {max-width:none;padding:11px 12px;margin-bottom:8px;border-radius:7px}
-.st-inbox .studio-chat-meta {flex-wrap:wrap;gap:2px 12px}
-.st-inbox .studio-chat-body {font-size:13px}
 .st-inbox .studio-message-composer {grid-template-columns:minmax(0,1fr);flex:none;padding:11px 16px}
 .studio-inbox-reply-label {display:block;margin-bottom:6px;font-weight:700}
 .st-inbox .studio-message-composer textarea {

@@ -581,9 +581,6 @@ function frontDeskNoteDetailsKey(entry){
 }
 function frontDeskSavedNotes(entry){
  const detail=frontDeskDetails.get(frontDeskNoteDetailsKey(entry));
- if(entry.kind==='enquiry'){
-  return (detail?.conversation?.messages||[]).filter(message=>message.visibility==='Internal'&&message.body).reverse();
- }
  const notes=(detail?.notes||[]).filter(note=>note.body);
  const bodies=new Set(notes.map(note=>note.body));
  const instructions=[['Booking instructions',entry.request?.request?.notes],['Session notes',detail?.view?.data?.notes]];
@@ -605,7 +602,7 @@ function frontDeskNotesSection(entry,canWrite,empty){
  return `<section class="fd-reading-group fd-context-notes">
   ${entry.kind==='enquiry'?'<h3>Notes</h3>':''}
   <div class="fd-note-box fd-context-scroll">
-   <div data-fd-saved-notes role="region" aria-label="Saved notes" tabindex="0">${frontDeskNotesMarkup(frontDeskSavedNotes(entry),empty)}</div>
+   ${entry.kind==='enquiry'?'':`<div data-fd-saved-notes role="region" aria-label="Saved notes" tabindex="0">${frontDeskNotesMarkup(frontDeskSavedNotes(entry),empty)}</div>`}
    ${canWrite?`<form class="fd-note-form" data-fd-inline-note>
     <div role="status" data-fd-note-status></div>
     <div class="fd-note-form-heading">
@@ -673,15 +670,54 @@ function bindFrontDeskReadingSplit(host){
   resize(message.offsetHeight+delta);
  };
 }
-function frontDeskMessageSection(content,actions,dismissible,label,collapsed=false,recipientMarkup=''){
+function frontDeskMessageSection(content,actions,dismissible,{title='Conversation',system=false}={}){
  return `<section class="fd-reading-group fd-message-section">
-  <div class="fd-context-title"><h3>Message</h3>${recipientMarkup}${dismissible?frontDeskDismissButton:''}</div>
+  <div class="fd-context-title"><h3>${title}</h3>${dismissible?frontDeskDismissButton:''}</div>
   <div class="fd-message-box">
-   <div class="fd-message-body" role="region" aria-label="${esc(label)}" tabindex="0">${content}</div>
-   ${collapsed?'<div class="fd-message-footer"><label class="fd-expand-email"><input type="checkbox" data-fd-expand-email autocomplete="off"> Show Hidden Content</label></div>':''}
+   <div class="fd-message-body" ${system?'':'data-fd-conversation-history'} role="region" aria-label="${title}" tabindex="0">${content}</div>
   </div>
   ${actions?`<div class="fd-context-actions fd-message-actions">${actions}</div>`:''}
  </section>`;
+}
+function frontDeskConversationContent(state, preview){
+ if((!state||state.loading||state.error)&&preview?.body)
+  return StudioConversation.render([preview],{timeZone:frontDeskTimeZone});
+ if(!state||state.loading)return '<p role="status">Loading conversation…</p>';
+ if(state.error)return '<p role="status">Conversation unavailable.</p>';
+ const {own,related}=state;
+ return StudioConversation.render(frontDeskHistoryMessages(state),
+    {classify:true,showRecipients:true,timeZone:frontDeskTimeZone})
+    + StudioConversation.attachmentList([...(own?.files||[]),...(related?.files||[])]);
+}
+function frontDeskHistoryMessages(state){
+ return [...(state?.own?.messages||[]),...(state?.related?.messages||[]),...(state?.jobMessages||[])];
+}
+function frontDeskBookingConversationId(entry){
+ return frontDeskDetails.get(String(entry.jobId))?.job?.conversationId || entry.job?.conversationId || entry.request?.request?.conversationId;
+}
+function bindFrontDeskConversationActions(entry){
+ const history=genericView.querySelector('[data-fd-conversation-history]');
+ if(!history)return;
+ window.StudioMessages?.bindConversationActions?.(history,()=>refreshFrontDeskConversation(entry));
+ const key=entry.kind==='enquiry'?'enquiry:'+entry.id:'booking-conversation:'+entry.id;
+ StudioConversation.watchDelivery(history,frontDeskHistoryMessages(frontDeskDetails.get(key)));
+}
+function updateFrontDeskConversation(entry,state){
+ if(document.body.dataset.studioView!=='frontdesk'||String(frontDeskSelectedEntry)!==String(entry.id))return;
+ const history=genericView.querySelector('[data-fd-conversation-history]');
+ if(!history)return;
+ history.innerHTML=frontDeskConversationContent(state);
+ bindFrontDeskConversationActions(entry);
+ return history;
+}
+async function refreshFrontDeskConversation(entry){
+ if(entry.kind==='enquiry'){
+  const state=await loadFrontDeskConversation(entry.id);
+  frontDeskDetails.set('enquiry:'+entry.id,state);
+  updateFrontDeskConversation(entry,state);
+ }else{
+  await loadFrontDeskBookingHistory(entry);
+ }
 }
 function frontDeskAppointmentTabs(entry,panels){
  const active=frontDeskAppointmentTab?.entryId===entry.id?frontDeskAppointmentTab.key:'payment';
@@ -739,7 +775,9 @@ function frontDeskSelectedMarkup(entry){
   return `<section class="fd-selected-request fd-context-panel fd-system-panel" aria-label="Selected system message">
    ${frontDeskSubjectMarkup(entry,esc(message.subject),frontDeskGridStatusOf(entry))}
    <div role="alert" data-fd-selection-error></div>
-   ${frontDeskMessageSection(details,actions,true,'System message details')}
+   ${frontDeskMessageSection(StudioConversation.render([{
+    id:message.id,sender:c.provider,createdAtUtc:message.receivedAtUtc,isSystemMessage:true,extra:details
+   }],{timeZone:frontDeskTimeZone}),actions,true,{title:'Message',system:true})}
   </section>`;
  }
  const next=frontDeskNextRow(entry),due=window.StudioNextActions?.due(next);
@@ -751,16 +789,6 @@ function frontDeskSelectedMarkup(entry){
  const nextMarkup='<div data-fd-selected-next></div>';
  if(entry.kind==='enquiry'){
   const enquiryDetail=frontDeskDetails.get('enquiry:'+entry.id),conversation=enquiryDetail?.conversation;
-  const isWhatsApp=conversation?.channel==='WhatsApp'||entry.source==='WhatsApp';
-  const messages=conversation?.messages||[];
-  const original=(isWhatsApp?messages.findLast(message=>message.externalMessageId&&message.body):
-    messages.find(message=>message.visibility!=='Internal'&&message.body))
-   ||{body:entry.enquiry?.body||entry.enquiry?.message||entry.enquiry?.preview};
-  const isEmail=String(conversation?.channel||entry.source).toLowerCase()==='email';
-  const recipients=Array.isArray(original.recipientAddresses)?original.recipientAddresses.join(', '):'';
-  const recipientMarkup=isEmail?`<div data-fd-message-recipient><strong>To:</strong> ${esc(recipients||(enquiryDetail?.error?'Unavailable':conversation?'Not recorded':'Loading…'))}</div>`:'';
-  const message=StudioEmailBody.parts({...original,channel:conversation?.channel||entry.source});
-  const body=message.body.replace(/\r\n?/g,'\n').replace(/\n(?:[^\S\n]*\n){2,}/g,'\n\n');
   const client=frontDeskClients.find(c=>String(c.id)===String(next?.clientId||conversation?.clientId||''));
   return `<section class="fd-selected-request fd-context-panel fd-enquiry-panel" aria-label="Selected enquiry">
    <header class="fd-customer-heading">
@@ -789,16 +817,12 @@ function frontDeskSelectedMarkup(entry){
    ${frontDeskClientGallerySection(client?.id||next?.clientId||conversation?.clientId)}
    <div role="alert" data-fd-selection-error></div>
    <section class="fd-context-section fd-enquiry-reading">
-    ${frontDeskMessageSection(
-     `<p>${body?StudioEmailBody.renderLinks(body):message.collapsed?'No new reply text':'Open the conversation to read the full enquiry.'}</p>
-      ${message.collapsed?`<p hidden data-fd-full-email>${StudioEmailBody.renderLinks(message.original)}</p>`:''}
-      <div class="studio-message-files" data-fd-message-files role="group" aria-label="Conversation attachments" hidden></div>`,
-     next?.canManage?'<button type="button" class="action" data-fd-conversation>Reply</button>':'',
-     entry.enquiry?.canDismiss,'Message text',message.collapsed,recipientMarkup)}
-    <div class="fd-reading-split" role="separator" tabindex="0" aria-label="Resize Message and Notes" aria-orientation="horizontal" aria-valuenow="50" title="Drag up or down to resize Message and Notes">
+    ${frontDeskMessageSection(frontDeskConversationContent(enquiryDetail,{id:entry.id,sender:entry.name,channel:entry.source,
+      createdAtUtc:entry.receivedAtUtc||entry.created,body:entry.enquiry?.body||entry.enquiry?.message||entry.enquiry?.preview}),
+     next?.canManage?'<button type="button" class="action" data-fd-conversation>Reply</button>':'',entry.enquiry?.canDismiss)}
+    ${next?.canManage&&conversation?`<div class="fd-reading-split" role="separator" tabindex="0" aria-label="Resize Message and Notes" aria-orientation="horizontal" aria-valuenow="50" title="Drag up or down to resize Message and Notes">
      <svg width="26" height="22" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7l4-4 4 4M3 11h20M9 15l4 4 4-4"/></svg>
-    </div>
-    ${frontDeskNotesSection(entry,next?.canManage&&conversation,enquiryDetail?.loading?'Loading notes…':enquiryDetail?.error?'Notes unavailable.':undefined)}
+    </div>`+frontDeskNotesSection(entry,true):''}
    </section>
   </section>`;
  }
@@ -860,6 +884,10 @@ function frontDeskSelectedMarkup(entry){
   ['galleries','Client Galleries',galleries],
   ['notes','Notes',frontDeskNotesSection(entry,entry.jobId&&(access.editJob||access.manageProduction),detail?.loading?'Loading notes…':undefined)]
  ])}
+ ${entry.jobId||frontDeskBookingConversationId(entry)?frontDeskMessageSection(
+    frontDeskConversationContent(frontDeskDetails.get('booking-conversation:'+entry.id)),
+    frontDeskBookingConversationId(entry)&&(!entry.jobId||access.replyRequester)
+        ?'<button type="button" class="action" data-fd-conversation>Reply</button>':'',false):''}
  </section>`;
 
 }
@@ -867,11 +895,7 @@ async function bindFrontDeskMessageFiles(host, entry) {
  const key = 'message-files:' + entry.kind + ':' + entry.id;
  let request = frontDeskDetails.get(key);
  if (!request) {
-  const id = encodeURIComponent(entry.id);
-  request = entry.systemMessage
-   ? json('/api/messages/email/' + id + '/original').then(original => original.files)
-   : json('/api/conversations/' + id + '/attachments').then(files =>
-      files.map(file => ({fileName: file.fileName, url: '/api/attachments/' + encodeURIComponent(file.id)})));
+  request = json('/api/messages/email/' + encodeURIComponent(entry.id) + '/original').then(original => original.files);
   frontDeskDetails.set(key, request);
  }
 
@@ -972,13 +996,7 @@ function bindFrontDeskSelection(entry){
  bindFrontDeskAppointmentTabs(host,entry,loadGalleries);
  bindFrontDeskBookingDetails(host,entry);
  bindFrontDeskReadingSplit(host);
- const expand=host.querySelector('[data-fd-expand-email]');
- if(expand)expand.onchange=()=>{
-  const body=host.querySelector('.fd-message-body');
-  body.querySelector('p').hidden=expand.checked;
-  body.querySelector('[data-fd-full-email]').hidden=!expand.checked;
-  body.scrollTop=0;
- };
+ bindFrontDeskConversationActions(entry);
  const files=host.querySelector('[data-fd-message-files]');
  if(files)void bindFrontDeskMessageFiles(files,entry);
  const fail=error=>{if(host.isConnected)host.querySelector('[data-fd-selection-error]').textContent=error.message||String(error);};
@@ -992,8 +1010,12 @@ function bindFrontDeskSelection(entry){
   return;
  }
  host.querySelector('[data-fd-open-selected]')?.addEventListener('click',()=>openFrontDeskJob(entry.jobId).catch(fail));
- host.querySelector('[data-fd-open-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id).catch(fail));
- host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>window.StudioNextActions?.openEnquiry(entry.id,{focusReply:true}).catch(fail));
+ const openConversation=(focusReply,allowLinked=false)=>{
+  const id=entry.kind==='enquiry'?entry.id:frontDeskBookingConversationId(entry);
+  if(id)window.StudioNextActions?.openEnquiry(id,{focusReply,allowLinked,onSent:()=>refreshFrontDeskConversation(entry)}).catch(fail);
+ };
+ host.querySelector('[data-fd-open-conversation]')?.addEventListener('click',()=>openConversation(false));
+ host.querySelector('[data-fd-conversation]')?.addEventListener('click',()=>openConversation(true,entry.kind!=='enquiry'));
  host.querySelector('[data-fd-prepare]')?.addEventListener('click',()=>openEnquiryBooking(entry.id,frontDeskNextRow(entry)?.clientId).catch(fail));
  host.querySelector('[data-fd-payment]')?.addEventListener('click',()=>takeFrontDeskPayment(entry).catch(fail));
  host.querySelector('[data-fd-payment-history]')?.addEventListener('click',()=>window.StudioRegister.paymentHistory(entry.jobId).catch(fail));
@@ -1076,10 +1098,29 @@ function bindFrontDeskSelection(entry){
  host.querySelector('[data-fd-detail-retry]')?.addEventListener('click',()=>{frontDeskDetails.delete(String(entry.jobId));loadFrontDeskSelectedDetails(entry);});
  if(entry.kind==='enquiry'&&!frontDeskDetails.has('enquiry:'+entry.id))loadFrontDeskEnquiryDetails(entry);
  if(entry.jobId&&!frontDeskDetails.has(String(entry.jobId)))loadFrontDeskSelectedDetails(entry);
+ if(entry.kind!=='enquiry'&&host.querySelector('[data-fd-conversation-history]')&&!frontDeskDetails.has('booking-conversation:'+entry.id))
+  loadFrontDeskBookingHistory(entry);
+}
+async function loadFrontDeskConversation(id,jobId){
+ const url='/api/conversations/'+encodeURIComponent(id);
+ const conversation=id?await json(url).catch(()=>null):null;
+ jobId=jobId||conversation?.jobId;
+ if(!conversation&&id&&!jobId)return {error:true};
+ const [own,related,jobMessages]=await Promise.all([
+  conversation?StudioConversation.loadLegacy({...conversation,id}):null,
+  StudioConversation.related(jobId,id),StudioConversation.jobThread(jobId)
+ ]);
+ return {conversation,own,related,jobMessages};
+}
+async function loadFrontDeskBookingHistory(entry){
+ const key='booking-conversation:'+entry.id,state={loading:true};
+ frontDeskDetails.set(key,state);
+ Object.assign(state,await loadFrontDeskConversation(frontDeskBookingConversationId(entry),entry.jobId),{loading:false});
+ if(frontDeskDetails.get(key)===state)updateFrontDeskConversation(entry,state);
 }
 async function loadFrontDeskEnquiryDetails(entry){
  const key='enquiry:'+entry.id,state={loading:true};frontDeskDetails.set(key,state);
- try{state.conversation=await json('/api/conversations/'+encodeURIComponent(entry.id));}catch(error){state.error=error.message;}
+ Object.assign(state,await loadFrontDeskConversation(entry.id));
  state.loading=false;
  if(frontDeskDetails.get(key)===state&&document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)&&genericView.querySelector('.fd-selected-request')){genericView.querySelector('.fd-selected-request').outerHTML=frontDeskSelectedMarkup(entry);bindFrontDeskSelection(entry);}
 }
@@ -1104,18 +1145,28 @@ function bindFrontDeskInlineNote(form,entry){
   try{
    if(!isEnquiry&&jobDraft?.body!==body)jobDraft={id:crypto.randomUUID(),body};
    const payload=isEnquiry?{body,isInternal:true,sendingIdentity:'Workspace'}:jobDraft;
-   const result=await json(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+   await json(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
    saved=true;
    input.value='';
    jobDraft=undefined;
-   const update=isEnquiry?{conversation:result.conversation}:{notes:await json(url)};
    const state=frontDeskDetails.get(key);
-   if(state)Object.assign(state,update);
-   if(document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)){
-    const notes=genericView.querySelector('[data-fd-saved-notes]');
-    if(notes){
-     notes.innerHTML=frontDeskNotesMarkup(frontDeskSavedNotes(entry));
-     notes.scrollTop=0;
+   if(isEnquiry){
+    const updated=await loadFrontDeskConversation(entry.id);
+    if(updated.error)throw Error('Conversation unavailable.');
+    if(state&&frontDeskDetails.get(key)===state){
+     Object.assign(state,updated);
+     const history=updateFrontDeskConversation(entry,state);
+     if(history)history.scrollTop=history.scrollHeight;
+    }
+   }else{
+    const savedNotes=await json(url);
+    if(state)state.notes=savedNotes;
+    if(document.body.dataset.studioView==='frontdesk'&&String(frontDeskSelectedEntry)===String(entry.id)){
+     const notes=genericView.querySelector('[data-fd-saved-notes]');
+     if(notes){
+      notes.innerHTML=frontDeskNotesMarkup(frontDeskSavedNotes(entry));
+      notes.scrollTop=0;
+     }
     }
    }
    status.textContent='Note saved.';

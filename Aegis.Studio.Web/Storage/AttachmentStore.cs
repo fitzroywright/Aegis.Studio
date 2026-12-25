@@ -33,17 +33,24 @@ public sealed class AttachmentStore
 
     public long MaximumBytes => maximumBytes;
 
-    public IReadOnlyList<StudioAttachment> GetForConversation(Guid conversationId)
+    public IReadOnlyList<StudioAttachment> GetForConversation(Guid conversationId, bool includeMessageLinks = false)
     {
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();
-        command.CommandText = SelectSql + " where conversation_id=$1 order by created_at_utc desc";
+        string select = includeMessageLinks ? SelectColumns + """
+            , (select (array_agg(l.message_id))[1] from studio_email_attachment_links l
+               join studio_messages m on m.id=l.message_id
+               where l.attachment_id=studio_attachments.id and m.conversation_id=studio_attachments.conversation_id
+               having count(*)=1) from studio_attachments
+            """ : SelectSql;
+        command.CommandText = select + " where conversation_id=$1 order by created_at_utc desc";
         command.Parameters.AddWithValue(conversationId);
         using NpgsqlDataReader reader = command.ExecuteReader();
         List<StudioAttachment> values = [];
         while (reader.Read())
         {
-            values.Add(Read(reader));
+            var attachment = Read(reader);
+            values.Add(includeMessageLinks && !reader.IsDBNull(12) ? attachment with { MessageId = reader.GetGuid(12) } : attachment);
         }
         return values;
     }
@@ -327,7 +334,8 @@ public sealed class AttachmentStore
         return reader.Read() ? Read(reader) : null;
     }
 
-    private const string SelectSql = "select id,conversation_id,file_name,stored_name,content_type,size_bytes,visibility,created_at_utc,sha256,uploaded_by,storage_status,(source_key like 'graph:%' or uploaded_by like 'Mailbox import:%') is true as is_email_attachment from studio_attachments";
+    private const string SelectColumns = "select id,conversation_id,file_name,stored_name,content_type,size_bytes,visibility,created_at_utc,sha256,uploaded_by,storage_status,(source_key like 'graph:%' or uploaded_by like 'Mailbox import:%') is true as is_email_attachment";
+    private const string SelectSql = SelectColumns + " from studio_attachments";
 
     private static StudioAttachment Read(NpgsqlDataReader reader)
         => new(
@@ -357,5 +365,6 @@ public sealed record StudioAttachment(
     string Sha256,
     string UploadedBy,
     string StorageStatus,
-    bool IsEmailAttachment = false);
+    bool IsEmailAttachment = false,
+    Guid? MessageId = null);
 

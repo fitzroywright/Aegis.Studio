@@ -42,8 +42,9 @@
     let inboxLastLoad = 0;
     let inboxRevision = 0;
     let threadRevision = 0;
+    let selectedThreadJobId = null;
     const modeLabel = value => ({InternalOnly:'Studio only',ExternalOnly:'Email only',Combined:'Studio + email'})[value]||value;
-    const deliveryLabel = value => ({ProviderAccepted:'Accepted by provider',Attention:'Needs attention',Pending:'Queued',Retry:'Retry scheduled',Sending:'Sending',Delivered:'Delivered',Excluded:'Router copy excluded'})[value]||value;
+    const deliveryLabel = value => StudioConversation.deliveryLabel(value);
     const subtypeLabel = value => ({DeliveryFailure:'Delivery failure',AutomaticReply:'Automatic reply',Verification:'Verification',SecurityAlert:'Security alert',Notification:'System notification'})[value]||value;
     const whatsappIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M21 11.5a9 9 0 0 1-13.6 7.7L3 20l1-4.3A9 9 0 1 1 21 11.5Z"/><path d="M9 7c-2 1 .5 5.5 3 7s4 1 4-1l-2.4-1-1 1c-1.4-.6-2.4-1.5-3-3l.9-.9L9 7Z"/></svg>';
     const systemTag = '<small class="studio-system-message-tag">System Message</small>';
@@ -299,7 +300,7 @@
     }
 
     window.showStudioMessages = showMessages;
-    window.StudioMessages={subtypeLabel,manageClassification,invalidate(){++inboxRevision;++threadRevision;++attentionRevision;}};
+    window.StudioMessages={subtypeLabel,manageClassification,bindConversationActions,invalidate(){++inboxRevision;++threadRevision;++attentionRevision;}};
 
     async function manageClassification(id, onSaved) {
         const url='/api/messages/email/'+encodeURIComponent(id)+'/classification';
@@ -342,7 +343,7 @@
         const {summary,message,headers,files,canManage}=original;
         setConversationContext('System Message','Email',message.senderUserName,'');
         renderInboxReader(pane, 'System Message', subtypeLabel(summary.classification.subtype),
-            `<div class="studio-message-history">${renderMessage({...message,originalHeaders:headers,canClassify:canManage},files.map(file=>({...file,messageId:id})))}</div>`);
+            `<div class="studio-message-history">${StudioConversation.render([{...message, id, sender:message.senderUserName, channel:"Email", isSystemMessage:true, originalHeaders:headers, showOriginalBody:true, canClassify:canManage, files}], {classify:true})}</div>`);
         bindEmailClassification(pane,async()=>{
             await loadInbox(false);
             if(!pane.isConnected||revision!==threadRevision)return;
@@ -627,10 +628,10 @@
             whatsapp ? null : json('/api/messages/whatsapp/available').catch(()=>null)
         ]);
         const subject=whatsapp?StudioWhatsAppReply.subject(conversation.subject):conversation.subject;
-        const messageStates=new Map((state?.messages||[]).map(message=>[message.messageId,message]));
-        const linkedFiles=new Set((state?.messages||[]).flatMap(message=>[message.attachmentId,message.originalAttachmentId]));
-        const otherFiles=files.filter(file=>!linkedFiles.has(file.id));
-        const providerMessages=new Map(conversation.messages.map(message=>[message.externalMessageId||messageStates.get(message.id)?.providerMessageId,message]));
+        const own=StudioConversation.legacy(conversation,files,state);
+        const [related,jobMessages]=await Promise.all([
+            StudioConversation.related(conversation.jobId,id), StudioConversation.jobThread(conversation.jobId)
+        ]);
         const pane=document.getElementById('messageConversationPane');if(!pane||pane!==target||revision!==threadRevision)return false;
         setConversationContext(subject,'Client conversation',state?.senderLabel||identities?.identities?.find(i=>i.isDefault)?.label||'Workspace',conversation.contactName);
         const senders=(identities?.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
@@ -638,14 +639,10 @@
         const defaultSender=senders.find(identity=>identity.type===identities?.defaultIdentity)?.type||senders.find(identity=>identity.isDefault)?.type||senders[0]?.type||'Workspace';
         renderInboxReader(pane, subject, [conversation.contactName, conversation.contactAddress, whatsapp?null:conversation.channel,
             state?StudioWhatsAppReply.windowLabel(state):null].filter(Boolean).join(' · '),
-            `<div class="studio-message-history">${conversation.messages.map(m=>{
-                const outbound=messageStates.get(m.id);
-                const source=outbound?.replyTo?providerMessages.get(outbound.replyTo):null;
-                return renderMessage({id:m.id,senderUserName:m.author,body:m.body,externalMessageId:m.externalMessageId,createdAtUtc:m.createdAt,
-                    channel:conversation.channel,whatsappStatus:outbound?.status,whatsappDetail:outbound?.detail,
-                    whatsappAttachments:state?StudioWhatsAppReply.attachmentsFor(outbound,files):'',replySnippet:outbound?.replyTo?(source?.body||'Earlier WhatsApp message').slice(0,120):null},
-                    []);
-            }).join('')}${otherFiles.length?`<div class="studio-message-files">${otherFiles.map(f=>`<a href="/api/attachments/${encodeURIComponent(f.id)}" data-studio-attachment-name="${esc(f.fileName)}" target="_blank" rel="noopener">${esc(f.fileName)}<small data-intake-file="${esc(f.fileName)}"></small></a>`).join('')}</div>`:''}</div>
+            `<div class="studio-message-history">
+                ${StudioConversation.render([...own.messages,...related.messages,...jobMessages],{classify:true,renderText:renderMentions})}
+                ${StudioConversation.attachmentList([...own.files,...related.files])}
+            </div>
             <form id="legacyMessageComposer" class="studio-message-composer"><div><label class="studio-inbox-reply-label" for="legacyMessageBody">Reply</label><textarea id="legacyMessageBody" name="body" maxlength="${whatsapp?4096:10000}" placeholder="Write a reply…" required></textarea>${state?StudioWhatsAppReply.fields(state):''}<p id="legacySendFeedback" role="status"></p></div><div class="studio-compose-actions"><span class="studio-send-split" role="group" aria-label="Send reply or add internal note"><button class="primary" type="submit">Send</button><select name="replyMode" aria-label="Reply sender or internal note">${replyChoices.map(identity=>`<option value="${esc(identity.type)}" ${identity.type===defaultSender?'selected':''}>${esc(identity.label)}</option>`).join('')}<option value="Internal">Internal note</option></select></span></div></form>`);
         StudioMessageCard.bindEditors(pane);
         if (whatsappAvailability?.enabled && identities?.canReply) {
@@ -654,35 +651,27 @@
             action.onclick=()=>StudioWhatsAppReply.compose({originConversationId:id},openLegacyConversation);
             pane.querySelector('.studio-compose-actions').prepend(action);
         }
-        bindEmailClassification(pane,()=>selectInboxMessage(id,inboxSelection||'', 'Conversation'));
+        bindConversationActions(pane,()=>openLegacyConversation(id,selectedMessageId));
         const history = pane.querySelector('.studio-message-history');
         await window.StudioInquiryAssociation?.mount(history,id,conversation,()=>openLegacyConversation(id));
         if (!history.isConnected || revision !== threadRevision) return false;
         syncInboxDisclosures();
-        const deliveryHost=document.createElement('div');deliveryHost.className='studio-delivery-details';history.append(deliveryHost);
-        const refreshDeliveries=async()=>{if(!deliveryHost.isConnected)return;try{
-            if(whatsapp){
-                const updated=await json('/api/conversations/'+id+'/whatsapp');
-                if(!deliveryHost.isConnected)return;
-                deliveryHost.textContent='';
-                for(const message of updated.messages.filter(m=>m.status)) {
-                    const status=history.querySelector('[data-whatsapp-delivery="'+CSS.escape(message.messageId)+'"]');
-                    if(status)status.textContent=[deliveryLabel(message.status),message.detail].filter(Boolean).join(' · ');
-                }
-                return;
-            }
-            const state=await json(`/api/intake/${id}/status`);if(!deliveryHost.isConnected)return;
-            const deliveries=state.deliveries||[];
-            deliveryHost.innerHTML=deliveries.length?'<strong>Email delivery status</strong>'+deliveries.map(d=>`<p>${esc(deliveryLabel(d.status))}${d.providerAcceptedAtUtc?' · Provider accepted '+esc(new Date(d.providerAcceptedAtUtc).toLocaleString()):''}</p>`).join(''):'';
-            const attachments=state.attachments||[];
-            for(const node of pane.querySelectorAll('[data-intake-file]')){const matches=attachments.filter(f=>f.fileName===node.dataset.intakeFile);node.textContent=matches.length===1?'Processing: '+matches[0].state:'';}
-            let pendingFiles=pane.querySelector('[data-intake-pending-files]');
-            if(!pendingFiles){pendingFiles=document.createElement('div');pendingFiles.dataset.intakePendingFiles='';deliveryHost.before(pendingFiles);}
-            const unmatched=attachments.filter(f=>!files.some(x=>x.fileName===f.fileName)||attachments.filter(x=>x.fileName===f.fileName).length>1);
-            pendingFiles.innerHTML=unmatched.length?'<strong>Intake attachments</strong>'+unmatched.map(f=>`<p>${esc(f.fileName)} · ${esc(f.state)}</p>`).join(''):'';
-        }catch{if(deliveryHost.isConnected)deliveryHost.textContent=whatsapp?'WhatsApp delivery status unavailable.':'Email delivery status unavailable.';}};
-        await refreshDeliveries();const statusTimer=setInterval(()=>{if(!deliveryHost.isConnected){clearInterval(statusTimer);return;}refreshDeliveries();},5000);
-
+        StudioConversation.watchDelivery(history,[...own.messages,...related.messages]);
+        if(!whatsapp){
+            const deliveryHost=document.createElement('div');deliveryHost.className='studio-delivery-details';history.append(deliveryHost);
+            const refreshDeliveries=async()=>{if(!deliveryHost.isConnected)return;try{
+                const state=await json(`/api/intake/${id}/status`);if(!deliveryHost.isConnected)return;
+                const deliveries=state.deliveries||[];
+                deliveryHost.innerHTML=deliveries.length?'<strong>Email delivery status</strong>'+deliveries.map(d=>`<p>${esc(deliveryLabel(d.status))}${d.providerAcceptedAtUtc?' · Provider accepted '+esc(new Date(d.providerAcceptedAtUtc).toLocaleString()):''}</p>`).join(''):'';
+                const attachments=state.attachments||[];
+                for(const node of pane.querySelectorAll('[data-intake-file]')){const matches=attachments.filter(f=>f.fileName===node.dataset.intakeFile);node.textContent=matches.length===1?'Processing: '+matches[0].state:'';}
+                let pendingFiles=pane.querySelector('[data-intake-pending-files]');
+                if(!pendingFiles){pendingFiles=document.createElement('div');pendingFiles.dataset.intakePendingFiles='';deliveryHost.before(pendingFiles);}
+                const unmatched=attachments.filter(f=>!files.some(x=>x.fileName===f.fileName)||attachments.filter(x=>x.fileName===f.fileName).length>1);
+                pendingFiles.innerHTML=unmatched.length?'<strong>Intake attachments</strong>'+unmatched.map(f=>`<p>${esc(f.fileName)} · ${esc(f.state)}</p>`).join(''):'';
+            }catch{if(deliveryHost.isConnected)deliveryHost.textContent='Email delivery status unavailable.';}};
+            await refreshDeliveries();const statusTimer=setInterval(()=>{if(!deliveryHost.isConnected){clearInterval(statusTimer);return;}refreshDeliveries();},5000);
+        }
         const displayedIncoming=(conversation.messages||[]).filter(message=>message.externalMessageId
             &&pane.querySelector('.studio-chat-message[data-message-id="'+CSS.escape(message.id)+'"]'));
         await Promise.all(displayedIncoming.map(message=>json('/api/messages/conversations/'+id+'/messages/'+message.id+'/displayed',{method:'POST'}).catch(()=>null)));
@@ -737,10 +726,16 @@
         await joinRealtimeThread(id, previousThread);
         const threads = await json('/api/messages/threads');
         const thread = threads.find(item => item.id === id);
-        const [messages,threadAttachments,recipients,deliveries,identity,whatsappAvailability] = await Promise.all([json(`/api/messages/threads/${id}`),json(`/api/messages/threads/${id}/attachments`).catch(()=>[]),json(`/api/messages/threads/${id}/recipients`),json(`/api/messages/threads/${id}/deliveries`),json('/api/messages/identity'),json('/api/messages/whatsapp/available').catch(()=>null)]);
+        const jobId = thread?.scopeType === 'Job' ? thread.scopeId : null;
+        const [messages,threadAttachments,recipients,deliveries,identity,whatsappAvailability,related] = await Promise.all([
+            json(`/api/messages/threads/${id}`),json(`/api/messages/threads/${id}/attachments`).catch(()=>[]),
+            json(`/api/messages/threads/${id}/recipients`),json(`/api/messages/threads/${id}/deliveries`),
+            json('/api/messages/identity'),json('/api/messages/whatsapp/available').catch(()=>null),
+            StudioConversation.related(jobId),loadMentionUsers()
+        ]);
         const pane = document.getElementById('messageConversationPane');
         if (!pane || pane!==targetPane || revision!==threadRevision) return;
-        selectedRecipients=recipients;sendRequestId=null;
+        selectedRecipients=recipients;sendRequestId=null;selectedThreadJobId=jobId;
         selectedSubject=[...messages].reverse().find(m=>m.subject&&!m.isSystemMessage)?.subject||thread?.title||'Studio message';
         setConversationContext(thread?.title||selectedSubject,thread?.scopeType,identity?.emailAddress||identity?.displayName,recipients.map(r=>r.displayName).join(', '),deliveries);
         const conversationMeta = [thread?.scopeType, 'From: '+(identity?.emailAddress||identity?.displayName||'Studio'),
@@ -750,7 +745,7 @@
         const sendViaWhatsApp = customerConversation && whatsappAvailability?.enabled;
         renderInboxReader(pane, selectedSubject, conversationMeta, `
             <div id="studioMessageHistory" class="studio-message-history">
-                ${messages.map(message=>renderMessage(message,threadAttachments,deliveries)).join('') || '<div class="empty-state compact"><p>No messages yet. Start the conversation.</p></div>'}
+                ${renderThreadHistory(messages,threadAttachments,deliveries,related)}
             </div>
             <form id="studioMessageComposer" class="studio-message-composer">
                 <div class="message-composer-input-wrap">
@@ -764,18 +759,16 @@
                 <button class="primary" type="submit">Send</button></div>
             </form>`);
         StudioMessageCard.bindEditors(pane);
-        bindEmailClassification(pane,()=>openThread(id));
+        bindConversationActions(pane,()=>openThread(id));
+        StudioConversation.watchDelivery(pane.querySelector('#studioMessageHistory'),related.messages);
         document.getElementById('studioMessageComposer').onsubmit = sendMessage;
         const whatsappButton=pane.querySelector('#studioWhatsAppSend');
         if (whatsappButton) whatsappButton.onclick = sendViaWhatsApp
             ? ()=>StudioWhatsAppReply.compose({originThreadId:id},openLegacyConversation)
             : sendWhatsApp;
-        pane.querySelectorAll('[data-retry-routing]').forEach(button=>button.onclick=()=>retryRouting(button.dataset.retryRouting));
-        pane.querySelectorAll('[data-retry-delivery]').forEach(button=>button.onclick=()=>retryDelivery(button.dataset.retryDelivery,button.dataset.uncertain==='true'));
         const textarea = document.getElementById('studioMessageBody');
         textarea.addEventListener('input', () => updateMentionSuggestions(textarea));
         textarea.addEventListener('keydown', handleMentionKeys);
-        await loadMentionUsers();
         await fetch(`/api/messages/threads/${id}/read`, { method: 'POST' });
         if(document.getElementById('studioInboxRows')) await loadInbox(false);
         else await loadThreads();
@@ -783,30 +776,23 @@
         if (history) history.scrollTop = history.scrollHeight;
     }
 
-    function renderMessage(message, attachments = [], deliveries = []) {
-        const files=(attachments||[]).filter(file=>file.messageId===message.id);
-        const isOriginal=Boolean(message.originalHeaders);
-        const headers=Object.entries(message.originalHeaders||{});
-        const canClassify=message.channel!=='WhatsApp'&&(message.canClassify??Boolean(message.internetMessageId||message.externalMessageId));
-        return `<article class="studio-chat-message" data-message-id="${esc(message.id)}">
-            <div class="studio-chat-meta"><strong>${esc(message.senderUserName)}</strong><span>${new Date(message.createdAtUtc).toLocaleString()}</span></div>
-            ${message.subject?`<strong>${esc(message.subject)}</strong>`:''}${message.isSystemMessage&&!isOriginal?systemTag:''}
-            ${message.replySnippet?`<blockquote>${esc(message.replySnippet)}</blockquote>`: ''}
-            ${isOriginal||message.channel==='WhatsApp'?`<div class="studio-chat-body">${StudioEmailBody.renderLinks(message.body)}</div>`:StudioEmailBody.render(message, renderMentions)}
-            ${message.whatsappAttachments||''}
-            ${message.whatsappStatus?`<small data-whatsapp-delivery="${esc(message.id)}">${esc([deliveryLabel(message.whatsappStatus),message.whatsappDetail].filter(Boolean).join(' · '))}</small>`:''}
-            ${headers.length?`<details class="studio-delivery-details"><summary>Original headers</summary><div class="studio-chat-body">${esc(headers.map(([name,value])=>name+': '+value).join('\n'))}</div></details>`:''}
-            ${canClassify?`<button type="button" class="st-link" data-email-classification="${esc(message.id)}">Email classification</button><span role="status"></span>`:''}
-            ${files.length?`<div class="studio-message-files">${files.map(file=>`<a href="${esc(file.url||'/api/message-attachments/'+encodeURIComponent(file.id))}" data-studio-attachment-name="${esc(file.fileName)}" target="_blank" rel="noopener"><strong>${esc(file.fileName)}</strong>${file.size==null?'':`<small>${formatBytes(file.size)}</small>`}</a>`).join('')}</div>`:''}
-            ${deliveries.filter(d=>d.messageId===message.id).length?`<details class="studio-delivery-details"><summary>Delivery · ${esc([...new Set(deliveries.filter(d=>d.messageId===message.id).map(d=>deliveryLabel(d.status)))].join(', '))}</summary>${deliveries.filter(d=>d.messageId===message.id).map(d=>`<div><span>${esc(d.transport)} · ${esc(d.recipient)} · ${esc(deliveryLabel(d.status))} ${esc(d.detail||'')}${d.providerAcceptedAtUtc?' · Accepted '+esc(new Date(d.providerAcceptedAtUtc).toLocaleString()):''}${d.threadingVerificationStatus?' · Threading '+esc(d.threadingVerificationStatus):''}${d.deliveryId?' · Delivery '+esc(d.deliveryId):''}</span>${d.transport==='Routing'&&d.status==='Attention'&&d.recipient!=='Attachments'?`<button class="st-link" data-retry-routing="${esc(message.id)}">Resolve again</button>`:''}${d.deliveryId&&['Failed','Attention'].includes(d.status)?`<button class="st-link" data-retry-delivery="${esc(d.deliveryId)}" data-uncertain="${String(d.status==='Attention'&&String(d.detail).startsWith('ProviderOutcomeUncertain'))}">Retry</button>`:''}</div>`).join('')}</details>`:''}
-        </article>`;
+    function renderThreadHistory(messages, files, deliveries, related) {
+        return StudioConversation.render([...StudioConversation.thread(messages,files,deliveries,mentionUsers,Boolean(selectedThreadJobId)),...related.messages],
+            {empty:'No messages yet. Start the conversation.',classify:true,renderText:renderMentions})
+            + StudioConversation.attachmentList(related.files);
     }
 
-    async function retryRouting(messageId){try{await json('/api/messages/'+messageId+'/retry-routing',{method:'POST'});await openThread(selectedThread);}catch(error){alert(error.message);}}
-    async function retryDelivery(deliveryId,uncertain){
+    function bindConversationActions(host, refresh) {
+        bindEmailClassification(host, refresh);
+        host.querySelectorAll('[data-retry-routing]').forEach(button=>button.onclick=()=>retryRouting(button.dataset.retryRouting,refresh));
+        host.querySelectorAll('[data-retry-delivery]').forEach(button=>button.onclick=()=>retryDelivery(button.dataset.retryDelivery,button.dataset.uncertain==='true',refresh));
+    }
+
+    async function retryRouting(messageId,refresh){try{await json('/api/messages/'+messageId+'/retry-routing',{method:'POST'});await refresh();}catch(error){alert(error.message);}}
+    async function retryDelivery(deliveryId,uncertain,refresh){
         const reconciledNotSent=uncertain&&confirm('Check Microsoft 365 sent items or message trace first. Confirm this delivery was NOT sent?');
         if(uncertain&&!reconciledNotSent)return;
-        try{await json('/api/messages/deliveries/'+deliveryId+'/retry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reconciledNotSent})});await openThread(selectedThread);}catch(error){alert(error.message);}
+        try{await json('/api/messages/deliveries/'+deliveryId+'/retry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reconciledNotSent})});await refresh();}catch(error){alert(error.message);}
     }
 
     function renderMentions(body) {
@@ -1062,14 +1048,16 @@
     async function refreshSelectedThread(markRead) {
         if (!selectedThread) return;
         const currentThread=selectedThread,revision=threadRevision,targetHistory=document.getElementById('studioMessageHistory');
-        const [messages,threadAttachments,deliveries] = await Promise.all([json(`/api/messages/threads/${selectedThread}`),json(`/api/messages/threads/${selectedThread}/attachments`).catch(()=>[]),json(`/api/messages/threads/${selectedThread}/deliveries`)]);
+        const [messages,threadAttachments,deliveries,related] = await Promise.all([
+            json(`/api/messages/threads/${currentThread}`),json(`/api/messages/threads/${currentThread}/attachments`).catch(()=>[]),
+            json(`/api/messages/threads/${currentThread}/deliveries`),StudioConversation.related(selectedThreadJobId)
+        ]);
         const history = document.getElementById('studioMessageHistory');
         if (history && history===targetHistory && currentThread===selectedThread && revision===threadRevision) {
-            history.innerHTML = messages.map(message=>renderMessage(message,threadAttachments,deliveries)).join('');
+            history.innerHTML = renderThreadHistory(messages,threadAttachments,deliveries,related);
             syncInboxDisclosures();
-            bindEmailClassification(history,()=>openThread(currentThread));
-            history.querySelectorAll('[data-retry-routing]').forEach(button=>button.onclick=()=>retryRouting(button.dataset.retryRouting));
-            history.querySelectorAll('[data-retry-delivery]').forEach(button=>button.onclick=()=>retryDelivery(button.dataset.retryDelivery,button.dataset.uncertain==='true'));
+            bindConversationActions(history,()=>openThread(currentThread));
+            StudioConversation.watchDelivery(history,related.messages);
             history.scrollTop = history.scrollHeight;
         }
         if (markRead) {

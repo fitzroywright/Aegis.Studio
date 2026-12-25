@@ -114,7 +114,7 @@
   }catch(error){form.querySelector('[role=alert]').textContent=error.message;button.disabled=false;}};
   return dialog;
  }
- async function openEnquiry(id,{focusReply=false}={}){
+ async function openEnquiry(id,{focusReply=false,allowLinked=false,onSent}={}){
   const dialog=studioDialog(focusReply?'Reply to client':'Conversation','<section class="studio-enquiry"><p role="status">Loading enquiry…</p></section>',{size:'form'});
   dialog.classList.add('studio-enquiry-dialog');
   const host=dialog.querySelector('.studio-enquiry');
@@ -130,7 +130,7 @@
     await root.openStudioWhatsAppConversation(conversationId);
     dialog.close();
    });
-   if(conversation.jobId){
+   if(conversation.jobId&&!allowLinked){
     host.innerHTML='<p>This enquiry is now linked to a job.</p><button type="button" class="action studio-enquiry-button" data-linked-job>Open job →</button>'
      +(canSendWhatsApp?'<button type="button" class="action studio-enquiry-button" data-send-whatsapp>Send via WhatsApp</button>':'');
     host.querySelector('[data-linked-job]').onclick=()=>{dialog.close();root.studioNavigate('workspaces',{jobId:conversation.jobId});};
@@ -140,9 +140,8 @@
    const whatsapp=conversation.channel==='WhatsApp'
     ?await json('/api/conversations/'+id+'/whatsapp')
     :null;
-   const whatsappFiles=whatsapp && (whatsapp.messages||[]).some(message=>message.attachmentId)
-    ? await json('/api/conversations/'+id+'/attachments').catch(()=>[]) : [];
-   const whatsappMessages=new Map((whatsapp?.messages||[]).map(message=>[message.messageId,message]));
+   const files=await json('/api/conversations/'+id+'/attachments').catch(()=>[]);
+   const history=StudioConversation.legacy(conversation,files,whatsapp);
    if(!dialog.isConnected)return dialog;
    const senders=whatsapp?[]:(identities.identities||[]).filter(identity=>['Workspace','Self'].includes(identity.type));
    const defaultSender=senders.find(identity=>identity.type===identities.defaultIdentity)
@@ -151,7 +150,6 @@
    const selfSender=senders.find(identity=>identity.type==='Self');
    const contact=[conversation.contactName,conversation.contactAddress].filter(Boolean).join(' · ');
    const contentTag=canReply?'form':'div';
-   const messageTime=new Intl.DateTimeFormat('en-JM',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Jamaica'});
    host.innerHTML=`
     <${contentTag} class="studio-enquiry-content${canReply?' studio-enquiry-reply':''}"${canReply?' aria-label="Message composer"':''}>
     <header class="studio-enquiry-recipient">
@@ -161,17 +159,10 @@
     <section class="studio-enquiry-thread" aria-label="Messages and reply">
      <details class="studio-enquiry-disclosure" ${focusReply&&canReply?'':'open'}>
       <summary>Message history <small>${messages.length}</small></summary>
-      <div class="studio-enquiry-history" role="region" aria-label="Message history" tabindex="0">${messages.map(message=>{
-       const timestamp=new Date(message.createdAt||message.createdAtUtc);
-       const internal=message.visibility==='Internal';
-       return `<article class="studio-enquiry-message${internal?' studio-enquiry-message-internal':''}">
-        <header><strong>${esc(message.author)}</strong>${internal?'<small>Internal note</small>':''}
-         ${Number.isFinite(+timestamp)?`<time datetime="${timestamp.toISOString()}">${esc(messageTime.format(timestamp))}</time>`:''}
-        </header>
-        ${StudioEmailBody.render({...message,channel:conversation.channel})}
-        ${whatsapp?StudioWhatsAppReply.attachmentsFor(whatsappMessages.get(message.id),whatsappFiles):''}
-       </article>`;
-      }).join('')||'<p>No messages recorded.</p>'}</div>
+      <div class="studio-enquiry-history" role="region" aria-label="Message history" tabindex="0">
+       ${StudioConversation.render(history.messages,{showRecipients:true,timeZone:'America/Jamaica'})}
+       ${StudioConversation.attachmentList(history.files)}
+      </div>
      </details>
      ${canReply?`<div class="studio-compact-form studio-enquiry-composer">
       <h3>Reply</h3>
@@ -293,7 +284,8 @@
       await json('/api/conversations/'+id+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       dialog.close();
       changed();
-      if(isInternal)await openEnquiry(id);
+      await onSent?.();
+      if(isInternal)await openEnquiry(id,{allowLinked,onSent});
      }catch(error){
       studioReportError(alert,error);
      }finally{
@@ -305,7 +297,7 @@
     };
     if(focusReply)(form.elements.body.hidden ? form.elements.template : form.elements.body).focus();
    }
-  }catch(error){if(dialog.isConnected){host.replaceChildren();const p=document.createElement('p');p.setAttribute('role','alert');p.textContent='Unable to load enquiry: '+error.message;const retry=document.createElement('button');retry.type='button';retry.textContent='Retry';retry.onclick=()=>{dialog.close();openEnquiry(id,{focusReply});};host.append(p,retry);}}
+  }catch(error){if(dialog.isConnected){host.replaceChildren();const p=document.createElement('p');p.setAttribute('role','alert');p.textContent='Unable to load enquiry: '+error.message;const retry=document.createElement('button');retry.type='button';retry.textContent='Retry';retry.onclick=()=>{dialog.close();openEnquiry(id,{focusReply,allowLinked,onSent});};host.append(p,retry);}}
   return dialog;
  }
  root.StudioNextActions={load,get,peek,markup,mount,bind,activate,edit,openEnquiry,due,changed};

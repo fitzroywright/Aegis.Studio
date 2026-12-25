@@ -52,7 +52,7 @@ test('WhatsApp Source selects received WhatsApp enquiries in Front Desk',async t
  assert.equal(sidebar.querySelector('.fd-context-subject h3').textContent,'Enquiry · Customer');
  assert.equal(sidebar.querySelector('.fd-context-tags').textContent.trim(),'Enquiry');
  assert.match(sidebar.querySelector('.fd-message-body').textContent,/Here is the reference/);
- assert.equal(sidebar.querySelector('[data-fd-message-files] a').getAttribute('href'),'/api/attachments/photo');
+ assert.equal(sidebar.querySelector('.studio-message-files a').getAttribute('href'),'/api/attachments/photo');
  assert.equal(sidebar.querySelector('[data-studio-attachment-name]').dataset.studioAttachmentName,'Image.jpg');
 });
 test('unknown metadata displays dashes without inventing a received or appointment date',async t=>{
@@ -118,7 +118,7 @@ test('changing intake filters leaves the grid available and ignores responses fr
  assert.deepEqual([...grid().querySelectorAll('[data-fd-row-open]')].map(row=>row.dataset.fdRowOpen),['booking-photographer']);
  assert.equal(w.document.querySelector('[data-fd-source]').value,'Phone');
  const gridRequests=fixture.calls.map(call=>call.url)
-  .filter(url=>!url.startsWith('/api/jobs/')&&url!=='/api/finance/permissions');
+  .filter(url=>!url.startsWith('/api/jobs/')&&url!=='/api/finance/permissions'&&url!=='/api/messages/threads');
  assert.deepEqual(gridRequests,['/api/frontdesk/intake?received=any&source=Website','/api/frontdesk/intake?received=any&source=Phone']);
 });
 

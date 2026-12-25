@@ -7,6 +7,7 @@ function setup(t){
  w.eval(read('studio-email-body.js'));
  w.eval(read('studio-dialog.js'));
  w.eval(read('studio-whatsapp-reply.js'));
+ w.eval(read('studio-conversation.js'));
  w.studioDialog=(title,html,{size}={})=>{const dialog=w.document.createElement('dialog');dialog.open=true;dialog.innerHTML='<h2>'+title+'</h2>'+html;if(size)dialog.dataset.dialogSize=size;dialog.close=()=>{dialog.dispatchEvent(new w.Event('close'));dialog.remove();};w.document.body.append(dialog);return dialog;};
  w.studioNavigate=async(...args)=>actions.push(args);w.json=async(url,options)=>{calls.push({url,options});if(url.startsWith('/api/work/next-actions'))return options?current:[current];if(url.startsWith('/api/studio-employees'))return[{userName:'lisa',displayName:'Lisa'}];throw Error(url);};w.eval(read('studio-next-actions.js'));
  return {w,calls,actions,host:w.document.querySelector('main'),set:value=>current=value};
@@ -229,7 +230,7 @@ test('Open Conversation keeps footer actions and opens Association History in th
  assert.match(dialog.querySelector('.studio-enquiry-recipient').textContent,/Graduation portraits.*school@example.com/s);
  const thread=dialog.querySelector('.studio-enquiry-thread');
  assert.equal(thread.querySelector('details').open,true);
- assert.match(thread.querySelector('.studio-enquiry-message-internal').textContent,/Internal note.*Check photographer availability/s);
+ assert.match(thread.querySelector('[data-message-type=private]').textContent,/Private note.*Check photographer availability/s);
  assert.ok(thread.querySelector('textarea'));
  assert.equal(dialog.querySelector('[data-enquiry-details]'),null);
  assert.ok(dialog.querySelector('footer [name=files]'));

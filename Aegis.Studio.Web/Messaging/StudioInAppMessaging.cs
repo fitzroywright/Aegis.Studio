@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Aegis.Studio.Web.Notifications;
 using Aegis.Studio.Web.Operations;
@@ -180,14 +181,25 @@ public sealed class StudioInAppMessageStore
         using NpgsqlCommand command = connection.CreateCommand();
         command.CommandText = """
             select m.id,m.thread_id,m.sender_user_name,m.body,m.created_at_utc,m.subject,m.recipient_addresses,m.internet_message_id,
-                   s.classification is not null
+                   s.classification is not null,m.internet_headers::text
             from studio_inapp_messages m left join studio_system_message_classifications s on s.inapp_message_id=m.id
             where m.thread_id=$1 order by m.created_at_utc desc limit $2
             """;
         command.Parameters.AddWithValue(threadId); command.Parameters.AddWithValue(Math.Clamp(count, 1, 500));
         using NpgsqlDataReader reader = command.ExecuteReader();
+        string viewer = CurrentUser(user);
         List<StudioInAppMessage> values = [];
-        while (reader.Read()) values.Add(new StudioInAppMessage(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4), reader.GetString(5), reader.GetFieldValue<string[]>(6), reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetBoolean(8)));
+        while (reader.Read())
+        {
+            string sender = reader.GetString(2);
+            string? internetId = reader.IsDBNull(7) ? null : reader.GetString(7);
+            bool isMine = internetId is null && string.Equals(sender, viewer, StringComparison.OrdinalIgnoreCase);
+            values.Add(new StudioInAppMessage(reader.GetGuid(0), reader.GetGuid(1), sender,
+                reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4), reader.GetString(5), reader.GetFieldValue<string[]>(6),
+                internetId, reader.GetBoolean(8),
+                reader.IsDBNull(9) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(9)),
+                isMine ? "Outgoing" : "Incoming", isMine ? user.Identity?.Name : null));
+        }
         values.Reverse();
         return values;
     }
@@ -415,7 +427,9 @@ public static class StudioInAppMessagingEndpoints
 
 public sealed record StudioMessageThread(Guid Id, string ScopeType, Guid? ScopeId, string Title, string CreatedBy, DateTimeOffset CreatedAtUtc);
 public sealed record StudioMessageThreadSummary(Guid Id, string ScopeType, Guid? ScopeId, string Title, string CreatedBy, DateTimeOffset CreatedAtUtc, DateTimeOffset? LastMessageAtUtc, long UnreadCount);
-public sealed record StudioInAppMessage(Guid Id, Guid ThreadId, string SenderUserName, string Body, DateTimeOffset CreatedAtUtc, string Subject = "", string[]? RecipientAddresses = null, string? InternetMessageId = null, bool IsSystemMessage = false);
+public sealed record StudioInAppMessage(Guid Id, Guid ThreadId, string SenderUserName, string Body, DateTimeOffset CreatedAtUtc,
+    string Subject = "", string[]? RecipientAddresses = null, string? InternetMessageId = null, bool IsSystemMessage = false,
+    Dictionary<string, string>? OriginalHeaders = null, string? Direction = null, string? SenderDisplayName = null);
 public sealed record StudioMessageUser(string UserName, string DisplayName);
 public sealed record StartDirectMessageRequest(string UserName);
 public sealed record SendStudioMessageRequest(string Body);

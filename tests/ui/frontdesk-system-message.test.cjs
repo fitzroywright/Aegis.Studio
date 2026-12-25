@@ -76,20 +76,17 @@ test('Front Desk shows enquiry attachments only when the conversation file endpo
  filter.dispatchEvent(new w.Event('change'));
  w.document.querySelector('[data-fd-row-open="inquiry"]').click();
  await settle();
- const attachment=w.document.querySelector('[data-fd-message-files] a');
+ const attachment=w.document.querySelector('.fd-message-box .studio-message-files a');
  assert.equal(attachment.textContent,'Reference photo.jpg');
  assert.equal(attachment.getAttribute('href'),'/api/attachments/email-file');
  assert.equal(attachment.dataset.studioAttachmentName,'Reference photo.jpg');
- assert.ok(attachment.querySelector('svg'));
  assert.match(w.document.querySelector('.fd-message-box').textContent,/Please see the reference/);
  assert.equal(fixture.calls.filter(({url})=>url==='/api/conversations/inquiry/attachments').length,1);
 
  canView=false;
  await render();
  await settle();
- const attachments=w.document.querySelector('[data-fd-message-files]');
- assert.equal(attachments.hidden,true);
- assert.equal(attachments.querySelector('a'),null);
+ assert.equal(w.document.querySelector('.fd-message-box .studio-message-files a'),null);
 });
 
 test('one click dismisses system mail and eligible enquiries from the Front Desk list',async t=>{
@@ -155,7 +152,7 @@ test('an enquiry with a newer message stays in the queue when dismissal is rejec
  assert.equal(w.document.querySelector('[data-fd-dismiss-message]').disabled,false);
 });
 
-test('Front Desk shows the full message and notes in separate, keyboard-scrollable regions',async t=>{
+test('Front Desk shows private notes and recoverable email in one keyboard-scrollable history',async t=>{
  const {w,fixture,render,settle}=setup(t),opened=[];
  fixture.enquiries[0].canDismiss=true;
  const previous='Earlier internal note.';
@@ -174,19 +171,18 @@ test('Front Desk shows the full message and notes in separate, keyboard-scrollab
  w.document.querySelector('[data-fd-row-open="inquiry"]').click();
  await settle();
  const sidebar=w.document.querySelector('.fd-selected-request');
- const message=sidebar.querySelector('.fd-message-box'),note=sidebar.querySelector('.fd-note-box');
+ const message=sidebar.querySelector('.fd-message-box');
  assert.equal(message.querySelector('a').getAttribute('href'),'https://example.test/event');
  assert.ok(message.textContent.includes('Client request '.repeat(50).trim()));
  const messageBody=message.querySelector(':scope > .fd-message-body');
  assert.equal(messageBody.tabIndex,0);
  assert.equal(messageBody.getAttribute('role'),'region');
- assert.doesNotMatch(messageBody.querySelector('p:not([hidden])').textContent,/Jane Smith/);
- assert.equal(messageBody.querySelector('[data-fd-full-email]').hidden,true);
- assert.deepEqual([...note.querySelectorAll('p')].map(item=>item.textContent),[latest,previous]);
- assert.deepEqual([...note.querySelectorAll('.fd-note-author')].map(tag=>tag.textContent),['Tamara & Co.','studio.agent']);
- assert.equal(note.querySelector('[data-fd-saved-notes]').tabIndex,0);
- const [messageGroup,noteGroup]=sidebar.querySelectorAll('.fd-reading-group');
- assert.ok(messageGroup.contains(message)&&noteGroup.contains(note));
+ assert.doesNotMatch(messageBody.querySelector('.studio-email-body').textContent,/Jane Smith/);
+ assert.equal(messageBody.querySelector('.studio-email-signature').open,false);
+ const notes=[...messageBody.querySelectorAll('[data-message-type="private"]')];
+ assert.deepEqual(notes.map(item=>item.querySelector('.studio-chat-body').textContent),[previous,latest]);
+ assert.deepEqual(notes.map(item=>item.querySelector('.studio-chat-meta strong').textContent),['studio.agent','Tamara & Co.']);
+ assert.ok(notes.every(item=>item.querySelector('.studio-conversation-label').textContent==='Private note'));
  w.StudioNextActions={peek:()=>null,openEnquiry:async id=>opened.push(id)};
  assert.equal(sidebar.querySelector('[data-fd-read-message]'),null);
  assert.ok(message.previousElementSibling.querySelector('[data-fd-dismiss-message]'));
@@ -225,7 +221,7 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
    assert.equal(isInternal,true);
    if(!messages.length)throw Error('Try again');
    messages.push({visibility:'Internal',body,author:'Lisa Brown'});
-   return {conversation:{channel:'Email',messages:[...messages]}};
+   return {conversation:{channel:'Email',messages:messages.map(({originalHeaders,...message})=>message)}};
   }
  };
  await render();
@@ -241,9 +237,9 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
  reply.click();
  assert.deepEqual(opened,[['inquiry',false],['inquiry',true]]);
  assert.equal(sidebar.querySelector('[data-fd-add-note]'),null);
- const savedNotes=sidebar.querySelector('[data-fd-saved-notes]');
+ const savedNotes=sidebar.querySelector('[data-fd-conversation-history]');
  const form=sidebar.querySelector('[data-fd-inline-note]');
- assert.equal(savedNotes.nextElementSibling,form);
+ assert.ok(savedNotes.compareDocumentPosition(form) & w.Node.DOCUMENT_POSITION_FOLLOWING);
  assert.equal(sidebar.lastElementChild,form.closest('.fd-enquiry-reading'));
  const input=form.elements.body;
  assert.equal(form.lastElementChild,input);
@@ -255,18 +251,19 @@ test('Front Desk saves consecutive internal notes inline and retains a rejected 
  await settle();
  assert.equal(input.value,'First note');
  assert.match(sidebar.querySelector('[data-fd-note-status]').textContent,/Try again/);
- messages.push({visibility:'External',body:'Original enquiry'});
+ messages.push({id:'original',visibility:'External',body:'Original enquiry',originalHeaders:{From:'client@example.test'}});
  pressEnter();
  await settle();
  assert.equal(input.value,'');
  assert.equal(w.document.activeElement,input);
- assert.equal(savedNotes.querySelector('p').textContent,'First note');
- assert.equal(sidebar.querySelector('.fd-note-author').textContent,'Lisa Brown');
+ assert.equal(savedNotes.querySelector('[data-message-type=private] .studio-chat-body').textContent,'First note');
+ assert.equal(savedNotes.querySelector('[data-message-type=private] strong').textContent,'Lisa Brown');
+ assert.match(savedNotes.querySelector('[data-message-id=original]').textContent,/From: client@example.test/);
  input.value='Second note';
  savedNotes.scrollTop=42;
  pressEnter();
  await settle();
- assert.deepEqual([...savedNotes.querySelectorAll('p')].map(note=>note.textContent),['Second note','First note']);
+ assert.deepEqual([...savedNotes.querySelectorAll('[data-message-type=private] .studio-chat-body')].map(note=>note.textContent),['First note','Second note']);
  assert.equal(savedNotes.scrollTop,0);
  assert.equal(w.document.activeElement,input);
 });

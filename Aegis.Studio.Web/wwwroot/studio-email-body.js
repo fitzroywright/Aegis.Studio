@@ -127,11 +127,14 @@
         }
         return html + renderText(text.slice(end));
     }
-    function render(message, renderText = escape) {
+    function render(message, renderText = escape, {disclosureLabel = 'Show quoted text and signature', expandable = false} = {}) {
         const result = parts(message);
-        const body = result.body ? renderLinks(result.body, renderText) : result.collapsed ? '<span class="muted">No new reply text</span>' : '';
+        const lines = result.body.split('\n');
+        const excerpt = expandable && (result.body.length > 480 || lines.length > 7)
+            ? lines.slice(0, 7).join('\n').slice(0, 480).trimEnd() + '…' : result.body;
+        const body = excerpt ? renderLinks(excerpt, renderText) : result.collapsed ? '<span class="muted">No new reply text</span>' : '';
         return `<div class="studio-chat-body studio-email-body" style="white-space:pre-wrap;overflow-wrap:anywhere">${body}</div>` +
-            (result.collapsed ? `<details class="studio-email-signature"><summary>Show quoted text and signature</summary><div class="studio-chat-body" style="white-space:pre-wrap;overflow-wrap:anywhere">${renderLinks(result.original, renderText)}</div></details>` : '');
+            (result.collapsed || excerpt !== result.body ? `<details class="studio-email-signature"><summary>${escape(disclosureLabel)}</summary><div class="studio-chat-body" style="white-space:pre-wrap;overflow-wrap:anywhere">${renderLinks(result.original, renderText)}</div></details>` : '');
     }
     const api = {split,parts,render,renderLinks};
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

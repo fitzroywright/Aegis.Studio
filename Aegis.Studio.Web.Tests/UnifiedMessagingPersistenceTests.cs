@@ -35,7 +35,9 @@ public sealed class UnifiedMessagingPersistenceTests
         var first=await f.Router.SendAsync(request,new FormFileCollection(),f.Paul,default);
         var repeated=await f.Router.SendAsync(request,new FormFileCollection(),f.Paul,default);
         Assert.Equal(first.MessageId,repeated.MessageId);Assert.Equal(first.ThreadId,repeated.ThreadId);
-        Assert.Single(f.Messages.GetMessages(first.ThreadId,f.Tamara));Assert.Equal(0,f.Count("studio_outbound_email"));Assert.Equal(0,f.Directory.Calls);
+        Assert.Equal("Incoming",Assert.Single(f.Messages.GetMessages(first.ThreadId,f.Tamara)).Direction);
+        Assert.Equal("Outgoing",Assert.Single(f.Messages.GetMessages(first.ThreadId,f.Paul)).Direction);
+        Assert.Equal(0,f.Count("studio_outbound_email"));Assert.Equal(0,f.Directory.Calls);
         Assert.Throws<UnauthorizedAccessException>(()=>f.Messages.GetMessages(first.ThreadId,f.Other));
         Assert.Throws<UnauthorizedAccessException>(()=>f.Messages.GetMessages(first.ThreadId,f.Administrator));
         Assert.Equal("Delivered",Assert.Single(f.Router.GetDeliveries(first.ThreadId,f.Tamara)).Status);
@@ -257,6 +259,42 @@ public sealed class UnifiedMessagingPersistenceTests
         var reply=firstEmail with {MessageId="<second@outside.test>",Subject="Re: Booking",Body="A new question",ReceivedAt=DateTimeOffset.UtcNow.AddSeconds(1)};
         f.Studio.ReceiveEmail(reply,route,conversation.Id);
         Assert.Single(inbox.Get(readerB,0,100,null,null,unreadOnly:true).Items);
+    }
+
+    [StudioPostgresFact]
+    public async Task ConversationPresentationUsesStoredDirectionHeadersAttachmentsAndExplicitJobLinks()
+    {
+        using var f = await Fixture.Create();
+        var database = new StudioDatabase(f.Source);
+        var workspace = new WorkspaceStore(database).Create(new("Portraits","portraits@studio.test","portraits",true,1));
+        var email = new InboundEmail("<portraits@outside.test>",null,"Nadine","nadine@outside.test",
+            ["portraits@studio.test"],[],new Dictionary<string,string> { ["To"] = "portraits@studio.test" },
+            "Portrait booking","Can we book Saturday?",DateTimeOffset.UtcNow,
+            [new("reference.txt","text/plain",Encoding.UTF8.GetBytes("Reference details"))]);
+        var intake = await f.Intake.ReceiveAsync(email,default);
+        Assert.True(intake.Routed);
+        var original = f.Studio.GetConversation(intake.ConversationId!.Value)!;
+        var job = f.Studio.CreateJob(original.Id,new("Portrait booking",null));
+        var sameName = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.Name,"Nadine"),new Claim("login_name","staff-nadine") ],"test"));
+        f.Studio.AddMessage(original.Id,new("Yes",false),sameName);
+        f.Studio.AddMessage(original.Id,new("Ask the photographer",true),sameName);
+        var linked = f.Studio.ReceiveInteraction(new(workspace.Id,null,"Nadine","+18765550114","Portrait booking","WhatsApp follow-up","WhatsApp"));
+        var unrelated = f.Studio.ReceiveInteraction(new(workspace.Id,null,"Nadine","+18765550114","Another topic","A separate enquiry","WhatsApp"));
+        f.Associations.SetJob(linked.Id,job.Id,f.Administrator);
+
+        var result = f.Studio.WithMessagePresentation(f.Studio.GetConversation(original.Id)!);
+        Assert.Collection(result.Messages,
+            message => { Assert.Equal("Nadine",message.Author); Assert.Equal("Incoming",message.Direction); Assert.Equal("portraits@studio.test",message.OriginalHeaders!["To"]); },
+            message => { Assert.Equal("Nadine",message.Author); Assert.Equal("Outgoing",message.Direction); },
+            message => Assert.Equal("Internal",message.Visibility));
+        var files = new Aegis.Studio.Web.Storage.AttachmentStore(f.HostingEnvironment,f.Configuration,database,f.Storage);
+        Assert.Equal(result.Messages[0].Id,Assert.Single(files.GetForConversation(original.Id,includeMessageLinks:true)).MessageId);
+        var associated = f.Studio.GetJobConversationIds(job.Id);
+        Assert.Equal(2,associated.Count);
+        Assert.Contains(original.Id,associated);
+        Assert.Contains(linked.Id,associated);
+        Assert.DoesNotContain(unrelated.Id,associated);
     }
 
     private static FormFileCollection Files(string name,string content)

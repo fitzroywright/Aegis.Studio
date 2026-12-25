@@ -279,22 +279,19 @@
 .fd-enquiry-panel > :not(.fd-enquiry-reading){flex:none}
 .fd-context-panel > [data-fd-selection-error]:empty{display:none}
 .fd-enquiry-panel > .fd-client-galleries{max-height:min(24%,160px);overflow:auto;overscroll-behavior:contain}
-.fd-enquiry-panel .fd-enquiry-reading{flex:1 1 0;min-height:min-content;display:grid;grid-template-rows:auto 26px minmax(142px,1fr);gap:0}
+.fd-enquiry-panel .fd-enquiry-reading{flex:1 1 0;min-height:min-content;display:grid;gap:0}
+.fd-enquiry-reading:has(.fd-reading-split){grid-template-rows:auto 26px auto;align-content:start}
 .fd-reading-split{display:flex;align-items:center;justify-content:center;gap:8px;cursor:ns-resize;touch-action:none;user-select:none;color:var(--fd-muted)}
 .fd-reading-split::before,.fd-reading-split::after{content:"";flex:1;height:1px;background:currentColor;opacity:.5}
 .fd-reading-split svg{pointer-events:none}
 .fd-reading-split:is(:hover,:focus-visible,:active){color:var(--theme-info,#2464a0);background:color-mix(in srgb,currentColor 12%,transparent);border-radius:5px}
 .fd-reading-group{display:grid;grid-template-rows:auto minmax(0,1fr);gap:4px;min-width:0;min-height:0}
-.fd-message-section{grid-template-rows:auto auto;flex:none}
+.fd-message-section{grid-template-rows:auto minmax(0,1fr) auto;flex:none}
 .fd-context-scroll,.fd-message-body{overflow:auto;overscroll-behavior:contain;padding:7px 9px;min-width:0;min-height:0}
 .fd-context-scroll,.fd-message-box{border:1px solid var(--fd-border);border-radius:5px;background:color-mix(in srgb,var(--fd-surface) 95%,#dbe3ef);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
-.fd-message-section [data-fd-message-recipient]{flex:1 1 12rem;min-width:0;color:var(--fd-muted);font-size:12px;overflow-wrap:anywhere}
-.fd-message-footer{padding:5px 9px;border-top:1px solid var(--fd-border);color:var(--fd-ink)}
-.fd-expand-email{display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer}
-.fd-expand-email input{width:auto;margin:0}
 .fd-message-box,.fd-note-box{box-sizing:border-box}
 .fd-appointment-panel .fd-note-box,.fd-system-panel .fd-message-box{resize:vertical}
-.fd-message-box{display:grid;grid-template-rows:minmax(0,1fr) auto;overflow:hidden;min-height:60px;height:clamp(144px,24dvh,216px)}
+.fd-message-box{display:grid;grid-template-rows:minmax(0,1fr);overflow:hidden;min-height:60px;height:clamp(190px,38dvh,400px)}
 :is(.fd-context-scroll,.fd-message-body,[data-fd-saved-notes]):focus-visible{outline:2px solid var(--fd-gold);outline-offset:-2px}
 :is(.fd-context-scroll,.fd-message-body) p{margin:0;white-space:pre-wrap}
 .fd-appointment-tabs{display:grid;gap:8px;min-width:0}
@@ -307,12 +304,12 @@
 .fd-appointment-tabpanel>p{margin:0;font-size:12px;color:var(--fd-muted)}
 .fd-appointment-tabpanel>.fd-context-notes{grid-template-rows:minmax(0,1fr)}
 .fd-appointment-panel .fd-note-box{height:clamp(150px,27dvh,260px)}
-.fd-note-box{display:flex;flex-direction:column;gap:8px;min-height:115px;background:#fff4b8;color:#142746;border-color:#deca77}
+.fd-note-box{display:flex;flex-direction:column;gap:8px;min-height:115px;background:var(--theme-warning-surface,color-mix(in srgb,var(--fd-surface) 79%,#ffdc7a));color:var(--fd-ink);border-color:var(--fd-border)}
 .fd-note-box>[data-fd-saved-notes]{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain}
 .fd-note-form{flex:none;display:grid;gap:4px}
 .fd-note-form-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 8px}
 .fd-note-form-heading label{font-weight:600}
-.fd-note-form textarea{box-sizing:border-box;width:100%;min-height:36px;resize:vertical;padding:4px 6px;border:1px solid #bda34f;border-radius:4px;background:#fff9d8;color:inherit;font:inherit}
+.fd-note-form textarea{box-sizing:border-box;width:100%;min-height:36px;resize:vertical;padding:4px 6px;border:1px solid var(--fd-border);border-radius:4px;background:var(--theme-surface);color:inherit;font:inherit}
 .fd-note-form small,.fd-note-form [role=status]{font-size:11px}
 .fd-note-form [role=status]:empty{display:none}
 .fd-note-box .fd-note-item+.fd-note-item{padding-top:7px;margin-top:7px;border-top:1px solid #deca77}
@@ -333,7 +330,7 @@
 @container(max-width:260px){.fd-appointment-columns{grid-template-columns:minmax(0,1fr)}.fd-appointment-column+.fd-appointment-column{border-left:0;padding-left:0}}
 
 /* Shared subject and type labels for Front Desk sidebars. */
-.fd-context-subject,.fd-message-footer{background:color-mix(in srgb,var(--fd-surface) 78%,var(--fd-gold))}
+.fd-context-subject{background:color-mix(in srgb,var(--fd-surface) 78%,var(--fd-gold))}
 .fd-context-subject{padding:6px 8px;border-radius:5px}
 .fd-context-subject h3{flex:1 1 130px;min-width:0;overflow-wrap:anywhere}
 .fd-context-tags{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%;margin-inline-start:auto}

@@ -1,6 +1,7 @@
 using Aegis.Studio.Domain.Bookings;
 using System.Security.Claims;
 using System.Net.Mail;
+using System.Text.Json;
 using Aegis.Studio.Application.EmailRouting;
 using Aegis.Studio.Web.Bookings;
 using Aegis.Studio.Web.Persistence;
@@ -351,17 +352,59 @@ public sealed class StudioStore
         return new StudioConversation(id, reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetBoolean(6), reader.IsDBNull(7) ? null : reader.GetGuid(7), messages, reader.IsDBNull(8) ? null : reader.GetString(8));
     }
 
+    internal IReadOnlyList<Guid> GetJobConversationIds(Guid jobId)
+    {
+        using var connection = database.OpenConnection();
+        using var command = new NpgsqlCommand("""
+            select conversation_id from studio_jobs where id=$1
+            union
+            select id from studio_conversations where job_id=$1
+            """, connection);
+        command.Parameters.AddWithValue(jobId);
+        using var reader = command.ExecuteReader();
+        List<Guid> ids = [];
+        while (reader.Read()) ids.Add(reader.GetGuid(0));
+        return ids;
+    }
+
+    internal StudioConversation WithMessagePresentation(StudioConversation conversation)
+    {
+        using var connection = database.OpenConnection();
+        using var command = new NpgsqlCommand("""
+            select m.id,o.delivery_channel,s.classification is not null,e.headers::text
+            from studio_messages m
+            left join studio_outbound_email o on o.id=m.id and o.conversation_id=m.conversation_id
+            left join studio_system_message_classifications s on s.conversation_message_id=m.id
+            left join studio_inbound_email_messages e on e.id=m.id and e.kind='Conversation'
+            where m.conversation_id=$1 and (o.id is not null or s.classification is not null or e.id is not null)
+            """, connection);
+        command.Parameters.AddWithValue(conversation.Id);
+        using var reader = command.ExecuteReader();
+        var metadata = new Dictionary<Guid, (string? Channel, bool System, Dictionary<string, string>? Headers)>();
+        while (reader.Read())
+            metadata[reader.GetGuid(0)] = (reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetBoolean(2),
+                reader.IsDBNull(3) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(3)));
+        return conversation with
+        {
+            Messages = conversation.Messages.Select(message => metadata.TryGetValue(message.Id, out var data)
+                ? message with { Channel = data.Channel, IsSystemMessage = data.System, OriginalHeaders = data.Headers }
+                : message).ToList()
+        };
+    }
+
     private List<StudioMessage> GetMessages(Guid conversationId)
     {
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();
-        command.CommandText = "select id, author_display_name, visibility, body, created_at_utc, external_message_id, author_user_name, recipient_header from studio_messages where conversation_id=$1 order by created_at_utc";
+        command.CommandText = "select id, author_display_name, visibility, body, created_at_utc, external_message_id, author_user_name, recipient_header from studio_messages where conversation_id=$1 order by created_at_utc,id";
         command.Parameters.AddWithValue(conversationId);
         using NpgsqlDataReader reader = command.ExecuteReader();
         List<StudioMessage> values = [];
         while (reader.Read())
         {
-            values.Add(new StudioMessage(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6), ReadRecipientAddresses(reader.IsDBNull(7) ? null : reader.GetString(7))));
+            values.Add(new StudioMessage(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                reader.GetFieldValue<DateTimeOffset>(4), reader.IsDBNull(5) ? null : reader.GetString(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6), ReadRecipientAddresses(reader.IsDBNull(7) ? null : reader.GetString(7))));
         }
         return values;
     }
@@ -438,7 +481,15 @@ public sealed class StudioStore
 
 public sealed record StudioWorkspace(Guid Id, string Name, string Address, int OpenCount);
 public sealed record StudioConversation(Guid Id, Guid WorkspaceId, string Subject, string ContactName, string ContactAddress, string Channel, bool IsClosed, Guid? JobId, List<StudioMessage> Messages, string? ExternalThreadId = null);
-public sealed record StudioMessage(Guid Id, string Author, string Visibility, string Body, DateTimeOffset CreatedAt, string? ExternalMessageId = null, string? AuthorUserName = null, string[]? RecipientAddresses = null);
+public sealed record StudioMessage(Guid Id, string Author, string Visibility, string Body, DateTimeOffset CreatedAt,
+    string? ExternalMessageId = null, string? AuthorUserName = null, string[]? RecipientAddresses = null,
+    string? Channel = null, bool IsSystemMessage = false, Dictionary<string, string>? OriginalHeaders = null)
+{
+    public string Direction => Channel is not null || (ExternalMessageId is null && AuthorUserName is not null)
+        ? "Outgoing" : "Incoming";
+    public bool IsWorkflowEvent => Visibility == "Internal" && ExternalMessageId is { } key &&
+        (key.StartsWith("gallery-selection:", StringComparison.Ordinal) || key.StartsWith("gallery-publication:", StringComparison.Ordinal));
+}
 public sealed record StudioJob(Guid Id, Guid WorkspaceId, Guid ConversationId, string Title, string ClientName, string Status, DateOnly? EventDate, DateTimeOffset CreatedAt, string? AssignedTo = null, List<StudioFinancialEvent>? FinancialEvents = null, Guid? ClientId = null, string? LinkedClientName = null,IReadOnlyList<Guid>? ParticipatingWorkspaceIds=null,string? JobLead=null,long WorkflowRevision=0);
 public sealed record StudioFinancialEvent(Guid Id, string Kind, decimal Amount, string? Note, DateTimeOffset CreatedAt,string? PaymentMethod=null,string? RecordedBy=null);
 public sealed record EmailIngestResult(StudioConversation Conversation, bool CreatedConversation, bool WasDuplicate);
