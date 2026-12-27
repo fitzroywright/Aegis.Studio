@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Security.Claims;
 using Aegis.Studio.Web.Crm;
 using Aegis.Studio.Web.Email;
+using Aegis.Studio.Web.Intake;
 using Aegis.Studio.Web.Messaging;
 using Aegis.Studio.Web.Messaging.WhatsApp;
 using Aegis.Studio.Web.Operations;
@@ -23,6 +24,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using CrmFixture = Aegis.Studio.Web.Tests.CrmTests.Fixture;
 
@@ -47,6 +49,52 @@ public sealed class StudioWhatsAppTests
         AccessTokenSecretName = "messaging/whatsapp/second-access-token", DisplayName = "Second line", DefaultWorkspace = "Corporate"
     };
     private static readonly StudioWhatsAppSettings Settings = new([Options]);
+
+    [StudioPostgresFact]
+    public async Task PublicSiteAcknowledgmentLossReplaysWithoutDuplicatingConversationMessages()
+    {
+        await using var fixture = await Fixture.Create();
+        PublicSiteSyncStatus.EnsureSchema(fixture.Database);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["PublicSite:BaseUrl"] = "https://whatsapp-fixture.example.test",
+            ["PublicSite:IntegrationToken"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
+        }).Build();
+        using var document = JsonDocument.Parse(Envelope("100", "200", Inbound("wamid.publicsite-replay", Recipient, "Fixture message")));
+        var id = Guid.NewGuid();
+        bool interrupted = true;
+        using var site = new PublicSiteClient(configuration, new ExchangeHandler(async request =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                {
+                    accountIds = new[] { "200" }, hasMore = false,
+                    items = new[] { new { id, accountId = "200", phoneNumberId = "100", kind = "message",
+                        attempts = 0, envelope = document.RootElement } }
+                }) };
+            Assert.EndsWith($"/{id:D}/ack", request.RequestUri!.AbsolutePath);
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("imported", body.GetProperty("disposition").GetString());
+            Assert.Equal(1, fixture.Count("studio_whatsapp_events"));
+            if (interrupted) throw new HttpRequestException("Fixture acknowledgment interruption");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { state = "Acknowledged" }) };
+        }));
+        StudioWhatsAppPublicSiteWorker Worker() => new(configuration, Settings, fixture.Inbound, fixture.Database,
+            NullLogger<StudioWhatsAppPublicSiteWorker>.Instance);
+        await Assert.ThrowsAsync<HttpRequestException>(() => Worker().SynchronizeAsync(site, default));
+        Assert.True(await fixture.Inbound.ProcessNextAsync(default));
+        interrupted = false;
+        await Worker().SynchronizeAsync(site, default);
+        Assert.False(await fixture.Inbound.ProcessNextAsync(default));
+        Assert.Equal(1, fixture.Count("studio_whatsapp_messages"));
+        Assert.Equal(1, fixture.Count("studio_messages"));
+    }
+
+    private sealed class ExchangeHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => send(request);
+    }
 
     [Theory]
     [InlineData("876-555-0101", Recipient)]

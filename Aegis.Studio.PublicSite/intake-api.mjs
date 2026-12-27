@@ -1,3 +1,4 @@
+import { WhatsAppExchange } from './whatsapp-exchange.mjs';
 import { GalleryCommerceExchange } from './gallery-commerce-exchange.mjs';
 import { SandboxCheckoutExchange } from './sandbox-checkout-exchange.mjs';
 import { GalleryDeliveryGrants } from './gallery-delivery-grants.mjs';
@@ -28,6 +29,7 @@ export function createIntakeApi(env,readBody,json) {
   const deliveryGrants = new GalleryDeliveryGrants(store);
   const commerceExchange = new GalleryCommerceExchange(store, env.STUDIO_GALLERY_COMMERCE_ENABLED === "true" && env.NODE_ENV !== "production");
   const sandboxCheckout = new SandboxCheckoutExchange(store, env.STUDIO_MOCK_GALLERY_PUBLICATION?.toLowerCase());
+  const whatsapp = new WhatsAppExchange(store, env);
   const mediaStorage=new GalleryObjectStorage(env,store);
   store.db.exec(`CREATE TABLE IF NOT EXISTS gallery_staff_grants(
     hash TEXT PRIMARY KEY, gallery_id TEXT NOT NULL, client_id TEXT NOT NULL,
@@ -162,8 +164,49 @@ export function createIntakeApi(env,readBody,json) {
     try{const path=join(dir,'upload');await writeFile(path,bytes,{mode:0o600});await run(env.MALWARE_SCANNER_PATH,['--no-summary',path],{timeout:30000,maxBuffer:4096});return {state:'Clean',type};}
     catch{return {state:'Quarantined',type};}finally{await rm(dir,{recursive:true,force:true});}
   }
-  return {store,workdayStore,mediaStorage,quotations,deliveryGrants,sandboxCheckout,commerceExchange,exchangeStaffGrant,readStaffGallery,stopTimers(){stopped=true;clearInterval(bookingRetentionTimer);clearInterval(retentionTimer);},async handle(req,res,url){
+  return {store,workdayStore,mediaStorage,quotations,deliveryGrants,sandboxCheckout,commerceExchange,exchangeStaffGrant,readStaffGallery,stopTimers(){whatsapp.stop();stopped=true;clearInterval(bookingRetentionTimer);clearInterval(retentionTimer);},async handle(req,res,url){
     const route=url.pathname, method=req.method;
+    if (route === '/api/webhooks/whatsapp') {
+      await whatsapp.webhook(req,res,url,readBody);
+      return true;
+    }
+    if (route === '/api/v1/whatsapp/events' && method === 'GET') {
+      authenticate(req,'whatsapp:events:pull');
+      json(res,200,whatsapp.pending(url.searchParams.get('cursor')));
+      return true;
+    }
+    const whatsappMedia = route.match(/^\/api\/v1\/whatsapp\/media\/([0-9a-f-]{36})(?:\/(ack))?$/);
+    if (whatsappMedia && ((method==='GET'&&!whatsappMedia[2]) || (method==='POST'&&whatsappMedia[2]))) {
+      authenticate(req,method==='GET'?'whatsapp:media:pull':'whatsapp:events:ack');
+      whatsapp.requireEnabled();
+      if (method==='GET') whatsapp.media.get(whatsappMedia[1],whatsapp.installation,res);
+      else json(res,200,whatsapp.media.acknowledge(whatsappMedia[1],whatsapp.installation));
+      return true;
+    }
+    if (route === '/api/v1/whatsapp/status' && method === 'GET') {
+      authenticate(req,'whatsapp:events:pull');
+      json(res,200,whatsapp.status());
+      return true;
+    }
+    if (route === '/api/v1/whatsapp/review' && method === 'GET') {
+      authenticate(req,'whatsapp:events:pull');
+      json(res,200,whatsapp.review());
+      return true;
+    }
+    const whatsappRetry = route.match(/^\/api\/v1\/whatsapp\/events\/([0-9a-f-]{36})\/retry$/);
+    if (whatsappRetry && method === 'POST') {
+      authenticate(req,'whatsapp:events:ack');
+      json(res,200,whatsapp.retry(whatsappRetry[1]));
+      return true;
+    }
+    const whatsappAck = route.match(/^\/api\/v1\/whatsapp\/events\/([0-9a-f-]{36})\/ack$/);
+    if (whatsappAck && method === 'POST') {
+      authenticate(req,'whatsapp:events:ack');
+      const { disposition, attempt } = await input(req,1024);
+      json(res,200,whatsapp.acknowledge(whatsappAck[1], disposition, attempt));
+      return true;
+    }
+
     if (route === '/api/v1/sandbox-commerce/events' && method === 'GET') {
       authenticate(req, 'sandbox:commerce:pull');
       json(res, 200, commerceExchange.pending());

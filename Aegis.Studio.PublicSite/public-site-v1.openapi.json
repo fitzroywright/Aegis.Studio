@@ -1068,6 +1068,273 @@
     }
   },
   "paths": {
+    "/api/webhooks/whatsapp": {
+      "get": {
+        "operationId": "verifyMetaWhatsAppWebhook",
+        "summary": "Verify the Meta webhook challenge",
+        "responses": {
+          "200": {
+            "description": "Successful WhatsApp exchange"
+          },
+          "403": {
+            "description": "Verification failed or credential scope missing"
+          },
+          "503": {
+            "description": "Temporary exchange failure"
+          }
+        },
+        "servers": [
+          {
+            "url": "https://api.bryanstudiosltd.com"
+          }
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "hub.mode",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hub.verify_token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hub.challenge",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "persistMetaWhatsAppWebhook",
+        "summary": "Validate the Meta signature and commit a webhook batch",
+        "responses": {
+          "200": {
+            "description": "Successful WhatsApp exchange"
+          },
+          "403": {
+            "description": "Verification failed or credential scope missing"
+          },
+          "503": {
+            "description": "Temporary exchange failure"
+          }
+        },
+        "servers": [
+          {
+            "url": "https://api.bryanstudiosltd.com"
+          }
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-Hub-Signature-256",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/whatsapp/events": {
+      "get": {
+        "operationId": "pullWhatsAppEvents",
+        "summary": "Read a bounded page of pending WhatsApp events",
+        "responses": {
+          "200": {
+            "description": "Successful WhatsApp exchange"
+          },
+          "403": {
+            "description": "Verification failed or credential scope missing"
+          },
+          "503": {
+            "description": "Temporary exchange failure"
+          }
+        },
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "x-required-scope": "whatsapp:events:pull",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/whatsapp/events/{eventId}/ack": {
+      "post": {
+        "operationId": "acknowledgeWhatsAppEvent",
+        "summary": "Record the disposition of the exact event attempt",
+        "responses": {
+          "200": {
+            "description": "Successful WhatsApp exchange"
+          },
+          "403": {
+            "description": "Verification failed or credential scope missing"
+          },
+          "503": {
+            "description": "Temporary exchange failure"
+          }
+        },
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "x-required-scope": "whatsapp:events:ack",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "disposition": {
+                    "type": "string",
+                    "enum": [
+                      "imported",
+                      "retry",
+                      "review"
+                    ]
+                  },
+                  "attempt": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/whatsapp/status": {
+      "get": {
+        "operationId": "readWhatsAppQueueStatus",
+        "summary": "Read WhatsApp queue and media backlog health",
+        "responses": {
+          "200": {
+            "description": "Successful WhatsApp exchange"
+          },
+          "403": {
+            "description": "Verification failed or credential scope missing"
+          },
+          "503": {
+            "description": "Temporary exchange failure"
+          }
+        },
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "x-required-scope": "whatsapp:events:pull"
+      }
+    },
+    "/whatsapp/media/{mediaId}": {
+      "get": {
+        "operationId": "readStagedWhatsAppMedia",
+        "summary": "Read a private scanned attachment",
+        "responses": {
+          "200": {
+            "description": "Successful WhatsApp exchange"
+          },
+          "403": {
+            "description": "Verification failed or credential scope missing"
+          },
+          "503": {
+            "description": "Temporary exchange failure"
+          },
+          "409": {
+            "description": "Media is still being staged"
+          },
+          "422": {
+            "description": "Media requires review"
+          }
+        },
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "x-required-scope": "whatsapp:media:pull",
+        "parameters": [
+          {
+            "name": "mediaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/whatsapp/media/{mediaId}/ack": {
+      "post": {
+        "operationId": "acknowledgeStagedWhatsAppMedia",
+        "summary": "Confirm successful durable attachment import",
+        "responses": {
+          "200": {
+            "description": "Successful WhatsApp exchange"
+          },
+          "403": {
+            "description": "Verification failed or credential scope missing"
+          },
+          "503": {
+            "description": "Temporary exchange failure"
+          }
+        },
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "x-required-scope": "whatsapp:events:ack",
+        "parameters": [
+          {
+            "name": "mediaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
     "/quotation-publications/{seriesId}": {
       "put": {
         "operationId": "publishQuotationRevision",

@@ -21,3 +21,9 @@
 - Preserve authenticated staff APIs and VPN administration. Keep the existing WhatsApp webhook operational until its separate migration is approved and delivered.
 - Verify and migrate enabled callers before retiring a legacy route. Preserve historical records, including records created by retired integrations.
 - Exercise external integrations against isolated services or through approved read-only checks. Keep development and demonstration instances isolated from Bryan’s production intake, notifications and payments.
+
+## PublicSite and WhatsApp
+
+- Keep the public website and API in the same PublicSite application. Keep Studio private and make Studio initiate external synchronization.
+- During Bryan’s commissioning, Local, Atlas and Aegis share the existing Bryan’s PublicSite, Meta account, credentials and WhatsApp queue. Enable live polling and sending on one Studio installation at a time. Keep independent Studio databases and leave other production feed consumers disabled during a controlled test.
+- Keep the legacy retirement work on its own branch until it passes its rollout gates. Obtain approval before changing the Meta callback, production credentials or permissions, enabling live sending, or running a billable test.

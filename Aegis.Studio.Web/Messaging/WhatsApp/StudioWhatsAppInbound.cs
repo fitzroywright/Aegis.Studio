@@ -18,7 +18,11 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
         {
             using var command = new NpgsqlCommand("""
                 insert into studio_whatsapp_events(provider_scope,event_key,kind,participant,payload)
-                values($1,$2,$3,$4,$5::jsonb) on conflict do nothing
+                values($1,$2,$3,$4,$5::jsonb)
+                on conflict(provider_scope,event_key) do update
+                set payload=studio_whatsapp_events.payload || jsonb_build_object('publicSiteMediaId',excluded.payload->'publicSiteMediaId')
+                where studio_whatsapp_events.state='Pending' and studio_whatsapp_events.payload is not null
+                  and not(studio_whatsapp_events.payload ? 'publicSiteMediaId') and excluded.payload ? 'publicSiteMediaId'
                 """, c, tx);
             Add(command, item.Scope, item.Key, item.Kind, item.Participant, item.Payload.GetRawText());
             await command.ExecuteNonQueryAsync(token);
@@ -71,14 +75,29 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
             };
         }
         using var save = new NpgsqlCommand("""
-            update studio_whatsapp_events set attempts=attempts+1,
-                state=case when $3::text is null then 'Complete' when $3=$5 or attempts+1>=12 then 'Failed' else 'Pending' end,
+            update studio_whatsapp_events set attempts=case when $3=$6 then attempts else attempts+1 end,
+                state=case when $3::text is null then 'Complete' when $3=$6 then 'Pending' when $3=$5 or attempts+1>=12 then 'Failed' else 'Pending' end,
                 next_attempt_at=now()+$4 * interval '1 second',
                 completed_at=case when $3::text is null then now() else null end,failure_code=$3
             where provider_scope=$1 and event_key=$2
             """, c, tx);
-        Add(save, item.Scope, item.Key, failure, Math.Min(3600, 5 * (1 << Math.Min(10, attempts))), StudioWhatsAppMedia.RejectedCode);
+        Add(save, item.Scope, item.Key, failure,
+            failure == "MediaPendingAtPublicSite" ? 25 : Math.Min(3600, 5 * (1 << Math.Min(10, attempts))),
+            StudioWhatsAppMedia.RejectedCode, "MediaPendingAtPublicSite");
         await save.ExecuteNonQueryAsync(token);
+        if (failure is not (null or "MediaPendingAtPublicSite") && item.Kind == "message" &&
+            Text(item.Payload, "publicSiteMediaId") is not null &&
+            (failure == StudioWhatsAppMedia.RejectedCode || attempts + 1 >= 12))
+        {
+            var incoming = ReadIncoming(item, DateTimeOffset.UtcNow);
+            using var unavailable = new NpgsqlCommand("""
+                update studio_messages m set body=$3 from studio_whatsapp_messages w
+                where m.id=w.message_id and w.provider_scope=$1 and w.provider_message_id=$2
+                  and not(w.metadata ? 'attachmentId')
+                """, c, tx);
+            Add(unavailable, item.Scope, incoming.Id, incoming.Body + " — attachment unavailable");
+            await unavailable.ExecuteNonQueryAsync(token);
+        }
         await tx.CommitAsync(token);
         return true;
     }
@@ -175,7 +194,8 @@ internal sealed class StudioWhatsAppInbound(StudioDatabase database, StudioWhats
             insert into studio_whatsapp_messages(message_id,provider_scope,provider_message_id,provider_type,reply_to_provider_id,metadata)
             select id,$7,$6,$8,$9,$10::jsonb from created
             """, c, tx);
-        Add(insert, message, conversation, incoming.Name, incoming.Body, incoming.At, incoming.Id, item.Scope,
+        string body = Text(item.Payload, "publicSiteMediaId") is not null ? incoming.Body + " — attachment pending" : incoming.Body;
+        Add(insert, message, conversation, incoming.Name, body, incoming.At, incoming.Id, item.Scope,
             incoming.Type, incoming.ReplyTo, JsonSerializer.Serialize(new
             {
                 sender = incoming.Sender, recipient = item.Participant, phoneNumberId = sender.PhoneNumberId,

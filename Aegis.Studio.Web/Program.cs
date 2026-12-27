@@ -231,6 +231,7 @@ if (whatsAppSettings.Enabled)
     builder.Services.AddSingleton<StudioWhatsAppChannel>();
     builder.Services.AddSingleton<global::Common.Messaging.IExternalMessageChannel>(sp => sp.GetRequiredService<StudioWhatsAppChannel>());
     builder.Services.AddHostedService<StudioWhatsAppWorker>();
+    if (!externalIntegrationsIsolated) builder.Services.AddHostedService<StudioWhatsAppPublicSiteWorker>();
 }
 global::Common.Messaging.Hosting.ServiceCollectionExtensions
     .AddCommonMessagingDiagnostics(builder.Services);
