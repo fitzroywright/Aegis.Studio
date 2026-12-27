@@ -463,6 +463,14 @@ export function createIntakeApi(env,readBody,json) {
       if(method==='GET'){json(res,200,{items:store.listApiCredentials()});return true;}
       const p=await input(req,16384),created=store.createApiCredential(p.name,p.scopes,p.clientApplication);json(res,201,created);return true;
     }
+    if(keyItem&&method==='PATCH'){
+      authenticateProvisioning(req);
+      const amendment=await input(req,4096);
+      if(amendment.addScope!=='intake:reject'||Object.keys(amendment).some(key=>!['addScope','reason'].includes(key)))
+        fail(400,'invalid_scope_amendment','Only the intake:reject permission can be added by this operation.');
+      json(res,200,store.grantIntakeRejectionScope(keyItem[1],amendment.reason),{'Cache-Control':'no-store'});
+      return true;
+    }
     if(keyItem&&method==='DELETE'){
       authenticateProvisioning(req);if(!store.revokeApiCredential(keyItem[1]))fail(404,'not_found','Integration key not found.');
       json(res,200,{id:keyItem[1],status:'Revoked'});return true;

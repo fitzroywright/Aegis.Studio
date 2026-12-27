@@ -46,6 +46,9 @@ export class IntakeStore {
       CREATE TABLE IF NOT EXISTS roster_drafts(id TEXT PRIMARY KEY,access_hash TEXT NOT NULL,revision INTEGER NOT NULL,rows TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS counters(year INTEGER,source TEXT,value INTEGER,PRIMARY KEY(year,source));
       CREATE TABLE IF NOT EXISTS intakes(id TEXT PRIMARY KEY,reference TEXT UNIQUE,owner TEXT NOT NULL,payload TEXT NOT NULL,revision INTEGER NOT NULL,ack_revision INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,access_hash TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS intake_rejection_scope_audit(
+        credential_id TEXT PRIMARY KEY REFERENCES api_credentials(id), reason TEXT NOT NULL,
+        granted_at TEXT NOT NULL, authority TEXT NOT NULL CHECK(authority='ServerProvisioning'));
       CREATE TABLE IF NOT EXISTS intake_import_rejections(
         intake_id TEXT PRIMARY KEY REFERENCES intakes(id), observed_revision INTEGER NOT NULL,
         correlation_id TEXT NOT NULL UNIQUE, credential_id TEXT NOT NULL, rejected_at TEXT NOT NULL);
@@ -111,6 +114,23 @@ export class IntakeStore {
   }
   listApiCredentials() {
     return this.db.prepare('SELECT id,name,scopes,client_application,created_at,last_used_at,revoked_at FROM api_credentials ORDER BY created_at DESC').all().map(x=>({...x,clientApplication:x.client_application,scopes:JSON.parse(x.scopes),status:x.revoked_at?'Revoked':'Active'}));
+  }
+  grantIntakeRejectionScope(id, reason) {
+    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500)
+      fail(400, 'invalid_reason', 'Provide an authorization reason of 1 to 500 characters.');
+    return this.transaction(() => {
+      const row = this.db.prepare('SELECT scopes FROM api_credentials WHERE id=? AND revoked_at IS NULL').get(id);
+      if (!row) fail(404, 'not_found', 'Active integration key not found.');
+      const scopes = JSON.parse(row.scopes);
+      if (!scopes.includes('intake:pull') || !scopes.includes('intake:ack'))
+        fail(409, 'ineligible_credential', 'The credential must already have intake polling and acknowledgement permissions.');
+      if (scopes.includes('intake:reject')) return { id, scope: 'intake:reject', added: false };
+      this.db.prepare('UPDATE api_credentials SET scopes=? WHERE id=?')
+        .run(JSON.stringify([...scopes, 'intake:reject']), id);
+      this.db.prepare("INSERT INTO intake_rejection_scope_audit VALUES(?,?,?,'ServerProvisioning')")
+        .run(id, reason.trim(), this.now().toISOString());
+      return { id, scope: 'intake:reject', added: true };
+    });
   }
   revokeApiCredential(id) {
     const result=this.db.prepare('UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,?) WHERE id=?').run(this.now().toISOString(),id);

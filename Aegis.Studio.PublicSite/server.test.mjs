@@ -864,3 +864,49 @@ test('permanent import rejection uses a separate scope and hides all revisions w
   assert.deepEqual(feed.items.map(item=>item.id),[other]);
   assert.equal((await request('/intakes/'+other+'/ack',reader,'POST',{revision:1})).status,200);
 });
+
+test('provisioning can audit and add only intake rejection to the same active credential', async t => {
+  const folder = mkdtempSync(join(tmpdir(),'studio-scope-amendment-'));
+  t.after(() => rmSync(folder,{recursive:true,force:true}));
+  const database = join(folder,'site.sqlite');
+  const origin = await fixture(t,{INTAKE_DB_PATH:database});
+  const headers = {'X-Site-Provisioning-Token':'test-site-provisioning-token-at-least-32-chars','Content-Type':'application/json'};
+  const collection = origin+'/api/v1/admin/integration-keys';
+  const provision = async (name, scopes) => {
+    const response = await fetch(collection,{method:'POST',headers,body:JSON.stringify({name,scopes})});
+    assert.equal(response.status,201);
+    return response.json();
+  };
+  const original = ['intake:pull','intake:ack','gallery:read'];
+  const key = await provision('intake worker',original);
+  const other = await provision('gallery worker',['gallery:publish']);
+  const readAudit = () => {
+    const db = new DatabaseSync(database,{readOnly:true});
+    try { return db.prepare('SELECT credential_id,reason,authority FROM intake_rejection_scope_audit').all(); }
+    finally { db.close(); }
+  };
+  const amendment = {addScope:'intake:reject',reason:'Operator approval fixture'};
+  const patch = (id,body=amendment,authorization=headers) =>
+    fetch(collection+'/'+id,{method:'PATCH',headers:authorization,body:JSON.stringify(body)});
+  assert.equal((await patch(key.id,amendment,{'Content-Type':'application/json','Authorization':'Bearer '+key.secret})).status,401);
+  assert.equal((await patch(key.id,{...amendment,addScope:'payment:verified'})).status,400);
+  assert.equal((await patch(key.id,{...amendment,scopes:['intake:reject']})).status,400);
+  assert.equal((await patch(key.id,{...amendment,reason:' '})).status,400);
+  assert.equal((await patch(other.id)).status,409);
+  assert.deepEqual(readAudit(),[]);
+  for (const added of [true,false]) {
+    const result=await patch(key.id);
+    assert.equal(result.status,200);
+    assert.deepEqual(await result.json(),{id:key.id,scope:'intake:reject',added});
+  }
+  const {items}=await (await fetch(collection,{headers})).json();
+  assert.deepEqual(items.find(item=>item.id===key.id).scopes,[...original,'intake:reject']);
+  assert.deepEqual(items.find(item=>item.id===other.id).scopes,['gallery:publish']);
+  assert.deepEqual(readAudit().map(row=>({...row})),[{credential_id:key.id,reason:amendment.reason,authority:'ServerProvisioning'}]);
+  const existingSecret = {Authorization:'Bearer '+key.secret,'Content-Type':'application/json'};
+  assert.equal((await fetch(origin+'/api/v1/changes',{headers:existingSecret})).status,200);
+  const missingIntake = origin+'/api/v1/intakes/00000000-0000-0000-0000-000000000000/import-rejection';
+  assert.equal((await fetch(missingIntake,{method:'POST',headers:existingSecret,body:'{}'})).status,404);
+  assert.equal((await fetch(collection+'/'+other.id,{method:'DELETE',headers})).status,200);
+  assert.equal((await patch(other.id)).status,404);
+});
