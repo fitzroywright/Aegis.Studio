@@ -97,7 +97,9 @@ public static class QuotationEndpoints
             var quote = store.GetCommercial(id);
             Scope(db, user, quote.Content);
             if (decision.EditVersion is null) throw new ArgumentException("Refresh and select the quotation revision.");
-            return Results.Ok(store.Act(id, command, decision, WorkflowStore.Name(user), config["PublicSite:BaseUrl"], schedule));
+            return Results.Ok(store.Act(id, command, decision, WorkflowStore.Name(user),
+                config["PublicSite:WebBaseUrl"] ?? config["PublicSite:BaseUrl"], schedule,
+                waitForPublication: config.GetValue<bool>("PublicSite:QuotationExchangeEnabled")));
         }));
 
         var templates = app.MapGroup("/api/admin/quotation-templates").RequireAuthorization(policy => policy.RequireRole(StudioRoleNames.Administrator));
@@ -105,17 +107,6 @@ public static class QuotationEndpoints
         templates.MapPost("", (QuotationTemplate template, ClaimsPrincipal user, StudioDatabase db) =>
             PricingEndpoints.Run(() => Results.Ok(new StudioQuoteStore(db).SaveTemplate(template, WorkflowStore.Name(user)))));
 
-        var publicQuote = app.MapGroup("/api/public/v1/quotations").AllowAnonymous();
-        publicQuote.MapGet("", (HttpContext context, StudioDatabase db) => Public(context, db, quote => Results.Ok(PublicView(quote))));
-        publicQuote.MapGet("/pdf", (HttpContext context, StudioDatabase db, IWebHostEnvironment env) => Public(context, db, q => Pdf(q, env)));
-        publicQuote.MapPost("/decision", (HttpContext context, StudioDatabase db, PublicQuotationDecision request) =>
-            Public(context, db, q =>
-            {
-                if (request.Decision is not ("accept" or "decline")) throw new ArgumentException("Select accept or decline.");
-                var acted = new StudioQuoteStore(db).Act(q.Id, request.Decision == "accept" ? QuotationAction.Accept : QuotationAction.Decline,
-                    new(null), "Customer", null, publicToken: Token(context));
-                return Results.Ok(PublicView(acted));
-            }));
     }
 
     private static bool Visible(CrmAccess access, QuotationDocument quote)
@@ -150,19 +141,9 @@ public static class QuotationEndpoints
             return Results.Ok(Save(db, user, request.Content, id, request.Version, revise));
         });
 
-    private static string Token(HttpContext context) => context.Request.Headers.Authorization.ToString() is string h &&
-        h.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? h[7..] : "";
-
-    private static IResult Public(HttpContext context, StudioDatabase db, Func<QuotationDocument, IResult> action)
+    internal static object PublicView(QuotationDocument q) => new
     {
-        context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers["Referrer-Policy"] = "no-referrer";
-        return PricingEndpoints.Run(() => action(new StudioQuoteStore(db).FromToken(Token(context))));
-    }
-
-    private static object PublicView(QuotationDocument q) => new
-    {
-        q.Reference, q.Revision, q.Status, Customer = q.Customer.Name, q.Content.Title, q.Content.ExpiresAt, q.IssuedAt,
+        q.Reference, q.Revision, Status = q.Status.ToString(), Customer = q.Customer.Name, q.Content.Title, q.Content.ExpiresAt, q.IssuedAt,
         q.Content.AppointmentDate, q.Content.StartsAt, q.Content.Location, q.Content.Terms, q.Content.CustomerNotes,
         q.Template.Instructions, q.Content.Deposit, q.Pricing.Currency, q.Pricing.Original, q.Pricing.Discount,
         q.Pricing.Net, q.Pricing.Tax, q.Pricing.Total,
@@ -174,5 +155,4 @@ public static class QuotationEndpoints
     private static IResult Pdf(QuotationDocument q, IWebHostEnvironment env) =>
         Results.File(QuotationPdf.Render(q, env.WebRootPath), "application/pdf", $"{q.Reference}-R{q.Revision}.pdf");
 
-    private sealed record PublicQuotationDecision(string Decision);
 }

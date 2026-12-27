@@ -65,3 +65,7 @@ Development branch: `rebuild/studio-operations-platform`.
 ## Source and builds
 
 Submit source changes through GitHub. Hephaestus synchronizes the GitHub branches and release tags into Gitea for GoCD. Studio’s GoCD build runs on Eniac against its isolated PostgreSQL test database. A passing build produces an artifact that can be promoted to Atlas after release approval.
+
+## External integrations
+
+Studio initiates booking and enquiry synchronization, catalog and availability publication, gallery publication and selection synchronization with the independent website. The website retains submissions until Studio durably imports and acknowledges them. The retirement decision covers the remaining legacy inbound integration routes. The WhatsApp webhook has a separate migration. [Architecture decision](docs/adr/001-retire-legacy-inbound-studio-apis.md) · [Current audit](docs/LEGACY-INBOUND-RETIREMENT-AUDIT.md)

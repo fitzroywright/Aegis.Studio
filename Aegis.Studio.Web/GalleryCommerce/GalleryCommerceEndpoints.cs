@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Text.Json;
 using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Pos;
@@ -10,8 +9,6 @@ namespace Aegis.Studio.Web.GalleryCommerce;
 
 internal static class GalleryCommerceEndpoints
 {
-    private const string Scope = "gallery.commerce";
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     internal static void AddGalleryCommerce(this IServiceCollection services)
     {
@@ -29,8 +26,7 @@ internal static class GalleryCommerceEndpoints
     internal static bool Enabled(IConfiguration configuration, IHostEnvironment environment) =>
         configuration.GetValue<bool>("GalleryCommerce:Enabled") && (environment.IsDevelopment() || environment.IsEnvironment("Demo"));
 
-    internal static void MapGalleryCommerce(this WebApplication app, RouteGroupBuilder publicApi,
-        PublicV1Security security, MockGalleryCheckout mockGallery)
+    internal static void MapGalleryCommerce(this WebApplication app)
     {
         if (!Enabled(app.Configuration, app.Environment))
             return;
@@ -94,7 +90,7 @@ internal static class GalleryCommerceEndpoints
         jobs.MapGet("/stores/{publication:guid}", (Guid job, Guid publication, ClaimsPrincipal user, JobAccessService access,
             PosCatalogStore catalog) => Manage(user, access, job) ? Staff(() =>
             {
-                if (mockGallery.Claims(publication))
+                if (app.Configuration.GetValue<Guid?>("PublicSite:MockGallery:PublicationId") == publication)
                     return Results.NotFound();
                 var settings = store.Settings(job, publication);
                 return Results.Ok(new { settings, products = catalog.GetAll(true)
@@ -105,7 +101,7 @@ internal static class GalleryCommerceEndpoints
         jobs.MapPut("/stores/{publication:guid}", (Guid job, Guid publication, GalleryStoreSettings settings, ClaimsPrincipal user, JobAccessService access) =>
             Manage(user, access, job) ? Staff(() =>
             {
-                if (mockGallery.Claims(publication))
+                if (app.Configuration.GetValue<Guid?>("PublicSite:MockGallery:PublicationId") == publication)
                     throw new ArgumentException("This gallery belongs to the isolated simulator.");
                 return Results.Ok(store.SaveSettings(job, publication, settings, labEnabled));
             }) : Results.Forbid());
@@ -120,114 +116,42 @@ internal static class GalleryCommerceEndpoints
         jobs.MapGet("/lab-orders", (Guid job, ClaimsPrincipal user, JobAccessService access) =>
             Manage(user, access, job) ? Results.Ok(lab.Orders(job)) : Results.Forbid());
 
-        var gallery = publicApi.MapGroup("/gallery-commerce/{publication:guid}/{client:guid}");
-        gallery.AddEndpointFilter(async (request, next) =>
-        {
-            if (request.HttpContext.Request.RouteValues.TryGetValue("publication", out var value) &&
-                Guid.TryParse(value?.ToString(), out var publication) && mockGallery.Claims(publication))
-                return Results.NotFound();
-            try { return await next(request); }
-            catch (GalleryPaymentUnavailableException error)
-            {
-                return Failure(503, "gateway_unavailable", error.Message);
-            }
-        });
-        gallery.MapGet("/", async (Guid publication, Guid client, HttpContext context) =>
-        {
-            await security.Integration(context, Scope, []);
-            return Results.Ok(store.View(publication, client, !ExternalIntegrationIsolation.Enabled(app.Configuration), labEnabled));
-        });
-        gallery.MapPost("/orders", async (Guid publication, Guid client, HttpContext context) =>
-        {
-            var body = await PublicV1Endpoints.Body(context);
-            await security.Integration(context, Scope, body);
-            RequireExternal(app.Configuration);
-            var cart = JsonSerializer.Deserialize<GalleryCart>(body, Json) ?? throw new JsonException();
-            return Results.Ok(store.Create(publication, client, cart, labEnabled));
-        });
-        gallery.MapGet("/orders/{id:guid}", async (Guid publication, Guid client, Guid id, HttpContext context) =>
-        {
-            await security.Integration(context, Scope, []);
-            return Results.Ok(store.Order(publication, client, id));
-        });
-        gallery.MapPost("/orders/{id:guid}/payment", async (Guid publication, Guid client, Guid id,
-            HttpContext context, IEnumerable<IGalleryPaymentGateway> gateways) =>
-        {
-            var body = await PublicV1Endpoints.Body(context);
-            await security.Integration(context, Scope, body);
-            RequireExternal(app.Configuration);
-            var returnUrl = ReturnUrl(app.Configuration, publication);
-            var reserved = store.ReserveAttempt(publication, client, id);
-            if (!reserved.Created)
-                return Results.Ok(new { checkoutUrl = reserved.Attempt.State == "Pending" ? reserved.Attempt.CheckoutUrl : null, status = reserved.Attempt.State });
+    }
 
-            var attempt = reserved.Attempt;
-            try
-            {
-                var hosted = await Gateway(gateways, attempt.Provider).Start(attempt.Mode,
-                    new(attempt.Reference, attempt.ExpectedAmountMinor, attempt.Currency, reserved.Order.Email, returnUrl),
-                    context.RequestAborted);
-                store.SaveCheckout(attempt, hosted);
-                return Results.Ok(new { checkoutUrl = hosted.CheckoutUrl.AbsoluteUri, status = "Pending" });
-            }
-            catch
-            {
-                // A checkout cannot be paid if its URL was neither saved nor returned to the buyer.
-                store.FailStart(attempt.Id);
-                throw;
-            }
-        });
-        gallery.MapPost("/orders/{id:guid}/reconcile", async (Guid publication, Guid client, Guid id,
-            HttpContext context, IEnumerable<IGalleryPaymentGateway> gateways) =>
-        {
-            var body = await PublicV1Endpoints.Body(context);
-            await security.Integration(context, Scope, body);
-            RequireExternal(app.Configuration);
-            var attempt = store.PaidAttempt(id);
-            // Authorize ownership before querying any payment provider.
-            var latest = store.LatestAttempt(publication, client, id);
-            if ((attempt ?? latest) is { TransactionReference: not null } current)
-                await Reconcile(store, current, gateways, context.RequestAborted);
-            return Results.Ok(store.Order(publication, client, id));
-        });
-        gallery.MapGet("/orders/{id:guid}/downloads", async (Guid publication, Guid client, Guid id, Guid? version, HttpContext context) =>
-        {
-            await security.Integration(context, Scope, []);
-            return Results.Ok(new { versions = store.Downloads(publication, client, id, version) });
-        });
+    internal static async Task<object> StartCustomerPayment(GalleryCommerceStore store, Guid publication,
+        Guid client, Guid id, IConfiguration configuration, IEnumerable<IGalleryPaymentGateway> gateways,
+        CancellationToken token)
+    {
+        var returnUrl = ReturnUrl(configuration, publication);
+        var reserved = store.ReserveAttempt(publication, client, id);
+        if (!reserved.Created)
+            return new { checkoutUrl = reserved.Attempt.State == "Pending" ? reserved.Attempt.CheckoutUrl : null, status = reserved.Attempt.State };
 
-        publicApi.MapPost("/gallery-payments/wipay/sandbox", async (HttpContext context, WiPayGalleryGateway gateway,
-            IEnumerable<IGalleryPaymentGateway> gateways) =>
+        var attempt = reserved.Attempt;
+        if (attempt.Mode != WiPayGalleryGateway.Sandbox)
+            throw new GalleryPaymentUnavailableException("This exchange accepts sandbox payments only.");
+        try
         {
-            RequireExternal(app.Configuration);
-            var body = await PublicV1Endpoints.Body(context);
-            GalleryPaymentSignal? signal;
-            try { signal = await gateway.VerifyWebhook(WiPayGalleryGateway.Sandbox, context.Request.Headers, body, context.RequestAborted); }
-            catch (GalleryPaymentUnavailableException error) { return Failure(503, "gateway_unavailable", error.Message); }
-            if (signal is null)
-                return Results.Unauthorized();
+            var hosted = await Gateway(gateways, attempt.Provider).Start(attempt.Mode,
+                new(attempt.Reference, attempt.ExpectedAmountMinor, attempt.Currency, reserved.Order.Email, returnUrl), token);
+            store.SaveCheckout(attempt, hosted);
+            return new { checkoutUrl = hosted.CheckoutUrl.AbsoluteUri, status = "Pending" };
+        }
+        catch
+        {
+            store.FailStart(attempt.Id);
+            throw;
+        }
+    }
 
-            var attempt = store.FindAttempt(gateway.Name, WiPayGalleryGateway.Sandbox, signal.Reference);
-            if (attempt is null)
-                return Results.NoContent();
-            if (attempt.TransactionReference is null && attempt.State == "Starting")
-                return Failure(503, "checkout_initializing", "Retry after the checkout has initialized.");
-            if (attempt.TransactionReference != signal.TransactionReference)
-                return Results.NoContent();
-            var eventId = Guid.Parse(signal.EventId);
-            if (store.WebhookVerified(attempt.Id, eventId))
-                return Results.NoContent();
-            try
-            {
-                var observation = await Reconcile(store, attempt, gateways, context.RequestAborted,
-                    state => ConfirmsWebhook(signal.EventType, state));
-                if (!ConfirmsWebhook(signal.EventType, observation))
-                    return Failure(503, "verification_pending", "The gateway has not confirmed this update yet.");
-                store.MarkWebhookVerified(attempt.Id, eventId);
-                return Results.NoContent();
-            }
-            catch (GalleryPaymentUnavailableException error) { return Failure(503, "gateway_unavailable", error.Message); }
-        });
+    internal static async Task<object> ReconcileCustomerPayment(GalleryCommerceStore store, Guid publication,
+        Guid client, Guid id, IEnumerable<IGalleryPaymentGateway> gateways, CancellationToken token)
+    {
+        var latest = store.LatestAttempt(publication, client, id);
+        var attempt = store.PaidAttempt(id) ?? latest;
+        if (attempt is { Mode: WiPayGalleryGateway.Sandbox, TransactionReference: not null })
+            await Reconcile(store, attempt, gateways, token);
+        return store.Order(publication, client, id);
     }
 
     internal static bool ConfirmsWebhook(string eventType, GalleryPaymentState? observation) =>

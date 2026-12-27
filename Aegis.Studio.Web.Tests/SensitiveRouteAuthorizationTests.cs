@@ -45,12 +45,12 @@ public sealed class SensitiveRouteAuthorizationTests
     }
 
     [Fact]
-    public void BookingPaymentPathParserExtractsOperation()
+    public void BookingDetailPathParserHasNoOperation()
     {
         Guid id = Guid.NewGuid();
-        Assert.True(SensitiveRouteAuthorization.TryParseBookingPath($"/api/bookings/{id}/payment-confirmations", out Guid parsed, out string? operation));
+        Assert.True(SensitiveRouteAuthorization.TryParseBookingPath($"/api/bookings/{id}", out Guid parsed, out string? operation));
         Assert.Equal(id, parsed);
-        Assert.Equal("payment-confirmations", operation);
+        Assert.Null(operation);
     }
 
     [Theory]

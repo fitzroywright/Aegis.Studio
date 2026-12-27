@@ -75,7 +75,7 @@ function showAuth(user) {
     void openGallery(staffGallery);
   }else if(user.linked)void loadClientGalleries();
 }
-async function openGallery(reference) {
+async function openGallery(reference, checkoutRefresh = 0) {
   const user=state.user;
   const request=Symbol();
   state.galleryRequest=request;
@@ -94,6 +94,8 @@ async function openGallery(reference) {
   try{
     const page=await api(pagePath,{signal:AbortSignal.timeout(15000)});
     if(!current())return;
+    if (page.demoCheckoutPending && checkoutRefresh < 4)
+      setTimeout(() => { if (current() && !viewer.open) void openGallery(reference, checkoutRefresh + 1); }, 4000);
     const media=(item,kind)=>galleryApi+'/items/'+encodeURIComponent(item.versionId)+'/'+kind;
     const allowedDownload=item=>!user.staffPreview&&(page.finalDeliveryAvailable||page.demoCheckout?.purchasedVersions.includes(item.versionId));
     $('gallery-title').textContent=page.title;
@@ -499,8 +501,8 @@ function configureDemoCheckout(reference, checkout, current) {
   const cancel = $('demo-cancel'), scenario = paymentForm.elements.scenario;
   const path = '/api/galleries/' + reference + '/checkout';
   const cart = new Set();
-  const pending = new Set(['Processing','PendingVerification']);
-  const messages = { AwaitingPayment:'Awaiting payment', Processing:'Processing payment…',
+  const pending = new Set(['AwaitingStudio','Processing','PendingVerification']);
+  const messages = { AwaitingStudio:'Request recorded. Awaiting Studio confirmation…', AwaitingPayment:'Awaiting payment', Processing:'Processing payment…',
     PendingVerification:'Payment pending verification…', Declined:'Payment declined. Review your cart to try again.',
     Failed:'Payment failed. Review your cart to try again.', Cancelled:'Checkout cancelled.', Expired:'Checkout expired.' };
   const money = new Intl.NumberFormat('en-JM', {style:'currency',currency:'JMD',currencyDisplay:'code'});
@@ -520,6 +522,7 @@ function configureDemoCheckout(reference, checkout, current) {
     if (order.status !== 'Captured') status.textContent = messages[order.status] ?? order.status;
     pay.disabled = cancel.disabled = scenario.disabled = order.status !== 'AwaitingPayment';
     totals.replaceChildren();
+    if (order.status === 'AwaitingStudio') return;
     const amounts = [['Subtotal',order.original],['Discounts',order.discount],['Net subtotal',order.net],['Tax',order.tax]];
     for (const tax of order.taxes ?? []) {
       const label = tax.tax.rateName || tax.tax.categoryName;

@@ -38,4 +38,24 @@ public static class PublicSiteSyncStatus
         q.Parameters.AddWithValue(source);
         return q.ExecuteScalar() is DateTime time ? new DateTimeOffset(DateTime.SpecifyKind(time, DateTimeKind.Utc)) : null;
     }
+
+    public static IReadOnlyDictionary<string, DateTime> SuccessfulExchanges(
+        StudioDatabase database, IConfiguration configuration)
+    {
+        var exchanges = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        string? source = Source(configuration);
+        if (source is null) return exchanges;
+
+        using var connection = database.OpenConnection();
+        using var command = new NpgsqlCommand("""
+            select channel, succeeded_at_utc
+            from studio_public_site_sync_status where source = $1
+            order by channel
+            """, connection);
+        command.Parameters.AddWithValue(source);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            exchanges.Add(reader.GetString(0), reader.GetDateTime(1));
+        return exchanges;
+    }
 }

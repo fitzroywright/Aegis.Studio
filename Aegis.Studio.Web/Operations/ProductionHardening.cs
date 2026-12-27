@@ -3,7 +3,6 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Common.Messaging.Channels.MicrosoftGraph;
-using Aegis.Studio.Web.Bookings;
 using Aegis.Studio.Web.Persistence;
 using Common.Storage;
 using Microsoft.AspNetCore.Authorization;
@@ -61,8 +60,7 @@ public static class StudioProductionHardening
                 {
                     context.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling((decision.ResetsAtUtc - DateTimeOffset.UtcNow).TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
                     context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-                    if(context.Request.Path.StartsWithSegments("/api/public/v1"))await context.Response.WriteAsJsonAsync(new Aegis.Studio.Web.PublicApi.PublicV1Error("rate_limited","Too many requests. Try again shortly.",correlationId));
-                    else await context.Response.WriteAsJsonAsync(new { error = "Too many requests. Try again shortly.", correlationId });
+                    await context.Response.WriteAsJsonAsync(new { error = "Too many requests. Try again shortly.", correlationId });
                     return;
                 }
             }
@@ -118,9 +116,9 @@ public static class StudioProductionHardening
 
         RouteGroupBuilder admin = app.MapGroup("/api/admin/operations").RequireAuthorization(new AuthorizeAttribute { Roles = "Administrator" });
         admin.MapGet("/audit", (int? count) => Results.Ok(audit.GetRecent(Math.Clamp(count ?? 200, 1, 2000))));
-        admin.MapGet("/readiness", () =>
+        admin.MapGet("/readiness", async (CancellationToken token) =>
         {
-            ProductionReadinessReport report = ProductionReadiness.Check(app.Services, environment, configuration);
+            ProductionReadinessReport report = await ProductionReadiness.CheckAsync(app.Services, environment, configuration, token);
             return report.IsReady ? Results.Ok(report) : Results.Json(report, statusCode: StatusCodes.Status503ServiceUnavailable);
         });
 
@@ -145,9 +143,9 @@ public static class StudioProductionHardening
         });
 
         app.MapGet("/health/live", () => Results.Ok(new { status = "live" })).AllowAnonymous();
-        app.MapGet("/health/ready", () =>
+        app.MapGet("/health/ready", async (CancellationToken token) =>
         {
-            ProductionReadinessReport report = ProductionReadiness.Check(app.Services, environment, configuration);
+            ProductionReadinessReport report = await ProductionReadiness.CheckAsync(app.Services, environment, configuration, token);
             return report.IsReady
                 ? Results.Ok(new { status = "ready" })
                 : Results.Json(new { status = "not-ready" }, statusCode: StatusCodes.Status503ServiceUnavailable);
@@ -213,15 +211,6 @@ public static class ProductionRequestPolicy
     public static RateLimitPolicy? GetRateLimitPolicy(HttpRequest request)
     {
         string path = request.Path.Value ?? string.Empty;
-        if (path.StartsWith("/api/public/v1/", StringComparison.OrdinalIgnoreCase))
-            return HttpMethods.IsGet(request.Method)
-                ? new RateLimitPolicy("public-v1-read", 300, TimeSpan.FromMinutes(1))
-                : new RateLimitPolicy("public-v1", 30, TimeSpan.FromMinutes(1));
-        if (request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase) && path.Equals("/api/bookings", StringComparison.OrdinalIgnoreCase)) return new RateLimitPolicy("public-booking", 20, TimeSpan.FromMinutes(1));
-        if (request.Method.Equals("POST", StringComparison.OrdinalIgnoreCase) && path.Contains("/payment-confirmations", StringComparison.OrdinalIgnoreCase)) return new RateLimitPolicy("payment-confirmation", 30, TimeSpan.FromMinutes(1));
-        if (path.Equals("/api/public/v1/quotations", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("/api/public/v1/quotations/", StringComparison.OrdinalIgnoreCase))
-            return new RateLimitPolicy("public-quotation", 120, TimeSpan.FromMinutes(1));
         if (path.StartsWith("/public/galleries/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/g/", StringComparison.OrdinalIgnoreCase)) return new RateLimitPolicy("public-gallery", 300, TimeSpan.FromMinutes(1));
         return null;
     }
@@ -379,7 +368,8 @@ public sealed record ProductionAuditEntry(Guid Id,DateTimeOffset OccurredAtUtc,s
 
 public static class ProductionReadiness
 {
-    public static ProductionReadinessReport Check(IServiceProvider services, IWebHostEnvironment environment, IConfiguration configuration)
+    public static async Task<ProductionReadinessReport> CheckAsync(IServiceProvider services,
+        IWebHostEnvironment environment, IConfiguration configuration, CancellationToken token)
     {
         List<ProductionReadinessCheck> checks = [];
         var logger = services.GetRequiredService<ILogger<ProductionReadinessReport>>();
@@ -389,7 +379,7 @@ public static class ProductionReadiness
             using NpgsqlConnection connection = database.OpenConnection();
             using NpgsqlCommand command = connection.CreateCommand();
             command.CommandText = "select 1";
-            command.ExecuteScalar();
+            await command.ExecuteScalarAsync(token);
             checks.Add(new ProductionReadinessCheck("PostgreSQL", true, "Database connection is available."));
         }
         catch (Exception exception)
@@ -397,9 +387,7 @@ public static class ProductionReadiness
             logger.LogWarning(exception,"Studio readiness database check failed.");
             checks.Add(new ProductionReadinessCheck("PostgreSQL", false, "Studio could not connect to the database. Ask a Studio administrator to check the database service and access."));
         }
-
-        BookingApiSecurityStatus booking = services.GetRequiredService<BookingApiAuthenticator>().GetStatus();
-        checks.Add(new ProductionReadinessCheck("Public booking authentication", booking.IsReady, booking.IsReady ? $"{booking.ConfiguredClients} HMAC client(s) configured." : "No HMAC booking client secret is configured."));
+        checks.AddRange(await OpenBaoReadiness.CheckAsync(configuration, token));
 
         MicrosoftGraphMailboxClient graphClient = services.GetRequiredService<MicrosoftGraphMailboxClient>();
         MicrosoftGraphEmailOptions graphOptions = services.GetRequiredService<MicrosoftGraphEmailOptions>();
@@ -409,7 +397,7 @@ public static class ProductionReadiness
         try
         {
             IFileStorage storage = services.GetRequiredService<IFileStorage>();
-            StorageHealth health = storage.CheckHealthAsync().GetAwaiter().GetResult();
+            StorageHealth health = await storage.CheckHealthAsync(token);
             checks.Add(new ProductionReadinessCheck(
                 "Common.Storage target",
                 health.Available && health.Writable,

@@ -65,6 +65,14 @@ public sealed partial class StudioQuoteStore
         create table if not exists studio_quotation_deliveries(
             quotation_id uuid not null references studio_client_quotes(id) on delete cascade,
             delivery_id uuid primary key references studio_outbound_email(id) on delete cascade);
+        alter table studio_quotation_deliveries add column if not exists publication_edit_version bigint;
+        create table if not exists studio_quotation_publication_sync(
+            source text not null, series_id uuid not null, quote_id uuid not null, revision integer not null,
+            edit_version bigint not null, published_at timestamptz not null, active boolean not null,
+            primary key(source,series_id));
+        create table if not exists studio_quotation_customer_decisions(
+            id uuid primary key, quote_id uuid not null, decision text not null,
+            result jsonb not null, applied_at timestamptz not null default now());
         alter table studio_client_quotes add column if not exists public_token_expires_at timestamptz;
         create unique index if not exists ux_studio_quote_current on studio_client_quotes(series_id) where is_current and series_id is not null;
         create unique index if not exists ux_studio_quote_revision on studio_client_quotes(series_id,revision) where series_id is not null;
@@ -247,12 +255,37 @@ public sealed partial class StudioQuoteStore
     }
 
     public QuotationDocument Act(Guid id, QuotationAction action, QuotationDecision decision, string actor, string? publicSite,
-        ScheduleStore? schedule = null, string? publicToken = null)
+        ScheduleStore? schedule = null, string? publicToken = null, bool waitForPublication = false)
+        => ActCore(id, action, decision, actor, publicSite, schedule, publicToken, waitForPublication, null);
+
+    internal QuotationDocument ApplyWebsiteDecision(WebsiteQuotationDecision decision)
+        => ActCore(decision.QuoteId, decision.Decision == "accept" ? QuotationAction.Accept : QuotationAction.Decline,
+            new(null, decision.EditVersion), "Customer", null, null, null, false, decision);
+
+    private QuotationDocument ActCore(Guid id, QuotationAction action, QuotationDecision decision, string actor,
+        string? publicSite, ScheduleStore? schedule, string? publicToken, bool waitForPublication,
+        WebsiteQuotationDecision? websiteDecision)
     {
         using var c = db.OpenConnection();
         using var tx = c.BeginTransaction();
         var now = DateTimeOffset.UtcNow;
         var quote = Effective(ReadCommercial(c, tx, id, locked: true) ?? throw new KeyNotFoundException(), now);
+        bool customerDecision = publicToken is not null || websiteDecision is not null;
+        if (websiteDecision is { } incoming)
+        {
+            if (incoming.Id == Guid.Empty || incoming.Decision is not ("accept" or "decline"))
+                throw new ArgumentException("Invalid website quotation decision.");
+            using var replay = Command(c, tx, """
+                select result::text from studio_quotation_customer_decisions
+                where id=$1 and quote_id=$2 and decision=$3
+                """, incoming.Id, quote.Id, incoming.Decision);
+            if (replay.ExecuteScalar() is string prior) return Deserialize(prior);
+            if (quote.SeriesId != incoming.SeriesId || quote.Revision != incoming.Revision ||
+                quote.EditVersion != incoming.EditVersion || quote.Status != QuotationStatus.AwaitingAcceptance ||
+                !quote.Current || incoming.GrantHash.Length != 64 || !incoming.GrantHash.All(char.IsAsciiHexDigit) ||
+                FindTokenHash(c, tx, Convert.FromHexString(incoming.GrantHash)) != id)
+                throw new InvalidOperationException("The quotation is no longer available for this decision.");
+        }
         if (publicToken is not null)
         {
             if (action is not (QuotationAction.Accept or QuotationAction.Decline) || FindToken(c, tx, publicToken) != id)
@@ -269,13 +302,13 @@ public sealed partial class StudioQuoteStore
             throw new InvalidOperationException("An authorized employee must approve the discount before issue.");
 
         if (action is QuotationAction.Send or QuotationAction.Resend)
-            QueueDelivery(c, tx, quote, actor, publicSite, now);
+            QueueDelivery(c, tx, quote, actor, publicSite, now, waitForPublication);
         if (action is QuotationAction.Accept or QuotationAction.Decline)
         {
-            if (publicToken is null && (string.IsNullOrWhiteSpace(decision.Context) || decision.Context.Length > 500))
+            if (!customerDecision && (string.IsNullOrWhiteSpace(decision.Context) || decision.Context.Length > 500))
                 throw new ArgumentException("Record how the customer communicated their decision.");
-            quote = quote with { DecisionAt = now, DecisionMethod = publicToken is null ? "Staff recorded" : "Secure quotation link",
-                DecisionContext = publicToken is null ? $"{actor} / {decision.Context!.Trim()}" : $"Link issued to {quote.Customer.Email}" };
+            quote = quote with { DecisionAt = now, DecisionMethod = customerDecision ? "Secure quotation link" : "Staff recorded",
+                DecisionContext = customerDecision ? $"Link issued to {quote.Customer.Email}" : $"{actor} / {decision.Context!.Trim()}" };
             if (action == QuotationAction.Accept)
             {
                 foreach (var ruleId in DiscountRedemptions.Validate(c, tx, quote.Pricing, now))
@@ -293,6 +326,10 @@ public sealed partial class StudioQuoteStore
             (action is QuotationAction.Issue or QuotationAction.Send ? now : null), TermsVersion = quote.TermsVersion ??
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(quote.Content.Terms ?? ""))) };
         SaveState(c, tx, quote);
+        if (websiteDecision is { } applied)
+            Execute(c, tx, """
+                insert into studio_quotation_customer_decisions(id,quote_id,decision,result) values($1,$2,$3,$4::jsonb)
+                """, applied.Id, quote.Id, applied.Decision, JsonSerializer.Serialize(quote, JsonOptions));
         tx.Commit();
         return quote;
     }
@@ -321,7 +358,8 @@ public sealed partial class StudioQuoteStore
 
     private static QuotationDocument Deserialize(string json) => JsonSerializer.Deserialize<QuotationDocument>(json, JsonOptions)!;
 
-    private static void QueueDelivery(NpgsqlConnection c, NpgsqlTransaction tx, QuotationDocument quote, string actor, string? publicSite, DateTimeOffset now)
+    private static void QueueDelivery(NpgsqlConnection c, NpgsqlTransaction tx, QuotationDocument quote, string actor,
+        string? publicSite, DateTimeOffset now, bool waitForPublication)
     {
         if (!MailAddress.TryCreate(quote.Customer.Email, out _))
             throw new ArgumentException("The customer needs a valid email address. Update the customer and save a new draft.");
@@ -354,9 +392,12 @@ public sealed partial class StudioQuoteStore
         Execute(c, tx, """
             insert into studio_outbound_email(id,conversation_id,from_address,to_address,subject,body,status,created_at_utc,kind,
                 sent_by_user_name,sending_identity_type,delivery_channel,delivery_metadata)
-            values($1,$2,$3,$4,$5,$6,'Pending',now(),'ClientQuote',$7,'Workspace','Email','{}'::jsonb)
-            """, delivery, conversation, from, quote.Customer.Email, subject, body, actor);
-        Execute(c, tx, "insert into studio_quotation_deliveries(quotation_id,delivery_id) values($1,$2)", quote.Id, delivery);
+            values($1,$2,$3,$4,$5,$6,$8,now(),'ClientQuote',$7,'Workspace','Email','{}'::jsonb)
+            """, delivery, conversation, from, quote.Customer.Email, subject, body, actor,
+            waitForPublication ? "WaitingForQuotationPublication" : "Pending");
+        Execute(c, tx, """
+            insert into studio_quotation_deliveries(quotation_id,delivery_id,publication_edit_version) values($1,$2,$3)
+            """, quote.Id, delivery, waitForPublication ? quote.EditVersion + 1 : (object)DBNull.Value);
         Execute(c, tx, """
             update studio_client_quotes set public_token_hash=$2,public_token_expires_at=$3 where id=$1
             """, quote.Id, HashToken(token), expires.ToUniversalTime());
@@ -377,10 +418,15 @@ public sealed partial class StudioQuoteStore
     private static Guid? FindToken(NpgsqlConnection c, NpgsqlTransaction? tx, string token)
     {
         if (token.Length != 64 || !token.All(char.IsAsciiHexDigit)) return null;
+        return FindTokenHash(c, tx, HashToken(token));
+    }
+
+    private static Guid? FindTokenHash(NpgsqlConnection c, NpgsqlTransaction? tx, byte[] hash)
+    {
         using var q = Command(c, tx, """
             select id from studio_client_quotes where public_token_hash=$1 and is_current and public_token_expires_at>now()
                 and status in ('AwaitingAcceptance','Accepted','Declined')
-            """, HashToken(token));
+            """, hash);
         return q.ExecuteScalar() as Guid?;
     }
 

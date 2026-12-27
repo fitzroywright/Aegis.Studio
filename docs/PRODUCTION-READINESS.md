@@ -10,8 +10,9 @@ Provide these from the deployment secret store/environment:
 
 - `ConnectionStrings__Studio`
 - `MicrosoftGraphEmail__ClientSecret`
-- `BookingApi__Clients__<client-id>__Secret`
 - notification provider secrets/webhooks as applicable
+
+The remaining scoped Public V1 integrations use their configured `BookingApi__Clients__<client-id>__Secret` only when called. Core readiness has no mandatory Booking HMAC credential check.
 
 Configure explicit durable storage paths for production:
 
@@ -36,7 +37,7 @@ Studio applies:
 - HSTS on HTTPS production responses;
 - anti-framing, no-sniff, referrer, permissions, and baseline CSP headers;
 - request-size limits;
-- PostgreSQL-backed rate limits for login, public booking, payment confirmation, and public galleries;
+- PostgreSQL-backed rate limits for login, Public V1 and public galleries;
 - mutation audit records without storing request bodies or secrets;
 - public gallery original downloads disabled by default;
 - explicit authorization on sensitive email/security/account endpoints;
@@ -55,6 +56,7 @@ Administrators can inspect detailed readiness and operational audit history:
 
 - `GET /api/admin/operations/readiness`
 - `GET /api/admin/operations/audit?count=200`
+- `GET /api/admin/studio-status` includes website synchronization enablement and the most recent recorded success per channel for the current website origin. Those timestamps record completed exchanges. Temporary website outages do not determine core readiness.
 
 Workflow operations:
 

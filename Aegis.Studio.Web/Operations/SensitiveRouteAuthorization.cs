@@ -15,7 +15,6 @@ public static class SensitiveRouteAuthorization
         "/api/email/unrouted",
         "/api/email/outbox",
         "/api/email/inbound",
-        "/api/booking-security/status",
         "/api/accounts/summary",
         "/api/security/global-roles",
         "/api/admin/"
@@ -112,12 +111,6 @@ public static class SensitiveRouteAuthorization
         {
             return jobAccess.HasPermission(context.User, booking.JobId, "ChangeStatus")
                 || jobAccess.HasPermission(context.User, booking.JobId, "ManageSchedule");
-        }
-
-        if (HttpMethods.IsPost(context.Request.Method) && string.Equals(operation, "payment-confirmations", StringComparison.OrdinalIgnoreCase))
-        {
-            return globalRoles.HasPermission(context.User, "Billing")
-                || jobAccess.HasPermission(context.User, booking.JobId, "RecordFinancialActivity");
         }
 
         return HttpMethods.IsGet(context.Request.Method)

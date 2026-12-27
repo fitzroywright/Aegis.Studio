@@ -14,3 +14,10 @@
 
 - Run builds and tests locally on the user's Mac when requested; do not substitute cloud builds or claim unrun checks passed.
 - Do not commit an unverified change as complete. Report the exact checks performed and any remaining verification needed.
+
+## External integrations
+
+- Build new external application integrations around Studio-initiated connections. External services retain submissions until Studio retrieves them and acknowledges durable processing.
+- Preserve authenticated staff APIs and VPN administration. Keep the existing WhatsApp webhook operational until its separate migration is approved and delivered.
+- Verify and migrate enabled callers before retiring a legacy route. Preserve historical records, including records created by retired integrations.
+- Exercise external integrations against isolated services or through approved read-only checks. Keep development and demonstration instances isolated from Bryan’s production intake, notifications and payments.

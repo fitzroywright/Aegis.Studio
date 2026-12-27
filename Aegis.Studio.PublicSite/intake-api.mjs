@@ -1,3 +1,7 @@
+import { GalleryCommerceExchange } from './gallery-commerce-exchange.mjs';
+import { SandboxCheckoutExchange } from './sandbox-checkout-exchange.mjs';
+import { GalleryDeliveryGrants } from './gallery-delivery-grants.mjs';
+import { QuotationExchange } from './quotation-exchange.mjs';
 import { assetIdPattern, bookingCatalogView } from './booking-promotion.mjs';
 import { BookingPromotionAssets } from './booking-promotion-assets.mjs';
 import { randomUUID, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
@@ -20,6 +24,10 @@ export function createIntakeApi(env,readBody,json) {
   if(accessPolicy && (!/^[0-9]+$/.test(accessPolicy) || accessDays<1 || accessDays>3650))
     throw Error('PUBLIC_GALLERY_ACCESS_DAYS must be a whole number from 1 to 3650.');
   const store=new IntakeStore(env.INTAKE_DB_PATH || './data/intake.sqlite');
+  const quotations = new QuotationExchange(store);
+  const deliveryGrants = new GalleryDeliveryGrants(store);
+  const commerceExchange = new GalleryCommerceExchange(store, env.STUDIO_GALLERY_COMMERCE_ENABLED === "true" && env.NODE_ENV !== "production");
+  const sandboxCheckout = new SandboxCheckoutExchange(store, env.STUDIO_MOCK_GALLERY_PUBLICATION?.toLowerCase());
   const mediaStorage=new GalleryObjectStorage(env,store);
   store.db.exec(`CREATE TABLE IF NOT EXISTS gallery_staff_grants(
     hash TEXT PRIMARY KEY, gallery_id TEXT NOT NULL, client_id TEXT NOT NULL,
@@ -154,8 +162,53 @@ export function createIntakeApi(env,readBody,json) {
     try{const path=join(dir,'upload');await writeFile(path,bytes,{mode:0o600});await run(env.MALWARE_SCANNER_PATH,['--no-summary',path],{timeout:30000,maxBuffer:4096});return {state:'Clean',type};}
     catch{return {state:'Quarantined',type};}finally{await rm(dir,{recursive:true,force:true});}
   }
-  return {store,workdayStore,mediaStorage,exchangeStaffGrant,readStaffGallery,stopTimers(){stopped=true;clearInterval(bookingRetentionTimer);clearInterval(retentionTimer);},async handle(req,res,url){
+  return {store,workdayStore,mediaStorage,quotations,deliveryGrants,sandboxCheckout,commerceExchange,exchangeStaffGrant,readStaffGallery,stopTimers(){stopped=true;clearInterval(bookingRetentionTimer);clearInterval(retentionTimer);},async handle(req,res,url){
     const route=url.pathname, method=req.method;
+    if (route === '/api/v1/sandbox-commerce/events' && method === 'GET') {
+      authenticate(req, 'sandbox:commerce:pull');
+      json(res, 200, commerceExchange.pending());
+      return true;
+    }
+    const commerceAck = route.match(/^\/api\/v1\/sandbox-commerce\/events\/([0-9a-f-]{36})\/ack$/);
+    if (commerceAck && method === 'POST') {
+      authenticate(req, 'sandbox:commerce:ack');
+      json(res, 200, commerceExchange.acknowledge(commerceAck[1], await input(req, 256 * 1024)));
+      return true;
+    }
+    if (route === '/api/v1/sandbox-checkout/events' && method === 'GET') {
+      authenticate(req, 'sandbox:checkout:pull');
+      json(res, 200, sandboxCheckout.pending());
+      return true;
+    }
+    const sandboxAck = route.match(/^\/api\/v1\/sandbox-checkout\/events\/([0-9a-f-]{36})\/ack$/);
+    if (sandboxAck && method === 'POST') {
+      authenticate(req, 'sandbox:checkout:ack');
+      json(res, 200, sandboxCheckout.acknowledge(sandboxAck[1], await input(req, 256 * 1024)));
+      return true;
+    }
+    const deliveryGrant = route.match(/^\/api\/v1\/galleries\/([0-9a-f-]{36})\/delivery-grant$/i);
+    if (deliveryGrant && method === 'PUT') {
+      authenticate(req, 'gallery:delivery:publish');
+      json(res, 200, deliveryGrants.publish(deliveryGrant[1], await input(req, 225_000)));
+      return true;
+    }
+    const quotationPublication = route.match(/^\/api\/v1\/quotation-publications\/([0-9a-f-]{36})$/);
+    if (quotationPublication && method === 'PUT') {
+      authenticate(req, 'quotations:publish');
+      json(res, 200, quotations.publish(quotationPublication[1], await input(req, 3 * 1024 * 1024)));
+      return true;
+    }
+    if (route === '/api/v1/quotation-decisions' && method === 'GET') {
+      authenticate(req, 'quotations:decisions:pull');
+      json(res, 200, quotations.pending());
+      return true;
+    }
+    const quotationAck = route.match(/^\/api\/v1\/quotation-decisions\/([0-9a-f-]{36})\/ack$/);
+    if (quotationAck && method === 'POST') {
+      authenticate(req, 'quotations:decisions:ack');
+      json(res, 200, quotations.acknowledge(quotationAck[1], await input(req, 256 * 1024)));
+      return true;
+    }
     if(route==='/api/v1/auth/login'&&method==='POST'){
       const p=await input(req,8192);
       const minute=Math.floor(Date.now()/60000),identity=String(p.userName||'').trim().toLowerCase().slice(0,200);

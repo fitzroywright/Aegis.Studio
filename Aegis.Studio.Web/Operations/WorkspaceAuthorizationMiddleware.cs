@@ -118,7 +118,7 @@ public sealed class WorkspaceAuthorizationMiddleware
             return new(workspaceRouteId,null,"AccessWorkspace",null);
         }
 
-        if (segments.Length >= 3 && segments[1].Equals("bookings", StringComparison.OrdinalIgnoreCase) && Guid.TryParse(segments[2], out Guid bookingId) && !path.EndsWith("payment-confirmations", StringComparison.OrdinalIgnoreCase))
+        if (segments.Length >= 3 && segments[1].Equals("bookings", StringComparison.OrdinalIgnoreCase) && Guid.TryParse(segments[2], out Guid bookingId))
         {
             Guid? jobId = ResolveBookingJob(database, bookingId);
             if (jobId.HasValue) return new(ResolveJobWorkspace(database, jobId.Value), jobId, "EditJob", method == "GET" ? "ViewJob" : "ChangeStatus");

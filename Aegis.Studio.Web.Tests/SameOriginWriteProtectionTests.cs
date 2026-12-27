@@ -21,7 +21,7 @@ public sealed class SameOriginWriteProtectionTests
     {
         DefaultHttpContext context = new();
         context.Request.Method = "POST";
-        context.Request.Path = "/api/bookings";
+        context.Request.Path = "/api/auth/login";
         Assert.False(SameOriginWriteProtection.RequiresSameOriginCheck(context));
     }
 

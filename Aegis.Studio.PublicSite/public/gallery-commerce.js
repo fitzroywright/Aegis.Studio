@@ -19,7 +19,18 @@ window.StudioGalleryCommerce = (() => {
     Shipped:'Shipped', Completed:'Completed', Cancelled:'Cancelled', Submitted:'Submitted'
   };
 
-  async function mount({reference,request,current}) {
+  async function mount({reference,request:send,current}) {
+    async function request(path, options) {
+      const url = new URL(path, window.location.origin);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (!current()) throw new Error('Gallery changed.');
+        const result = await send(url.pathname + url.search, options);
+        if (!result.exchangePending) return result;
+        url.searchParams.set('exchange', result.exchangeId);
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+      throw new Error('The request is recorded. Studio confirmation is still pending.');
+    }
     const panel=document.getElementById('gallery-store');
     const dialog=document.getElementById('gallery-buy-dialog');
     const editor=dialog.querySelector('form');

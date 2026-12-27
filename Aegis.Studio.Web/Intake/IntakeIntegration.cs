@@ -126,7 +126,7 @@ public sealed class WebsiteIntakeStore(StudioDatabase database,WorkspaceStore wo
             if(kind=="Booking")
             {
                 var start=p.GetProperty("startsAt").GetDateTimeOffset();var end=p.GetProperty("endsAt").GetDateTimeOffset();
-                BookingPriceSnapshot? price=null;decimal requiredDeposit=Math.Max(0,configuration.GetValue<decimal?>("BookingApi:RequiredDeposit")??0);
+                BookingPriceSnapshot? price=null;decimal requiredDeposit=Math.Max(0,configuration.GetValue<decimal?>("PublicSite:RequiredDeposit")??0);
                 if(p.TryGetProperty("pricingSnapshot",out var quote)&&quote.ValueKind==JsonValueKind.Object)
                 {
                     var requirements=quote.GetProperty("resourceRequirements").EnumerateObject().ToDictionary(x=>x.Name,x=>x.Value.GetInt32(),StringComparer.OrdinalIgnoreCase);

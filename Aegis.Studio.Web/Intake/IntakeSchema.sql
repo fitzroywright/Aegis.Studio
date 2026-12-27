@@ -90,6 +90,11 @@ alter table studio_website_gallery_access_requests add column if not exists reso
 alter table studio_website_gallery_access_requests add column if not exists resolved_at_utc timestamptz;
 create index if not exists ix_website_gallery_access_client on studio_website_gallery_access_requests(client_id, imported_at_utc desc);
 
+create sequence if not exists studio_gallery_delivery_grant_generation;
+create table if not exists studio_gallery_delivery_sync(
+ source text not null, publication_id uuid not null, authorized boolean not null, checked_at timestamptz not null,
+ primary key(source,publication_id)
+);
 create table if not exists studio_gallery_exports(
  publication_id uuid primary key,
  state text not null,

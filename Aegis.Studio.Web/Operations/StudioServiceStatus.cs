@@ -25,6 +25,19 @@ public static class StudioServiceStatus
             object storageStatus;
             try{var health=await storage.CheckHealthAsync(token).WaitAsync(TimeSpan.FromSeconds(10),token);storageStatus=new{health.Available,health.Writable,health.Provider};}
             catch(Exception error) when(error is not OperationCanceledException || !token.IsCancellationRequested){storageStatus=new{available=false,writable=false,provider="Unavailable"};}
+            var publicSite = new
+            {
+                originConfigured = PublicSiteSyncStatus.Source(configuration) is not null,
+                pollingEnabled = configuration.GetValue<bool>("PublicSite:PollingEnabled"),
+                galleryPushEnabled = configuration.GetValue<bool>("PublicSite:GalleryPushEnabled"),
+                bookingCatalogPublishingEnabled = configuration.GetValue<bool>("PublicSite:BookingCatalogPublishingEnabled"),
+                selectionPollingEnabled = configuration.GetValue<bool>("PublicSite:SelectionPollingEnabled"),
+                quotationExchangeEnabled = configuration.GetValue<bool>("PublicSite:QuotationExchangeEnabled"),
+                finalDeliveryExchangeEnabled = configuration.GetValue<bool>("PublicSite:FinalDeliveryExchangeEnabled"),
+                sandboxCheckoutExchangeEnabled = configuration.GetValue<bool>("PublicSite:SandboxCheckoutExchangeEnabled"),
+                sandboxCommerceExchangeEnabled = configuration.GetValue<bool>("PublicSite:SandboxCommerceExchangeEnabled"),
+                lastSuccessfulExchangesAtUtc = PublicSiteSyncStatus.SuccessfulExchanges(db, configuration)
+            };
             using var c=db.OpenConnection();using var cmd=new NpgsqlCommand("""
                 select (select count(*) from studio_media_derivatives where status in ('Pending','Processing')),
                   (select count(*) from studio_media_derivatives where status='Failed'),
@@ -33,6 +46,7 @@ public static class StudioServiceStatus
                   (select count(*) from studio_notifications where status='Failed')
                 """,c);using var r=await cmd.ExecuteReaderAsync(token);await r.ReadAsync(token);
             return Results.Ok(new{database="Available",storage=storageStatus,
+                publicSite,
                 previews=new{queued=r.GetInt64(0),failed=r.GetInt64(1),unsupported=r.GetInt64(2)},
                 messaging=new{queuedEmails=r.GetInt64(3),failedNotifications=r.GetInt64(4)},
                 galleryConfigured=!string.IsNullOrWhiteSpace(configuration["ClientGallery:Provider"]),

@@ -40,19 +40,24 @@ internal sealed class MockGalleryCheckout(StudioDatabase database, StudioStore s
             """);
     }
 
-    public object View(Guid publication, Guid client) => WithGallery(publication, client, (connection, job, proofs, _) =>
+    public object View(Guid publication, Guid client) => ExchangeSnapshot(publication, client).View;
+
+    internal MockGalleryExchangeSnapshot ExchangeSnapshot(Guid publication, Guid client) =>
+        WithGallery(publication, client, (connection, job, proofs, _) =>
     {
         var orders = Orders(connection, publication, client)
             .Select(order => Advance(connection, publication, client, order, proofs, null)).ToArray();
         var active = orders.FirstOrDefault(order => IsActive(order.Status) && order.Expires > DateTimeOffset.UtcNow);
-        return new
+        var purchased = orders.Where(order => order.Status == "Captured").SelectMany(order => order.Versions)
+            .Where(proofs.ContainsKey).Distinct().ToArray();
+        var view = new
         {
             eligibleVersions = proofs.Keys,
-            purchasedVersions = orders.Where(order => order.Status == "Captured").SelectMany(order => order.Versions)
-                .Where(proofs.ContainsKey).Distinct().ToArray(),
+            purchasedVersions = purchased,
             openOrder = active is null ? null : Summary(active),
             latestReceipt = orders.FirstOrDefault(order => order.Status == "Captured")?.Receipt
         };
+        return new MockGalleryExchangeSnapshot(view, purchased.ToDictionary(version => version.ToString("D"), version => proofs[version]));
     });
 
     public object Start(Guid publication, Guid client, MockGalleryCart cart) =>
@@ -241,3 +246,4 @@ internal sealed class MockGalleryCheckout(StudioDatabase database, StudioStore s
 
 internal sealed record MockGalleryCart(Guid Id, Guid[] Versions, string? Coupon);
 internal sealed record MockGallerySimulation(string Scenario);
+internal sealed record MockGalleryExchangeSnapshot(object View, IReadOnlyDictionary<string, string> Downloads);

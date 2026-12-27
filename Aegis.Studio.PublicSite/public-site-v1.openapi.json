@@ -1068,6 +1068,405 @@
     }
   },
   "paths": {
+    "/quotation-publications/{seriesId}": {
+      "put": {
+        "operationId": "publishQuotationRevision",
+        "summary": "Publish or revoke a private customer quotation revision",
+        "x-required-scope": "quotations:publish",
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exchange state recorded or returned"
+          },
+          "401": {
+            "description": "Integration token missing or invalid"
+          },
+          "403": {
+            "description": "Scope missing"
+          },
+          "409": {
+            "description": "Revision or exchange outcome conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "seriesId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "quoteId": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "editVersion": {
+                    "type": "integer"
+                  },
+                  "observedAt": {
+                    "type": "string"
+                  },
+                  "grantHash": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "expiresAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "view": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "pdf": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/quotation-decisions": {
+      "get": {
+        "operationId": "pullQuotationDecisions",
+        "summary": "Retrieve pending customer quotation decisions",
+        "x-required-scope": "quotations:decisions:pull",
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exchange state recorded or returned"
+          },
+          "401": {
+            "description": "Integration token missing or invalid"
+          },
+          "403": {
+            "description": "Scope missing"
+          },
+          "409": {
+            "description": "Revision or exchange outcome conflict"
+          }
+        }
+      }
+    },
+    "/quotation-decisions/{decisionId}/ack": {
+      "post": {
+        "operationId": "acknowledgeQuotationDecision",
+        "summary": "Acknowledge an applied or rejected quotation decision",
+        "x-required-scope": "quotations:decisions:ack",
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exchange state recorded or returned"
+          },
+          "401": {
+            "description": "Integration token missing or invalid"
+          },
+          "403": {
+            "description": "Scope missing"
+          },
+          "409": {
+            "description": "Revision or exchange outcome conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "decisionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "outcome": {
+                    "type": "string"
+                  },
+                  "view": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/galleries/{publicationId}/delivery-grant": {
+      "put": {
+        "operationId": "publishOriginalDeliveryGrant",
+        "summary": "Publish an expiring grant for exact original versions",
+        "x-required-scope": "gallery:delivery:publish",
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exchange state recorded or returned"
+          },
+          "401": {
+            "description": "Integration token missing or invalid"
+          },
+          "403": {
+            "description": "Scope missing"
+          },
+          "409": {
+            "description": "Revision or exchange outcome conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "publicationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "clientId": {
+                    "type": "string"
+                  },
+                  "generation": {
+                    "type": "integer"
+                  },
+                  "expiresAt": {
+                    "type": "string"
+                  },
+                  "versionIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandbox-checkout/events": {
+      "get": {
+        "operationId": "pullSandboxCheckout",
+        "summary": "Retrieve pending sandbox checkout events",
+        "x-required-scope": "sandbox:checkout:pull",
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exchange state recorded or returned"
+          },
+          "401": {
+            "description": "Integration token missing or invalid"
+          },
+          "403": {
+            "description": "Scope missing"
+          },
+          "409": {
+            "description": "Revision or exchange outcome conflict"
+          }
+        }
+      }
+    },
+    "/sandbox-checkout/events/{eventId}/ack": {
+      "post": {
+        "operationId": "ackSandboxCheckout",
+        "summary": "Acknowledge a sandbox checkout result",
+        "x-required-scope": "sandbox:checkout:ack",
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exchange state recorded or returned"
+          },
+          "401": {
+            "description": "Integration token missing or invalid"
+          },
+          "403": {
+            "description": "Scope missing"
+          },
+          "409": {
+            "description": "Revision or exchange outcome conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "body": {
+                    "type": "object"
+                  },
+                  "observedAt": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandbox-commerce/events": {
+      "get": {
+        "operationId": "pullSandboxCommerce",
+        "summary": "Retrieve pending sandbox commerce events",
+        "x-required-scope": "sandbox:commerce:pull",
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exchange state recorded or returned"
+          },
+          "401": {
+            "description": "Integration token missing or invalid"
+          },
+          "403": {
+            "description": "Scope missing"
+          },
+          "409": {
+            "description": "Revision or exchange outcome conflict"
+          }
+        }
+      }
+    },
+    "/sandbox-commerce/events/{eventId}/ack": {
+      "post": {
+        "operationId": "ackSandboxCommerce",
+        "summary": "Acknowledge a sandbox commerce result",
+        "x-required-scope": "sandbox:commerce:ack",
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exchange state recorded or returned"
+          },
+          "401": {
+            "description": "Integration token missing or invalid"
+          },
+          "403": {
+            "description": "Scope missing"
+          },
+          "409": {
+            "description": "Revision or exchange outcome conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "body": {
+                    "type": "object"
+                  },
+                  "observedAt": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/intakes": {
       "post": {
         "summary": "Save inquiry or booking while Studio is offline",

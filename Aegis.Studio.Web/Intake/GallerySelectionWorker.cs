@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Aegis.Studio.Web.Operations;
 using Aegis.Studio.Web.Persistence;
 using Aegis.Studio.Web.Workflow;
 
@@ -86,6 +87,8 @@ public sealed class GallerySelectionStore(StudioDatabase database)
 // All network requests originate in Studio. The API retains each snapshot until acknowledged.
 public sealed class GallerySelectionWorker(StudioDatabase database,IConfiguration configuration,ILogger<GallerySelectionWorker> logger):BackgroundService
 {
+    internal const string SyncChannel = "Gallery selection polling";
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         if(!configuration.GetValue<bool>("PublicSite:SelectionPollingEnabled"))return;
@@ -108,6 +111,7 @@ public sealed class GallerySelectionWorker(StudioDatabase database,IConfiguratio
         // imports and acknowledgements can fail independently anywhere in a page.
         string cursor="";
         var visited=new HashSet<string>(StringComparer.Ordinal){cursor};
+        bool cycleSucceeded = true;
         while(true)
         {
             ct.ThrowIfCancellationRequested();
@@ -125,11 +129,15 @@ public sealed class GallerySelectionWorker(StudioDatabase database,IConfiguratio
                     await site.Post($"/api/v1/gallery-selections/{payload.GetProperty("reference").GetGuid():D}/ack",new{},ct);
                 }
                 catch(Exception ex)when(ex is not OperationCanceledException||!ct.IsCancellationRequested)
-                {logger.LogWarning("Gallery selection retained for retry. ErrorType={ErrorType}",ex.GetType().Name);}
+                {
+                    cycleSucceeded = false;
+                    logger.LogWarning("Gallery selection retained for retry. ErrorType={ErrorType}",ex.GetType().Name);
+                }
             }
             if(!hasMore)break;
             cursor=next!;
         }
-
+        if (cycleSucceeded)
+            PublicSiteSyncStatus.RecordSuccess(database, configuration, SyncChannel);
     }
 }
