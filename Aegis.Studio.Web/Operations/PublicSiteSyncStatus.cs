@@ -29,13 +29,14 @@ public static class PublicSiteSyncStatus
         q.ExecuteNonQuery();
     }
 
-    public static DateTimeOffset? LastSuccess(StudioDatabase database, IConfiguration configuration)
+    public static DateTimeOffset? LastSuccess(StudioDatabase database, IConfiguration configuration, string? channel = null)
     {
         string? source = Source(configuration);
         if (source is null) return null;
         using var c = database.OpenConnection();
-        using var q = new NpgsqlCommand("select max(succeeded_at_utc) from studio_public_site_sync_status where source=$1", c);
+        using var q = new NpgsqlCommand("select max(succeeded_at_utc) from studio_public_site_sync_status where source=$1 and ($2::text is null or channel=$2)", c);
         q.Parameters.AddWithValue(source);
+        q.Parameters.AddWithValue(channel is null ? DBNull.Value : channel);
         return q.ExecuteScalar() is DateTime time ? new DateTimeOffset(DateTime.SpecifyKind(time, DateTimeKind.Utc)) : null;
     }
 }

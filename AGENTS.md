@@ -14,3 +14,9 @@
 
 - Run builds and tests locally on the user's Mac when requested; do not substitute cloud builds or claim unrun checks passed.
 - Do not commit an unverified change as complete. Report the exact checks performed and any remaining verification needed.
+
+## PublicSite and WhatsApp
+
+- Keep the public website and API in the same PublicSite application. Keep Studio private and make Studio initiate external synchronization.
+- During Bryan’s commissioning, Local, Atlas and Aegis share the existing Bryan’s PublicSite, Meta account, credentials and WhatsApp queue. Enable live polling and sending on one Studio installation at a time. Keep independent Studio databases and leave other production feed consumers disabled during a controlled test.
+- Keep the legacy retirement work on its own branch until it passes its rollout gates. Obtain approval before changing the Meta callback, production credentials or permissions, enabling live sending, or running a billable test.
