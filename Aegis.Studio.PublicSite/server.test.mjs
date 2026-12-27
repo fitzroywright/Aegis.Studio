@@ -797,3 +797,41 @@ test('private favourites lists migrate selections, protect notes, and submit ind
   store.db.prepare('UPDATE galleries SET payload=? WHERE id=?').run(JSON.stringify({...galleryPayload,published:false}),gallery);
   assert.equal((await call('/'+albums,'GET')).status,404);
 });
+
+test('permanent import rejection uses a separate scope and hides all revisions without changing import acknowledgement', async t => {
+  const submit = 'fixture-intake-submit-secret-used-only-in-tests';
+  const reader = 'fixture-intake-reader-secret-used-only-in-tests';
+  const reject = 'fixture-intake-reject-secret-used-only-in-tests';
+  const keys = [
+    {id:'web',secret:submit,scopes:['intake:submit']},
+    {id:'legacy-studio',secret:reader,scopes:['intake:pull','intake:ack']},
+    {id:'disposition-studio',secret:reject,scopes:['intake:reject']}
+  ];
+  const origin = await fixture(t,{PUBLIC_API_KEYS_JSON:JSON.stringify(keys)});
+  const request = (path, secret, method='GET', body, extra={}) => fetch(origin+'/api/v1'+path,{
+    method,headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json',...extra},body:JSON.stringify(body)
+  });
+  const create = async key => {
+    const response = await request('/intakes',submit,'POST',{kind:'Inquiry',clientName:'Fixture'}, {'Idempotency-Key':key});
+    assert.equal(response.status,201);
+    return (await response.json()).id;
+  };
+  const id = await create('rejected');
+  const other = await create('accepted');
+  const path = '/intakes/'+id;
+  const disposition = {revision:1,correlationId:'fd473c68-07c0-45e1-b85c-e4fb6a3fb14a'};
+  const before = await (await request(path,submit)).json();
+  assert.equal((await request(path+'/import-rejection','different-environment-token','POST',disposition)).status,401);
+  assert.equal((await request(path+'/import-rejection',reader,'POST',disposition)).status,403);
+  for (let attempt=0;attempt<2;attempt++) {
+    const response = await request(path+'/import-rejection',reject,'POST',disposition);
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).disposition,'PermanentlyRejected');
+  }
+  assert.equal((await request(path+'/ack',reader,'POST',{revision:1})).status,409);
+  assert.deepEqual(await (await request(path,submit)).json(),before);
+  assert.equal((await request(path+'/roster',submit,'PUT',{revision:1,rows:[]})).status,200);
+  const feed = await (await request('/changes',reader)).json();
+  assert.deepEqual(feed.items.map(item=>item.id),[other]);
+  assert.equal((await request('/intakes/'+other+'/ack',reader,'POST',{revision:1})).status,200);
+});

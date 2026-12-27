@@ -567,9 +567,13 @@ export function createIntakeApi(env,readBody,json) {
     if(galleryAccessAck&&method==='POST'){
       authenticate(req,'gallery:access:ack');json(res,200,store.acknowledgeGalleryAccessRequest(galleryAccessAck[1]));return true;
     }
-    const match=route.match(/^\/api\/v1\/intakes\/([0-9a-f-]{36})(?:\/(ack|status|roster|attachments|payments))?$/i)||route.match(/^\/api\/(?:bookings|inquiries)\/([0-9a-f-]{36}|\d{4}-(?:BK|BE|BR|W)-\d{6})(?:\/(roster|attachments))?$/i);
+    const match=route.match(/^\/api\/v1\/intakes\/([0-9a-f-]{36})(?:\/(ack|status|roster|attachments|payments|import-rejection))?$/i)||route.match(/^\/api\/(?:bookings|inquiries)\/([0-9a-f-]{36}|\d{4}-(?:BK|BE|BR|W)-\d{6})(?:\/(roster|attachments))?$/i);
     if(match){
       const id=match[1],action=match[2],token=String(req.headers['x-intake-token']||'');
+      if(action==='import-rejection'&&method==='POST'){
+        const credential=authenticate(req,'intake:reject'),p=await input(req,4096);
+        json(res,200,store.rejectImport(id,p.revision,p.correlationId,credential));return true;
+      }
       if(action==='ack'&&method==='POST'){authenticate(req,'intake:ack');const p=await input(req);const statuses={};for(const k of ['reviewStatus','bookingStatus','acknowledgmentStatus','paymentStatus'])if(p[k]!==undefined){if(typeof p[k]!=='string'||p[k].length>100)fail(400,'invalid_status','Invalid status.');statuses[k]=p[k];}json(res,200,store.ack(id,p.revision,statuses));return true;}
       if(action==='payments'&&method==='POST'){authenticate(req,'payment:verified');json(res,200,store.payment(id,await input(req)));return true;}
       const owner=browser?'':authenticate(req,'intake:submit');

@@ -19,7 +19,7 @@ test('About contains product, support and demo tools; Staff and Roles share one 
  assert.equal(w.document.querySelector('.studio-about h2'),null);
  assert.equal(w.document.querySelectorAll('.studio-about-grid > .studio-about-card').length,2);
  assert.equal(w.document.querySelector('.st-content.st-card-scroll'),null);
- assert.equal(w.StudioAdmin.entries.map(entry=>entry.view).join(','),'business-calendar,opening-hours,staff-roles,taxes-discounts,workspace-management,job-templates,work-order-templates,session-plan-templates,quotation-templates,workflow-automation,intake-diagnostics,service-health,website-sync,operational-audit,about');assert.equal(w.StudioAdmin.entries.some(entry=>['studio-management','demo-data','staff-admin','roles-admin','api-site-key','booking-sessions'].includes(entry.view)),false);
+ assert.equal(w.StudioAdmin.entries.map(entry=>entry.view).join(','),'business-calendar,opening-hours,staff-roles,taxes-discounts,workspace-management,job-templates,work-order-templates,session-plan-templates,quotation-templates,workflow-automation,intake-diagnostics,service-health,website-sync,website-imports,operational-audit,about');assert.equal(w.StudioAdmin.entries.some(entry=>['studio-management','demo-data','staff-admin','roles-admin','api-site-key','booking-sessions'].includes(entry.view)),false);
  for(const [view,text] of [['staff-roles','Staff directory']]){
   await w.studioNavigate(view);assert.ok(w.document.getElementById('genericView').textContent.includes(text),view);assert.equal(w.document.querySelector('[data-service-status],#studioDemoLoader'),null);assert.equal(w.location.hash.includes('studio='+view),true);
   if(view==='staff-roles')assert.match(w.document.getElementById('genericView').textContent,/Staff directory.*Roles/s);
@@ -120,13 +120,14 @@ test('Diagnostics opens the tools as dialogs from the shared Admin submenu',asyn
  let healthReads=0;
  w.json=async url=>{
   if(url==='/api/admin/studio-status'&&++healthReads===1)throw Error('Health check unavailable');
+  if(url==='/api/admin/website-imports')return [];
   if(url==='/api/admin/operations/audit?count=100')return [{path:'/studio'}];
   return original(url);
  };
  w.StudioAdmin.mountMenu(host);await new Promise(resolve=>w.setTimeout(resolve,0));
  const diagnostics=host.querySelector('[aria-label=Diagnostics]');
  assert.deepEqual([...diagnostics.children].map(button=>button.textContent),
-  ['Intake and Email Delivery','Service Health','Website Sync','Operational Audit']);
+  ['Intake and Email Delivery','Service Health','Website Sync','Website Imports','Operational Audit']);
  const group=diagnostics.closest('details');
  const summary=group.querySelector('summary');
  host.querySelector('.studio-admin-menu').open=true;
@@ -139,6 +140,7 @@ test('Diagnostics opens the tools as dialogs from the shared Admin submenu',asyn
   ['intake-diagnostics','Intake and Email Delivery','small',/Select intake/],
   ['service-health','Service Health','small',/Health check unavailable/],
   ['website-sync','Website Sync','small',/Last successful sync.*Jamaica/s],
+  ['website-imports','Website Imports','wide',/No website imports recorded/],
   ['operational-audit','Operational Audit','wide',/\/studio/]
  ]){
   await diagnostics.querySelector('[data-studio-admin-view="'+view+'"]').onclick();

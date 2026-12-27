@@ -467,6 +467,7 @@ Aegis.Studio.Web.Crm.CrmAutomationEndpoints.MapStudioCrmAutomations(app);
 app.MapStudioNextActions();
 app.MapJobAccess();
 app.MapStudioServiceStatus();
+Aegis.Studio.Web.Intake.WebsiteImportDisposition.MapWebsiteImportDisposition(app);
 app.MapJobWorkspaceParticipation();
 app.MapAegisHealth(
     "Aegis.Studio",

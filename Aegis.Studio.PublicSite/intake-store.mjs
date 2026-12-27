@@ -46,6 +46,9 @@ export class IntakeStore {
       CREATE TABLE IF NOT EXISTS roster_drafts(id TEXT PRIMARY KEY,access_hash TEXT NOT NULL,revision INTEGER NOT NULL,rows TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS counters(year INTEGER,source TEXT,value INTEGER,PRIMARY KEY(year,source));
       CREATE TABLE IF NOT EXISTS intakes(id TEXT PRIMARY KEY,reference TEXT UNIQUE,owner TEXT NOT NULL,payload TEXT NOT NULL,revision INTEGER NOT NULL,ack_revision INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,access_hash TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS intake_import_rejections(
+        intake_id TEXT PRIMARY KEY REFERENCES intakes(id), observed_revision INTEGER NOT NULL,
+        correlation_id TEXT NOT NULL UNIQUE, credential_id TEXT NOT NULL, rejected_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS changes(sequence INTEGER PRIMARY KEY AUTOINCREMENT,intake_id TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS replays(owner TEXT,key TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,key));
       CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,intake_id TEXT,metadata TEXT,content BLOB,state TEXT NOT NULL);
@@ -99,7 +102,7 @@ export class IntakeStore {
   transaction(action) { this.db.exec('BEGIN IMMEDIATE'); try { const result = action(); this.db.exec('COMMIT'); return result; } catch (e) { this.db.exec('ROLLBACK'); throw e; } }
   createApiCredential(name, scopes, clientApplication='API') {
     if(typeof name!=='string'||!name.trim()||name.trim().length>100) fail(400,'invalid_key_name','Provide a key name up to 100 characters.');
-    const allowed=new Set(['intake:submit','intake:pull','intake:ack','bookings:read','availability:read','booking:catalog:publish','booking:availability:publish','gallery:publish','gallery:read','gallery:original:read','client:link','attachment:scan','payment:verified','workday:sync','gallery:access:submit','gallery:access:pull','gallery:access:ack','gallery:selections:pull','gallery:selections:ack','gallery:delivery:publish','quotations:publish','quotations:decisions:pull','quotations:decisions:ack','sandbox:checkout:pull','sandbox:checkout:ack','sandbox:commerce:pull','sandbox:commerce:ack','whatsapp:events:pull','whatsapp:events:ack','whatsapp:media:pull']);
+    const allowed=new Set(['intake:submit','intake:pull','intake:ack','intake:reject','bookings:read','availability:read','booking:catalog:publish','booking:availability:publish','gallery:publish','gallery:read','gallery:original:read','client:link','attachment:scan','payment:verified','workday:sync','gallery:access:submit','gallery:access:pull','gallery:access:ack','gallery:selections:pull','gallery:selections:ack','gallery:delivery:publish','quotations:publish','quotations:decisions:pull','quotations:decisions:ack','sandbox:checkout:pull','sandbox:checkout:ack','sandbox:commerce:pull','sandbox:commerce:ack','whatsapp:events:pull','whatsapp:events:ack','whatsapp:media:pull']);
     if(!Array.isArray(scopes)||!scopes.length||scopes.some(x=>!allowed.has(x))||new Set(scopes).size!==scopes.length) fail(400,'invalid_scopes','Choose one or more supported, unique scopes.');
     if(!['API','Workday Mobile','Studio'].includes(clientApplication))fail(400,'invalid_client_application','Choose API, Workday Mobile or Studio as the credential application.');
     const id=randomUUID(),secret=randomBytes(32).toString('base64url'),createdAt=this.now().toISOString();
@@ -301,12 +304,34 @@ export class IntakeStore {
   status(id,owner,token) { const r=this.get(id,owner,token); return { id:r.id,intakeReference:r.reference,createdAtUtc:r.created_at,receiptStatus:'Received',importStatus:r.ack_revision ? 'Imported':'Pending',pendingChanges:r.ack_revision<r.revision,...JSON.parse(r.status) }; }
   feed(cursor = '', limit = 50) {
     let after = 0; try { if (cursor) { after = Number(Buffer.from(cursor,'base64url').toString()); if (!Number.isSafeInteger(after) || after<0) throw Error(); } } catch { fail(400,'invalid_cursor','Invalid change cursor.'); }
-    const rows=this.db.prepare('SELECT sequence,payload FROM changes WHERE sequence>? ORDER BY sequence LIMIT ?').all(after,limit);
+    const rows=this.db.prepare('SELECT sequence,payload FROM changes WHERE sequence>? AND NOT EXISTS (SELECT 1 FROM intake_import_rejections r WHERE r.intake_id=changes.intake_id) ORDER BY sequence LIMIT ?').all(after,limit);
     return {items:rows.map(r=>JSON.parse(r.payload)),nextCursor:Buffer.from(String(rows.at(-1)?.sequence || after)).toString('base64url')};
+  }
+  rejectImport(id, revision, correlationId, credentialId) {
+    return this.transaction(() => {
+      const intake = this.db.prepare('SELECT revision FROM intakes WHERE id=?').get(id);
+      if (!intake) fail(404, 'not_found', 'Intake not found.');
+      if (!Number.isSafeInteger(revision) || revision < 1 || revision > intake.revision)
+        fail(409, 'revision_conflict', 'Invalid observed revision.');
+      if (typeof correlationId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(correlationId))
+        fail(400, 'invalid_correlation', 'A rejection correlation identifier is required.');
+      const existing = this.db.prepare('SELECT correlation_id AS correlationId FROM intake_import_rejections WHERE intake_id=?').get(id);
+      if (existing && existing.correlationId !== correlationId)
+        fail(409, 'disposition_conflict', 'This intake already has a different permanent rejection.');
+      if (!existing) {
+        if (this.db.prepare('SELECT 1 FROM intake_import_rejections WHERE correlation_id=?').get(correlationId))
+          fail(409, 'disposition_conflict', 'This correlation identifies a different intake.');
+        this.db.prepare('INSERT INTO intake_import_rejections VALUES(?,?,?,?,?)')
+          .run(id, revision, correlationId, credentialId, this.now().toISOString());
+      }
+      return { id, correlationId, disposition: 'PermanentlyRejected' };
+    });
   }
   ack(id,revision,status = {}) {
     return this.transaction(()=>{
       const r=this.db.prepare('SELECT * FROM intakes WHERE id=?').get(id); if(!r) fail(404,'not_found','Intake not found.');
+      if(this.db.prepare('SELECT 1 FROM intake_import_rejections WHERE intake_id=?').get(id))
+        fail(409,'import_rejected','This intake has a permanent import rejection.');
       if(!Number.isInteger(revision)||revision<1||revision>r.revision) fail(409,'revision_conflict','Invalid imported revision.');
       if(revision>=r.ack_revision) this.db.prepare('UPDATE intakes SET ack_revision=?,status=? WHERE id=?').run(revision,JSON.stringify({...JSON.parse(r.status),...status}),id);
       if(revision>=r.ack_revision&&status.bookingStatus==='Cancelled')this.db.prepare('DELETE FROM booking_slot_reservations WHERE intake_id=?').run(id);
