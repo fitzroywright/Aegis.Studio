@@ -84,6 +84,10 @@ jobs:
             -c 'ALTER SYSTEM SET max_locks_per_transaction = 512'
           docker restart "$POSTGRES_CONTAINER"
           timeout 30s bash -c 'until docker exec "$POSTGRES_CONTAINER" pg_isready -U security_tests -d security_tests; do sleep 1; done'
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends ffmpeg
+          fi
           codec_directory=$(mktemp -d "$RUNNER_TEMP/studio-whatsapp-codecs.XXXXXXXX")
           ln -s "$(command -v ffmpeg)" "$codec_directory/ffmpeg"
           ln -s "$(command -v ffprobe)" "$codec_directory/ffprobe"
