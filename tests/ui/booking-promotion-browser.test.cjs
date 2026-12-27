@@ -41,7 +41,7 @@ async function openBrowser(t){
   ...(process.getuid?.()===0?['--no-sandbox']:[]),'--remote-debugging-port=0','--user-data-dir='+directory,'about:blank'],
  {stdio:'ignore'});
  const exited=new Promise(resolve=>child.once('exit',resolve));
- t.after(async()=>{child.kill();await exited;await rm(directory,{recursive:true,force:true});});
+ t.after(async()=>{child.kill();await exited;await rm(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
  const port=await eventually(async()=>{try{return (await readFile(join(directory,'DevToolsActivePort'),'utf8')).split('\n')[0];}catch{return null;}},400);
  const pages=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
  const socket=new WebSocket(pages.find(page=>page.type==='page').webSocketDebuggerUrl);

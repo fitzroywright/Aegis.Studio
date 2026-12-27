@@ -109,6 +109,9 @@ public sealed class WebsiteIntakeStore(StudioDatabase database,WorkspaceStore wo
     {
         Guid external=p.GetProperty("id").GetGuid();long revision=p.GetProperty("revision").GetInt64();string reference=Text(p,"intakeReference");
         if(revision<1||!Regex.IsMatch(reference,@"^\d{4}-(?:BK|BE|BR|W)-\d{6}$"))throw new ArgumentException("Invalid website revision or intake reference.");
+        using var c=database.OpenConnection();using var tx=c.BeginTransaction();
+        WebsiteImportDisposition.Lock(c, tx, source, external);
+        if (WebsiteImportDisposition.Exists(c, tx, source, external)) throw new WebsiteImportRejectedException();
         var destination=Text(p,"destination");var w=workspaces.FindByRouteKey(destination)??workspaces.FindByAddress(destination);
         if(Text(p,"kind")=="Booking" && p.TryGetProperty("pricingSnapshot",out var bookingQuote) && bookingQuote.ValueKind==JsonValueKind.Object)
         {
@@ -122,10 +125,8 @@ public sealed class WebsiteIntakeStore(StudioDatabase database,WorkspaceStore wo
         }
         if(w is null||!w.IsEnabled)w=workspaces.Get(WorkflowRules.UnassignedWorkspaceId)??throw new InvalidOperationException("Unassigned workspace unavailable.");
         var rows=p.GetProperty("roster");IntakeRosterStore.Validate(rows);
-        using var c=database.OpenConnection();using var tx=c.BeginTransaction();
         if (p.TryGetProperty("paymentEvents", out var paymentEvents) && paymentEvents.GetArrayLength() > 0)
             AccountingStore.LockRegister(c,tx);
-        WorkflowStore.Sql(c,tx,"select pg_advisory_xact_lock(hashtextextended($1,0))","website-intake:"+source+":"+external);
         Guid? conversation=null;long previous=0;
         using(var q=WorkflowStore.Command(c,tx,"select conversation_id,revision from studio_website_imports where source=$1 and external_id=$2",source,external))using(var r=q.ExecuteReader())if(r.Read()){conversation=r.GetGuid(0);previous=r.GetInt64(1);}
         if(previous>=revision)return conversation!.Value;
@@ -283,6 +284,7 @@ public sealed class WebsiteIntakeWorker(StudioDatabase database,WorkspaceStore w
                 if(!lockAcquired)logger.LogWarning("Website intake polling skipped: database advisory lock is held for source {Source}.",source);
                 if(lockAcquired)try
                 {
+                    await WebsiteImportDisposition.SyncAsync(c, site, source, logger, ct);
                     string cursor=WorkflowStore.Scalar(c,null,"select cursor from studio_website_cursor where source=$1",source) as string??"";
                     var feed=await site.Get("/api/v1/changes?cursor="+Uri.EscapeDataString(cursor),ct);
                     bool cycleSucceeded=true;
@@ -300,6 +302,7 @@ public sealed class WebsiteIntakeWorker(StudioDatabase database,WorkspaceStore w
                             {
                                 Guid id=item.GetProperty("id").GetGuid();
                                 long revision=item.GetProperty("revision").GetInt64();
+                                if (WebsiteImportDisposition.Exists(c, null, source, id)) continue;
                                 var stored=WorkflowStore.Scalar(c,null,"select revision from studio_website_imports where source=$1 and external_id=$2",source,id);
                                 if(stored is null||stored is DBNull||Convert.ToInt64(stored)<revision)recovered.Add(item);
                             }
@@ -334,22 +337,28 @@ public sealed class WebsiteIntakeWorker(StudioDatabase database,WorkspaceStore w
                     catch(OperationCanceledException)when(ct.IsCancellationRequested){throw;}
                     catch(Exception ex){cycleSucceeded=false;logger.LogWarning("Gallery access request polling failed; existing intake polling will continue. ErrorType={ErrorType}",ex.GetType().Name);}
                     var retries=new List<JsonElement>();
-                    using(var q=WorkflowStore.Command(c,null,"select payload::text from studio_website_import_errors where source=$1 and payload is not null order by updated_at_utc limit 25",source))using(var r=q.ExecuteReader())while(r.Read())retries.Add(JsonSerializer.Deserialize<JsonElement>(r.GetString(0)));
+                    using(var q=WorkflowStore.Command(c,null,"select payload::text from studio_website_import_errors where source=$1 and payload is not null and not exists (select 1 from studio_website_import_rejections r where r.source=studio_website_import_errors.source and r.external_id=studio_website_import_errors.external_id) order by updated_at_utc limit 25",source))using(var r=q.ExecuteReader())while(r.Read())retries.Add(JsonSerializer.Deserialize<JsonElement>(r.GetString(0)));
                     var batch=retries.Concat(feedItems).Concat(recovered).GroupBy(p=>p.GetProperty("id").GetGuid()).Select(g=>g.OrderByDescending(p=>p.GetProperty("revision").GetInt64()).First()).ToArray();
                     if(retries.Count>0)logger.LogInformation("Website intake retries loaded. RetryCount={RetryCount} BatchCount={BatchCount}.",retries.Count,batch.Length);
                     foreach(var p in batch)
                     {
                       try
                       {
+                        if (WebsiteImportDisposition.Exists(c, null, source, p.GetProperty("id").GetGuid())) continue;
                         Guid cv=importer.Import(source,p);
                         // Only approved API IDs are fetched; unavailable files do not prevent metadata import.
                         await site.Post($"/api/v1/intakes/{p.GetProperty("id").GetGuid():D}/ack",new{revision=p.GetProperty("revision").GetInt64()},ct);
                         logger.LogInformation("Website intake imported. ConversationId={ConversationId} Reference={IntakeReference} Revision={Revision}",cv,WebsiteIntakeStore.Text(p,"intakeReference"),p.GetProperty("revision").GetInt64());
                         WorkflowStore.Sql(c,null,"delete from studio_website_import_errors where source=$1 and external_id=$2",source,p.GetProperty("id").GetGuid());
                       }
+                      catch (WebsiteImportRejectedException)
+                      {
+                        // A staff action won the per-event lock after this batch was loaded.
+                      }
                       catch(Exception ex)when(ex is not OperationCanceledException)
                       {
-                        WorkflowStore.Sql(c,null,"insert into studio_website_import_errors(source,external_id,revision,error_type,payload) values($1,$2,$3,$4,$5::jsonb) on conflict(source,external_id) do update set revision=$3,error_type=$4,payload=$5::jsonb,updated_at_utc=now()",source,p.GetProperty("id").GetGuid(),p.GetProperty("revision").GetInt64(),ex.GetType().Name,p.GetRawText());
+                        WebsiteImportDisposition.RecordFailure(c, source, p.GetProperty("id").GetGuid(),
+                            p.GetProperty("revision").GetInt64(), ex.GetType().Name, p.GetRawText());
                         cycleSucceeded=false;
                         logger.LogError(ex,"Website intake held for retry. ExternalId={ExternalId} Revision={Revision} ErrorType={ErrorType}",p.GetProperty("id"),p.GetProperty("revision"),ex.GetType().Name);
                       }

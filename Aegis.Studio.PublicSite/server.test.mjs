@@ -797,3 +797,70 @@ test('private favourites lists migrate selections, protect notes, and submit ind
   store.db.prepare('UPDATE galleries SET payload=? WHERE id=?').run(JSON.stringify({...galleryPayload,published:false}),gallery);
   assert.equal((await call('/'+albums,'GET')).status,404);
 });
+
+test('permanent import rejection uses a separate scope and hides all revisions without changing import acknowledgement', async t => {
+  const submit = 'fixture-intake-submit-secret-used-only-in-tests';
+  const reader = 'fixture-intake-reader-secret-used-only-in-tests';
+  const reject = 'fixture-intake-reject-secret-used-only-in-tests';
+  const payment = 'fixture-payment-verification-secret-used-only-in-tests';
+  const keys = [
+    {id:'web',secret:submit,scopes:['intake:submit']},
+    {id:'legacy-studio',secret:reader,scopes:['intake:pull','intake:ack']},
+    {id:'disposition-studio',secret:reject,scopes:['intake:reject']},
+    {id:'payment-fixture',secret:payment,scopes:['payment:verified']}
+  ];
+  const directory = mkdtempSync(join(tmpdir(),'studio-import-rejection-'));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const databasePath = join(directory,'intake.sqlite');
+  const env = {INTAKE_DB_PATH:databasePath,PUBLIC_API_KEYS_JSON:JSON.stringify(keys)};
+  const origin = await fixture(t,env);
+  const request = (path, secret, method='GET', body, extra={}) => fetch(origin+'/api/v1'+path,{
+    method,headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json',...extra},body:JSON.stringify(body)
+  });
+  const create = async key => {
+    const response = await request('/intakes',submit,'POST',{kind:'Inquiry',clientName:'Fixture'}, {'Idempotency-Key':key});
+    assert.equal(response.status,201);
+    return (await response.json()).id;
+  };
+  const catalog = await publishTestBooking(origin);
+  const booking = await request('/intakes',submit,'POST',{
+    kind:'Booking', clientName:'Fixture', clientEmail:'fixture@example.invalid', sessionType:'Portrait',
+    sessionTypeId:'portrait', catalogRevision:catalog.revision, slotId:'bk-1', locationCode:'BK'
+  },{'Idempotency-Key':'rejected-booking'});
+  assert.equal(booking.status,201);
+  const id = (await booking.json()).id;
+  const other = await create('accepted');
+  const path = '/intakes/'+id;
+  assert.equal((await request(path+'/ack',reader,'POST',{revision:1})).status,200);
+  assert.equal((await request(path+'/payments',payment,'POST',{
+    eventId:'fixture-payment-1',transactionReference:'fixture-txn',provider:'fixture',
+    kind:'Deposit',currency:'JMD',amountMinor:5000
+  })).status,200);
+  const disposition = {revision:2,correlationId:'fd473c68-07c0-45e1-b85c-e4fb6a3fb14a'};
+  const snapshot = () => {
+    const db = new DatabaseSync(databasePath,{readOnly:true});
+    try {
+      return {
+        intake: db.prepare('SELECT * FROM intakes WHERE id=?').get(id),
+        payments: db.prepare('SELECT * FROM payment_events WHERE intake_id=?').all(id),
+        changes: db.prepare('SELECT * FROM changes WHERE intake_id=?').all(id)
+      };
+    } finally { db.close(); }
+  };
+  const before = snapshot();
+  assert.equal(before.payments.length,1);
+  assert.equal((await request(path+'/import-rejection','different-environment-token','POST',disposition)).status,401);
+  assert.equal((await request(path+'/import-rejection',reader,'POST',disposition)).status,403);
+  for (let attempt=0;attempt<2;attempt++) {
+    const response = await request(path+'/import-rejection',reject,'POST',disposition);
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).disposition,'PermanentlyRejected');
+  }
+  assert.equal((await request(path+'/ack',reader,'POST',{revision:1})).status,409);
+  assert.deepEqual(snapshot(),before);
+  assert.equal((await request(path+'/roster',submit,'PUT',{revision:2,rows:[]})).status,200);
+  const restarted = await fixture(t,env);
+  const feed = await (await fetch(restarted+'/api/v1/changes',{headers:{Authorization:'Bearer '+reader}})).json();
+  assert.deepEqual(feed.items.map(item=>item.id),[other]);
+  assert.equal((await request('/intakes/'+other+'/ack',reader,'POST',{revision:1})).status,200);
+});

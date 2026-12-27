@@ -13,6 +13,7 @@
         {view:'intake-diagnostics',icon:'i-info',label:'Intake and Email Delivery',parent:'diagnostics',open:()=>window.openIntakeDiagnosticsPicker()},
         {view:'service-health',icon:'i-info',label:'Service Health',parent:'diagnostics',open:()=>openDiagnostic('Service Health','/api/admin/studio-status',serviceHealthMarkup)},
         {view:'website-sync',icon:'i-info',label:'Website Sync',parent:'diagnostics',open:()=>openDiagnostic('Website Sync','/api/studio/about',websiteSyncMarkup)},
+        {view:'website-imports',icon:'i-info',label:'Website Imports',parent:'diagnostics',open:openWebsiteImports},
         {view:'operational-audit',icon:'i-info',label:'Operational Audit',parent:'diagnostics',open:()=>openDiagnostic('Operational Audit','/api/admin/operations/audit?count=100',
             rows=>rows.length?`<pre>${esc(JSON.stringify(rows,null,2))}</pre>`:'<p>No recent audit entries.</p>',{size:'wide'})},
         {view:'about',icon:'i-info',label:'About',staff:true,separatorBefore:true}
@@ -108,7 +109,7 @@
             ['Last successful sync',status.lastSuccessfulPublicSiteSyncAtUtc?formatDate(status.lastSuccessfulPublicSiteSyncAtUtc):'No successful sync recorded']
         ]);
     }
-    function openDiagnostic(title,endpoint,render,{size='small'}={}){
+    function openDiagnostic(title,endpoint,render,{size='small',onAction}={}){
         const dialog=studioDialog(title,`<section class="studio-diagnostic">
             <div data-diagnostic-result role="status"></div>
             <div class="dialog-actions"><button type="button" class="action" data-refresh-diagnostic>Refresh</button></div>
@@ -127,8 +128,42 @@
                 refresh.disabled=false;
             }
         }
+        if(onAction)result.addEventListener('click',async event=>{
+            const button=event.target.closest('button[data-diagnostic-action]');
+            if(!button)return;
+            button.disabled=true;
+            try{
+                if(await onAction(button.dataset.diagnosticAction))await load();
+            }catch(error){
+                result.querySelector('[data-action-error]').textContent=error.message;
+            }finally{button.disabled=false;}
+        });
         refresh.onclick=load;
         return load();
+    }
+    function openWebsiteImports(){
+        const endpoint='/api/admin/website-imports';
+        return openDiagnostic('Website Imports',endpoint,rows=>{
+            const entries=rows.map(row=>`<article class="task-card">
+                <strong>${esc(row.disposition)}</strong>
+                <p>${esc(row.eventType||'Website intake')} · ${esc(row.eventId)} · Revision ${esc(String(row.revision))}</p>
+                ${row.detail?`<p>${esc(row.detail)}</p>`:''}
+                ${row.rejectedAt?`<p>${esc(row.actor)} · ${esc(formatDate(row.rejectedAt))} · ${row.syncedAt?'PublicSite confirmed':'PublicSite sync pending'}</p>
+                    <small>Correlation ${esc(row.correlationId)}</small>`:''}
+                ${row.disposition==='Retry pending'?`<button type="button" class="action" data-diagnostic-action="${esc(row.eventId)}">Reject permanently</button>`:''}
+            </article>`).join('');
+            return '<p data-action-error role="alert"></p>'+(entries||'<p>No website imports recorded.</p>');
+        },{size:'wide',onAction:async id=>{
+            const decision=await studioDialogDecision('Reject website import permanently',
+                '<p>This prevents further automatic import processing. The customer booking, source records and payments stay intact.</p>'+
+                '<label>Rejection reason<textarea name="reason" rows="3" maxlength="1000" required></textarea></label>'+
+                '<label><input type="checkbox" name="confirmed" required> Confirm permanent rejection</label>',
+                'Reject permanently',{danger:true});
+            if(!decision)return false;
+            await json(endpoint+'/'+id+'/reject',{method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({confirmed:decision.confirmed==='on',reason:decision.reason})});
+            return true;
+        }});
     }
     const scopes=['intake:pull','intake:ack','gallery:access:pull','gallery:access:ack','booking:catalog:publish','booking:availability:publish','gallery:publish','gallery:selections:pull','gallery:selections:ack','client:link'];
     function keyForm(){return `<section class="api-key-form"><p class="api-key-purpose"><strong>What this is for:</strong> a server-to-server credential that lets the API Site securely exchange bookings, uploads and gallery data with Studio.</p><p class="api-key-how"><strong>How it is used:</strong> copy the generated values into the API Site’s <code>PUBLIC_API_KEYS_JSON</code> and Studio’s <code>PublicSite__IntegrationToken</code>. It is sent only in HTTPS requests—never browser code.</p><label>Integration ID<input data-api-key-id value="studio" maxlength="100" autocomplete="off"></label><button type="button" class="primary" data-api-key-generate>Generate key</button><p data-api-key-status role="status"></p><div data-api-key-result hidden><label>API Site credential<textarea data-api-key-credential readonly rows="4" spellcheck="false" autocomplete="off"></textarea></label><div class="api-key-actions"><button type="button" class="action" data-api-key-copy="credential">Copy API Site credential</button><button type="button" class="action" data-api-key-copy="setting">Copy Studio setting</button></div><label>Studio deployment setting<textarea data-api-key-setting readonly rows="1" spellcheck="false" autocomplete="off"></textarea></label><p class="api-key-warning">The secret is shown once and is not saved in Studio. Store it in both services, reload them, and keep separate development and production keys.</p></div></section>`;}

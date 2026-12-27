@@ -31,7 +31,7 @@ test('Chromium renders the same Job Details shell at every stage, viewport and t
  const dir=await mkdtemp(join(tmpdir(),'studio-job-layout-'));
  const child=spawn(chrome,['--headless','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'],{stdio:'ignore'});
  const exited=new Promise(r=>child.once('exit',r));
- t.after(async()=>{child.kill();await exited;await rm(dir,{recursive:true,force:true});});
+ t.after(async()=>{child.kill();await exited;await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
  let port;
  for(let i=0;i<100&&!port;i++){try{port=(await readFile(join(dir,'DevToolsActivePort'),'utf8')).split('\n')[0];}catch{await delay(50);}}
  assert.ok(port,'Chrome started');

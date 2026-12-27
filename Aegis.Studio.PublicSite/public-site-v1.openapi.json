@@ -1068,6 +1068,34 @@
     }
   },
   "paths": {
+    "/intakes/{id}/import-rejection": {
+      "post": {
+        "summary": "Record a permanent Studio import rejection",
+        "description": "Suppresses this intake from the change feed across revisions. Retains the submission, payment state and existing acknowledgement.",
+        "x-required-scope": "intake:reject",
+        "security": [{ "IntegrationBearer": [] }],
+        "parameters": [{ "in": "path", "name": "id", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["revision", "correlationId"],
+            "properties": {
+              "revision": { "type": "integer", "minimum": 1 },
+              "correlationId": { "type": "string", "format": "uuid" }
+            }
+          } } }
+        },
+        "responses": {
+          "200": { "description": "Permanent rejection recorded or already recorded with this correlation" },
+          "400": { "description": "Invalid input" },
+          "401": { "description": "Invalid credential" },
+          "403": { "description": "Missing intake:reject scope" },
+          "404": { "description": "Intake not found" },
+          "409": { "description": "Revision or disposition conflict" }
+        }
+      }
+    },
     "/api/webhooks/whatsapp": {
       "get": {
         "operationId": "verifyMetaWhatsAppWebhook",

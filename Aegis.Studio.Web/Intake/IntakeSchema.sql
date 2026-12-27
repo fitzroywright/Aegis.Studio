@@ -152,3 +152,18 @@ select studio_workflow_notify(e.job_id,
  'Production','Client submitted photograph selections','Client submitted photograph selections')
 from backfilled b join studio_gallery_exports e on e.publication_id=b.publication_id
 where b.payload ? 'listId' and e.job_id is not null;
+
+create table if not exists studio_website_import_rejections (
+    source text not null,
+    external_id uuid not null,
+    observed_revision bigint not null,
+    event_type text not null,
+    previous_failure text not null,
+    actor text not null,
+    reason text not null,
+    correlation_id uuid not null unique,
+    rejected_at timestamptz not null default now(),
+    last_sync_attempt timestamptz,
+    synced_at timestamptz,
+    primary key(source,external_id)
+);
