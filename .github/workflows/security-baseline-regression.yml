@@ -103,6 +103,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Install base PublicSite fixtures
+        working-directory: Aegis.Studio/Aegis.Studio.PublicSite
+        run: npm ci
       - name: Base revision UI tests
         working-directory: Aegis.Studio/tests/ui
         run: npm ci && npm test
