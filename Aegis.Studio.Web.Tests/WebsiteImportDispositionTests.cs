@@ -112,6 +112,9 @@ public sealed class WebsiteImportDispositionTests
         Assert.False(IsSynchronized(context.Connection));
 
         using var restartedConnection = context.Database.OpenConnection();
+        using (var unrelated = new PublicSiteClient(configuration, new DispositionHandler(healthy: true, wrongCorrelation: true)))
+            await WebsiteImportDisposition.SyncAsync(restartedConnection, unrelated, Origin, log, token);
+        Assert.False(IsSynchronized(restartedConnection));
         using var restartedClient = new PublicSiteClient(configuration, new DispositionHandler(healthy: true));
         await WebsiteImportDisposition.SyncAsync(restartedConnection, restartedClient, Origin, log, token);
         Assert.True(IsSynchronized(restartedConnection));
@@ -188,7 +191,7 @@ public sealed class WebsiteImportDispositionTests
         return command.ExecuteScalar() is true;
     }
 
-    private sealed class DispositionHandler(bool healthy = false) : HttpMessageHandler
+    private sealed class DispositionHandler(bool healthy = false, bool wrongCorrelation = false) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -199,7 +202,7 @@ public sealed class WebsiteImportDispositionTests
             {
                 Content = JsonContent.Create(new
                 {
-                    id = segments[^2], correlationId = body.GetProperty("correlationId").GetGuid(),
+                    id = segments[^2], correlationId = wrongCorrelation ? Guid.NewGuid() : body.GetProperty("correlationId").GetGuid(),
                     disposition = "PermanentlyRejected"
                 })
             };

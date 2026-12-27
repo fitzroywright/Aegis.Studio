@@ -68,8 +68,12 @@ internal static class WebsiteImportDisposition
         using (var rows = command.ExecuteReader())
             while (rows.Read()) pending.Add((rows.GetGuid(0), rows.GetInt64(1), rows.GetGuid(2)));
 
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(10));
         foreach (var entry in pending)
         {
+            token.ThrowIfCancellationRequested();
+            if (budget.IsCancellationRequested) break;
             WorkflowStore.Sql(db, null, """
                 update studio_website_import_rejections set last_sync_attempt=now()
                 where source=$1 and external_id=$2
@@ -77,7 +81,7 @@ internal static class WebsiteImportDisposition
             try
             {
                 var response = await site.PostJson($"/api/v1/intakes/{entry.Id:D}/import-rejection",
-                    new { revision = entry.Revision, correlationId = entry.Correlation }, token);
+                    new { revision = entry.Revision, correlationId = entry.Correlation }, budget.Token);
                 if (response.ValueKind != JsonValueKind.Object ||
                     !response.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
                     !id.TryGetGuid(out var returnedId) || returnedId != entry.Id ||
