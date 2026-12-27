@@ -177,7 +177,7 @@ test('Front Desk and Unified Inbox use the same staggered conversation in Chrome
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const child = spawn(chrome,['--headless','--disable-gpu','--autoplay-policy=no-user-gesture-required','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
     const childExit = new Promise(resolve=>child.once('close',resolve));
-    t.after(async()=>{child.kill();await childExit;await new Promise(resolve=>server.close(resolve));await rm(profile,{recursive:true,force:true});});
+    t.after(async()=>{child.kill();await childExit;await new Promise(resolve=>server.close(resolve));await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
     let port;
     const startupDeadline=Date.now()+15000;
     while (!port && Date.now()<startupDeadline && child.exitCode===null) {

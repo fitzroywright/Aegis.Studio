@@ -67,17 +67,37 @@ jobs:
           path: Common/Common.Calendar
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 11.0.x
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install PublicSite fixture dependencies
+        working-directory: Aegis.Studio/Aegis.Studio.PublicSite
+        run: npm ci
+      - name: Prepare isolated integration fixtures
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U security_tests -d security_tests \
+            -c 'ALTER SYSTEM SET max_locks_per_transaction = 512'
+          docker restart "$POSTGRES_CONTAINER"
+          timeout 30s bash -c 'until docker exec "$POSTGRES_CONTAINER" pg_isready -U security_tests -d security_tests; do sleep 1; done'
+          codec_directory=$(mktemp -d "$RUNNER_TEMP/studio-whatsapp-codecs.XXXXXXXX")
+          ln -s "$(command -v ffmpeg)" "$codec_directory/ffmpeg"
+          ln -s "$(command -v ffprobe)" "$codec_directory/ffprobe"
+          ffmpeg -v error -f lavfi -i anullsrc=r=48000:cl=mono -t 1 -c:a libopus "$codec_directory/silence.ogg"
+          {
+            echo "STUDIO_TEST_WHATSAPP_CODECS=$codec_directory"
+            echo "STUDIO_GALLERY_JOURNEY_NODE=$(command -v node)"
+          } >> "$GITHUB_ENV"
       - name: Verify shared source revisions
         run: python3 ../Common/Common.Security/scripts/verify-source-baseline.py security-baseline.json --common-root ../Common
       - name: Test application security and business regressions
         run: |
           dotnet test Aegis.Studio.Domain.Tests/Aegis.Studio.Domain.Tests.csproj -c Release -p:CommonRoot="$GITHUB_WORKSPACE/Common" --logger trx --results-directory TestResults
           dotnet test Aegis.Studio.Web.Tests/Aegis.Studio.Web.Tests.csproj -c Release -p:CommonRoot="$GITHUB_WORKSPACE/Common" --logger trx --results-directory TestResults
-      - uses: actions/setup-node@v4
-        if: always()
-        with:
-          node-version: 24
       - name: Studio UI regressions
         if: always()
         working-directory: Aegis.Studio/tests/ui
