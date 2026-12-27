@@ -3,6 +3,7 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Aegis.Studio.Web.Persistence;
+using Aegis.Studio.Web.Intake;
 using Aegis.Studio.Web.Storage;
 using Common.Messaging;
 using Common.Messaging.Channels.WhatsApp;
@@ -13,7 +14,8 @@ using static Aegis.Studio.Web.Messaging.WhatsApp.StudioWhatsAppWebhook;
 namespace Aegis.Studio.Web.Messaging.WhatsApp;
 
 internal sealed class StudioWhatsAppMedia(IHttpClientFactory clients,
-    IChannelSecretResolver secrets, AttachmentStore attachments, StudioDatabase database, StudioWhatsAppAudio? audio = null)
+    IChannelSecretResolver secrets, AttachmentStore attachments, StudioDatabase database, StudioWhatsAppAudio? audio = null,
+    IConfiguration? configuration = null)
 {
     internal const string RejectedCode = "MediaRejected";
     internal const int UploadLimit = 32 * 1024 * 1024;
@@ -28,11 +30,14 @@ internal sealed class StudioWhatsAppMedia(IHttpClientFactory clients,
         if (!StudioWhatsAppOptions.IsMetaId(mediaId)) throw Rejected();
 
         string sourceKey = $"whatsapp:{sender.Scope}:{incoming.Id}";
+        Guid? staged = !sender.IsSimulation && Guid.TryParse(Text(item.Payload, "publicSiteMediaId"), out var stagedId)
+            ? stagedId : null;
         var original = attachments.GetBySourceKey(sourceKey);
         if (original is null)
         {
             var (bytes, format) = sender.IsSimulation
                 ? ValidateSimulation(incoming.Type, media, simulatedBytes ?? throw Rejected())
+                : staged is Guid id ? await DownloadStagedAsync(id, incoming.Type, media, token)
                 : await DownloadAsync(sender, mediaId!, incoming.Type, media, token);
             original = await attachments.AddBytesAsync(conversationId, SafeName(Text(media, "filename"), format.Extension, incoming.Type),
                 format.Mime, bytes, "External", "WhatsApp", token, sourceKey, messageId.ToString("D"));
@@ -73,6 +78,41 @@ internal sealed class StudioWhatsAppMedia(IHttpClientFactory clients,
             """, connection);
         Add(command, messageId, JsonSerializer.Serialize(linked), incoming.Body);
         await command.ExecuteNonQueryAsync(token);
+        if (staged is Guid complete && configuration is not null)
+        {
+            using var site = new PublicSiteClient(configuration);
+            await site.Post($"/api/v1/whatsapp/media/{complete:D}/ack", new { }, token);
+        }
+    }
+
+    private async Task<(byte[] Bytes, Format Format)> DownloadStagedAsync(Guid id, string type, JsonElement media,
+        CancellationToken token)
+    {
+        try
+        {
+            using var site = new PublicSiteClient(configuration ?? throw new InvalidOperationException());
+            int limit = (int)Math.Min(MaximumMediaBytes(type), attachments.MaximumBytes);
+            var (bytes, contentType, sha) = await site.WhatsAppMedia(id, limit, token);
+            var format = Describe(contentType);
+            if (format?.Type != type || (Text(media, "mime_type") is string expectedType && Describe(expectedType)?.Mime != format.Mime) ||
+                !Matches(bytes, format.Mime) || !CryptographicOperations.FixedTimeEquals(ParseHash(sha), SHA256.HashData(bytes)) ||
+                (Text(media, "sha256") is string expectedHash &&
+                 !CryptographicOperations.FixedTimeEquals(ParseHash(expectedHash), ParseHash(sha))))
+                throw Rejected();
+            return (bytes, format);
+        }
+        catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            throw new WhatsAppDispatchException("MediaPendingAtPublicSite");
+        }
+        catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.UnprocessableEntity or System.Net.HttpStatusCode.NotFound)
+        {
+            throw Rejected();
+        }
+        catch (InvalidDataException)
+        {
+            throw Rejected();
+        }
     }
 
     internal async Task<(StudioAttachment File, Format Format, byte[] Bytes)> LoadOutboundAsync(Guid id, Guid conversation,

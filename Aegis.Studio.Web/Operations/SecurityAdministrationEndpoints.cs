@@ -221,17 +221,9 @@ public static class AuthorizationAuditPolicy
         || route.Equals("/api/auth/recover", StringComparison.OrdinalIgnoreCase)
         || route.Equals("/api/auth/entra", StringComparison.OrdinalIgnoreCase)
         || route.Equals("/api/auth/options", StringComparison.OrdinalIgnoreCase)
-        || route.Equals("/api/bookings", StringComparison.OrdinalIgnoreCase)
-        || route.StartsWith("/api/bookings/{id:guid}", StringComparison.OrdinalIgnoreCase)
-        || route.Equals("/api/public/booking-requests", StringComparison.OrdinalIgnoreCase)
-        || route.StartsWith("/api/public/booking-requests/{id:guid}", StringComparison.OrdinalIgnoreCase)
         || route.StartsWith("/api/engineering/diagnostics/", StringComparison.OrdinalIgnoreCase)
         || route.StartsWith("/public/gallery/", StringComparison.OrdinalIgnoreCase)
-        || route.StartsWith("/api/public/galleries/", StringComparison.OrdinalIgnoreCase)
-        || route.Equals("/api/public/v1/gallery-downloads/{publication:guid}/{client:guid}", StringComparison.OrdinalIgnoreCase)
-        || route.Equals("/api/public/v1/mock-gallery/{publication:guid}/{client:guid}/", StringComparison.OrdinalIgnoreCase)
-        || route.Equals("/api/public/v1/mock-gallery/{publication:guid}/{client:guid}/downloads/{version:guid}", StringComparison.OrdinalIgnoreCase)
-        || route.Equals("/api/public/v1/mock-gallery/{publication:guid}/{client:guid}/orders/{id:guid}", StringComparison.OrdinalIgnoreCase);
+        || route.StartsWith("/api/public/galleries/", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record StudioRole(Guid Id,string Name,string Scope,string? Description,string PermissionsJson,bool IsActive,DateTimeOffset CreatedAtUtc,DateTimeOffset UpdatedAtUtc);

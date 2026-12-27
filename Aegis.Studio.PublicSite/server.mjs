@@ -5,15 +5,11 @@ import http from 'node:http';
 import { sendGalleryArchive } from './gallery-delivery.mjs';
 import { serveGalleryCommerce } from './gallery-commerce.mjs';
 import { pipeline } from 'node:stream/promises';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = new URL('./public/', import.meta.url);
-export function sign(secret, method, path, timestamp, nonce, body, key = '') {
-  const digest = createHash('sha256').update(body).digest('hex');
-  return createHmac('sha256', secret).update([method.toUpperCase(), path, timestamp, nonce, digest, key].join('\n')).digest('hex');
-}
 function json(res, status, value, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
   res.end(JSON.stringify(value));
@@ -51,50 +47,12 @@ export function createServer(env = process.env) {
       return env.NODE_ENV!=='production'&&['localhost','127.0.0.1','[::1]'].includes(host)?host:null;
     }catch{return null;}
   }
-  function studioOrigin(name) {
-    if (!env[name]) return null;
-    const origin = new URL(env[name]);
-    if (origin.pathname !== '/' || origin.username || origin.password || origin.search || origin.hash ||
-        (origin.protocol !== 'https:' && (origin.protocol !== 'http:' || env.NODE_ENV === 'production' ||
-        !['localhost','127.0.0.1','[::1]'].includes(origin.hostname))))
-      throw new Error(name + ' must be an HTTPS origin.');
-    return origin;
-  }
-  const quotationApi = studioOrigin('STUDIO_QUOTATION_API_ORIGIN');
-  const galleryApi = studioOrigin('STUDIO_GALLERY_API_ORIGIN');
-  const galleryIntegration = env.STUDIO_GALLERY_API_CLIENT || '';
-  const gallerySecret = env.STUDIO_GALLERY_API_SECRET || '';
-  if (galleryApi && (!/^[A-Za-z0-9_-]{1,100}$/.test(galleryIntegration) || gallerySecret.length < 32))
-    throw new Error('Configure a scoped Studio gallery credential with a secret of at least 32 characters.');
-
   const galleryCommerce = env.STUDIO_GALLERY_COMMERCE_ENABLED === 'true';
-  if (galleryCommerce && (!galleryApi || env.NODE_ENV === 'production'))
-    throw new Error('Gallery sandbox commerce requires an isolated site and a scoped Studio gallery connection.');
-
+  if (galleryCommerce && env.NODE_ENV === 'production')
+    throw new Error('Gallery sandbox commerce requires an isolated site.');
   const mockGallery = env.STUDIO_MOCK_GALLERY_PUBLICATION?.toLowerCase();
-  if (mockGallery && (env.NODE_ENV === 'production' || !galleryApi || !/^[0-9a-f-]{36}$/.test(mockGallery)))
-    throw new Error('Mock gallery checkout requires a non-production site, a demo publication and a scoped Studio credential.');
-
-  async function studioGalleryRequest(path, method = 'GET', body = Buffer.alloc(0)) {
-    const target = new URL(path, galleryApi);
-    const timestamp = Math.floor(Date.now() / 1000).toString();
-    const nonce = randomUUID();
-    const signature = sign(gallerySecret, method, target.pathname + target.search, timestamp, nonce, body);
-    const headers = {'X-Studio-Client':galleryIntegration, 'X-Studio-Timestamp':timestamp,
-      'X-Studio-Nonce':nonce, 'X-Studio-Signature':signature};
-    if (method === 'POST') headers['Content-Type'] = 'application/json';
-    return fetch(target, { method, headers, body: method === 'POST' ? body : undefined,
-      redirect:'error', signal:AbortSignal.timeout(5000) });
-  }
-
-  async function authorizeDownload(publication, client, version) {
-    if (!galleryApi) return false;
-    const query = version ? '?version=' + encodeURIComponent(version) : '';
-    const response = await studioGalleryRequest('/api/public/v1/gallery-downloads/' + publication + '/' + client + query);
-    if (response.status === 403 || response.status === 404) return false;
-    if (!response.ok) throw new Error('Studio gallery authorization is unavailable.');
-    return (await response.json()).authorized === true;
-  }
+  if (mockGallery && (env.NODE_ENV === 'production' || !/^[0-9a-f-]{36}$/.test(mockGallery)))
+    throw new Error('Mock gallery checkout requires a non-production site and a demo publication.');
 
   async function syntheticDownload(original, hash) {
     if (!/^[0-9a-f]{64}$/.test(hash)) return null;
@@ -139,28 +97,23 @@ export function createServer(env = process.env) {
         ['POST /api/customer-quotation/decision', '/decision']
       ]).get(req.method + ' ' + url.pathname);
       if (quotationSuffix !== undefined) {
-        if (!quotationApi) { json(res, 503, { message: 'Quotation service is unavailable.' }); return; }
         const authorization = String(req.headers.authorization || '');
-        if (!/^Bearer [0-9a-f]{64}$/i.test(authorization)) { json(res, 404, { message: 'Quotation link is unavailable.' }); return; }
-        let body;
-        if (req.method === 'POST') {
-          requireSameOrigin(req, url);
-          body = await readBody(req, 1024);
-        }
-        const upstream = await fetch(new URL('/api/public/v1/quotations' + quotationSuffix, quotationApi),
-          { method: req.method, headers: { Authorization: authorization, 'Content-Type': 'application/json' },
-            body, redirect: 'error', signal: AbortSignal.timeout(8000) });
-        const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-          'Content-Type': upstream.ok && quotationSuffix === '/pdf' ? 'application/pdf' : 'application/json' };
-        if (upstream.ok && quotationSuffix === '/pdf') {
-          headers['Content-Disposition'] = 'attachment; filename="Studio-Quotation.pdf"';
-          res.writeHead(200, headers);
-          await pipeline(upstream.body, res);
+        const capability = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+        const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
+        if (quotationSuffix === '/pdf') {
+          const pdf = intake.quotations.customer(capability, 'pdf');
+          res.writeHead(200, { ...headers, 'Content-Type': 'application/pdf',
+            'Content-Disposition': 'attachment; filename="Studio-Quotation.pdf"' });
+          res.end(pdf);
         } else {
-          let value;
-          try { value = await upstream.json(); } catch { value = {}; }
-          if (!upstream.ok) { json(res, upstream.status, { message: value.error || 'Quotation link is unavailable.' }); return; }
-          json(res, upstream.status, value, headers);
+          let decision;
+          if (quotationSuffix === '/decision') {
+            requireSameOrigin(req, url);
+            try { decision = JSON.parse((await readBody(req, 1024)).toString()).decision; }
+            catch (error) { if (error.status) throw error; json(res, 400, { message: 'Select accept or decline.' }, headers); return; }
+          }
+          const result = intake.quotations.customer(capability, quotationSuffix === '/decision' ? 'decision' : 'view', decision);
+          json(res, result.pending && quotationSuffix === '/decision' ? 202 : 200, result.view, headers);
         }
         return;
       }
@@ -253,7 +206,6 @@ export function createServer(env = process.env) {
           }
         }
         const isDemo = !staffPath && galleryId === mockGallery;
-        const mockPath = '/api/public/v1/mock-gallery/' + galleryId + '/' + user?.clientId;
         function currentGallery(version, requireLegacyDownloads = false){
           if(clientAuth.current(req)?.clientId!==user?.clientId)return false;
           const row=intake.store.db.prepare('SELECT client_id,payload FROM galleries WHERE id=?').get(galleryId);
@@ -262,6 +214,10 @@ export function createServer(env = process.env) {
           return galleryIsAvailable(available)&&(!requireLegacyDownloads||available.presentation?.downloadsAllowed!==false)&&
             (!version||available.items.some(item=>item.versionId===version));
         }
+        function canDownload(version) {
+          return !staffPath && !isDemo && currentGallery(version, true) &&
+            intake.deliveryGrants.permits(galleryId, user.clientId, version);
+        }
         async function openOriginal(version){
           const original=await intake.mediaStorage.get(galleryId,version,'original')??
             intake.store.db.prepare('SELECT content,type FROM media WHERE gallery_id=? AND id=?').get(galleryId,version);
@@ -269,18 +225,26 @@ export function createServer(env = process.env) {
         }
         if(shop){
           if(!galleryCommerce||isDemo||staffPath){json(res,404,{message:'Gallery store unavailable.'});return;}
+          if(req.method==='POST')requireSameOrigin(req,url);
           await serveGalleryCommerce({req,res,url,route:shop.slice(2),publication:galleryId,user,
-            eligible:currentGallery,openPhoto:openOriginal,studio:studioGalleryRequest,readBody,json});
+            eligible:currentGallery,openPhoto:openOriginal,
+            exchange:(kind,data,id)=>intake.commerceExchange.request(galleryId,user.clientId,kind,data,id),readBody,json});
           return;
         }
         if(checkout){
           if(!isDemo){json(res,404,{message:'Checkout is unavailable.'});return;}
           if(!['GET','POST'].includes(req.method)){json(res,405,{message:'Method not allowed.'});return;}
-          const path = checkout[2] ? mockPath + '/orders/' + checkout[2] : mockPath + '/';
-          const body = req.method === 'POST' ? await readBody(req,4096) : undefined;
-          const response = await studioGalleryRequest(path,req.method,body);
-          const retryAfter = response.headers.get('Retry-After');
-          json(res,response.status,await response.json(),retryAfter ? {'Retry-After':retryAfter} : {});return;
+          let data = {};
+          if (req.method === 'POST') {
+            requireSameOrigin(req, url);
+            try { data = JSON.parse((await readBody(req, 4096)).toString()); }
+            catch (error) { if (error.status) throw error; json(res,400,{message:'Supply a valid checkout request.'});return; }
+            if (!data || typeof data !== 'object' || Array.isArray(data)) {
+              json(res,400,{message:'Supply a valid checkout request.'});return;
+            }
+          }
+          const result = intake.sandboxCheckout.checkout(user.clientId, req.method, checkout[2], data);
+          json(res, result.status, result.body, { 'Cache-Control': 'no-store' });return;
         }
         if(galleryPage&&req.method==='GET'){
           const requestedLimit = url.searchParams.get('limit');
@@ -296,14 +260,8 @@ export function createServer(env = process.env) {
           }
           const items = hasPage ? ordered.slice(start, start + limit) : ordered;
           const nextCursor = hasPage && start + limit < ordered.length ? items.at(-1).versionId : null;
-          const finalDeliveryAvailable=settings.downloadsAllowed!==false && !staffPath && !isDemo && await authorizeDownload(galleryId,user.clientId).catch(()=>false);
-          let demoCheckout = null;
-          if(isDemo){
-            try {
-              const response = await studioGalleryRequest(mockPath + '/');
-              if(response.ok) demoCheckout = await response.json();
-            } catch { /* Protected proofs remain available during a Studio outage. */ }
-          }
+          const finalDeliveryAvailable=settings.downloadsAllowed!==false && canDownload();
+          const demoCheckout = isDemo ? intake.sandboxCheckout.view(user.clientId) : null;
           if(!staffPath&&!currentGallery()){json(res,404,{message:'Gallery unavailable.'});return;}
           const proof=staffPath?null:intake.store.galleryProof(galleryId,user.clientId);
           const selected=new Set(proof?.list.items.map(item=>item.versionId));
@@ -311,20 +269,20 @@ export function createServer(env = process.env) {
             clientName:gallery.clientName??null,sessionDate:gallery.sessionDate??null,staffPreview:Boolean(staffPath&&!gallery.published),coverVersionId:settings.coverVersionId??ordered[0]?.versionId,
             coverPosition:settings.coverPosition??'center',photoCount:ordered.length,
             collections:settings.collectionOrder??[...new Set(ordered.map(item=>item.collection).filter(Boolean))],
-            expiresAt:gallery.expiresAt??null,finalDeliveryAvailable, ...(isDemo ? {demoCheckout} : {}),
+            expiresAt:gallery.expiresAt??null,finalDeliveryAvailable, ...(isDemo ? {demoCheckout,demoCheckoutPending:!demoCheckout} : {}),
             ...(galleryCommerce && !staffPath && !isDemo ? {galleryCommerce:true} : {}),
             items:items.map(({versionId,fileName,collection})=>({versionId,fileName,collection:collection??null,selected:selected.has(versionId)})),
             ...(hasPage && after === null ? {selectedVersions:[...selected]} : {}),
             ...(proof && after===null ? {proof} : {}),nextCursor});return;
         }
         if(archiveDownload&&req.method==='GET'){
-          if(isDemo||gallery.presentation?.downloadsAllowed===false||!await authorizeDownload(galleryId,user.clientId)||!currentGallery(undefined,true)){
+          if(!canDownload()){
             json(res,403,{code:'gallery_download_unavailable',message:'This gallery is not available for download.'});return;
           }
-          await sendGalleryArchive(res,gallery.items.map(item=>item.versionId),'Studio-Gallery.zip',async version=>{
-            if(!currentGallery(version,true)||!await authorizeDownload(galleryId,user.clientId,version))return null;
+          await sendGalleryArchive(res,gallery.items.map(item=>item.versionId).filter(version=>canDownload(version)),'Studio-Gallery.zip',async version=>{
+            if(!canDownload(version))return null;
             const original=await openOriginal(version);
-            if(!currentGallery(version,true)){
+            if(!canDownload(version)){
               original?.stream?.destroy();
               return null;
             }
@@ -340,12 +298,9 @@ export function createServer(env = process.env) {
             let authorized, hash;
             try {
               if(isDemo){
-                const response = await studioGalleryRequest(mockPath + '/downloads/' + version);
-                if(response.status !== 403 && response.status !== 404 && !response.ok)
-                  throw new Error('Demo download authorization is unavailable.');
-                if(response.ok) hash=(await response.json()).sha256;
+                hash = intake.sandboxCheckout.downloadHash(user.clientId, version);
                 authorized=typeof hash==='string';
-              } else authorized=await authorizeDownload(galleryId,user.clientId,version);
+              } else authorized=canDownload(version);
             }
             catch { json(res,503,{message:'Download authorization is temporarily unavailable. Try again shortly.'});return; }
             if(!authorized){json(res,403,{message:'This photograph is not available for download.'});return;}
@@ -358,6 +313,10 @@ export function createServer(env = process.env) {
             const original=await intake.mediaStorage.get(galleryId,version,'original')||legacy;
             if(!original||(!original.stream&&!original.content?.length)){
               json(res,503,{message:'The original photograph is temporarily unavailable.'});return;
+            }
+            if(!isDemo && !canDownload(version)){
+              original.stream?.destroy();
+              json(res,403,{message:'This photograph is not available for download.'});return;
             }
             const demoBytes = isDemo ? await syntheticDownload(original, hash) : null;
             if(isDemo && !demoBytes){json(res,403,{message:'This original is unavailable in demo checkout.'});return;}

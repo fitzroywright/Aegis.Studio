@@ -31,6 +31,34 @@ internal sealed class StudioWhatsAppConversations(StudioDatabase database, Studi
         admin.MapGet("/failed-events", (StudioWhatsAppSettings settings, StudioWhatsAppInbound inbound) =>
             settings.Enabled ? Results.Ok(inbound.Failures()) : Results.NotFound());
         admin.MapGet("/spending", (StudioWhatsAppBudget budget) => Results.Ok(budget.Summary()));
+        admin.MapGet("/public-site-status", async (IConfiguration config, StudioDatabase database,
+            StudioWhatsAppSettings settings, CancellationToken token) =>
+        {
+            bool enabled = settings.RealEnabled && config.GetValue<bool>("PublicSite:WhatsAppExchangeEnabled");
+            bool configured = PublicSiteSyncStatus.Source(config) is not null &&
+                config["PublicSite:IntegrationToken"] is { Length: >= 32 };
+            JsonElement? queue = null;
+            if (enabled && configured)
+            {
+                try
+                {
+                    using var site = new Aegis.Studio.Web.Intake.PublicSiteClient(config);
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(3));
+                    queue = await site.Get("/api/v1/whatsapp/status", deadline.Token);
+                }
+                catch (Exception) when (!token.IsCancellationRequested)
+                {
+                    // An unreachable integration does not affect core readiness.
+                }
+            }
+            return Results.Ok(new
+            {
+                enabled, configured, publicSiteReachable = queue.HasValue, queue,
+                lastSuccessfulRetrievalUtc = PublicSiteSyncStatus.LastSuccess(database, config, "WhatsApp event retrieval"),
+                lastSuccessfulAcknowledgmentUtc = PublicSiteSyncStatus.LastSuccess(database, config, "WhatsApp acknowledgments")
+            });
+        });
         admin.MapPost("/spending/reconcile", (BillingInput input, ClaimsPrincipal user, StudioWhatsAppSettings settings,
             StudioWhatsAppBudget budget) => Execute(() =>
         {

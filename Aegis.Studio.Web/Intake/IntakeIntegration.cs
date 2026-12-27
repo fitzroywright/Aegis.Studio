@@ -80,6 +80,24 @@ public sealed class PublicSiteClient : IDisposable
     {using var request=new HttpRequestMessage(HttpMethod.Put,path){Content=JsonContent.Create(data)};request.Headers.Add("Idempotency-Key",idempotencyKey);using var r=await http.SendAsync(request,ct);r.EnsureSuccessStatusCode();return await r.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:ct);}
     public async Task PutFile(string path,Stream content,string type,CancellationToken ct)
     {using var body=new StreamContent(content);body.Headers.ContentType=new(type);using var r=await http.PutAsync(path,body,ct);r.EnsureSuccessStatusCode();}
+    internal async Task<(byte[] Bytes,string? ContentType,string? Sha256)> WhatsAppMedia(Guid id, int limit, CancellationToken token)
+    {
+        using var response = await http.GetAsync($"/api/v1/whatsapp/media/{id:D}", HttpCompletionOption.ResponseHeadersRead, token);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength is long length && (length <= 0 || length > limit))
+            throw new InvalidDataException("WhatsApp attachment exceeds its allowed size.");
+        await using var input = await response.Content.ReadAsStreamAsync(token);
+        using var output = new MemoryStream();
+        byte[] chunk = new byte[8192];
+        int count;
+        while ((count = await input.ReadAsync(chunk, token)) > 0)
+        {
+            if (output.Length + count > limit) throw new InvalidDataException("WhatsApp attachment exceeds its allowed size.");
+            output.Write(chunk, 0, count);
+        }
+        string? sha256 = response.Headers.TryGetValues("X-Content-SHA256", out var hashes) ? hashes.SingleOrDefault() : null;
+        return (output.ToArray(), response.Content.Headers.ContentType?.MediaType, sha256);
+    }
     public async Task<byte[]> File(Guid id,CancellationToken ct)
     {using var r=await http.GetAsync($"/api/v1/attachments/{id:D}",HttpCompletionOption.ResponseHeadersRead,ct);r.EnsureSuccessStatusCode();if(r.Content.Headers.ContentLength>2_500_000)throw new InvalidOperationException("Attachment exceeds limit.");await using var s=await r.Content.ReadAsStreamAsync(ct);using var m=new MemoryStream();var buffer=new byte[8192];int n;while((n=await s.ReadAsync(buffer,ct))>0){if(m.Length+n>2_500_000)throw new InvalidOperationException("Attachment exceeds limit.");m.Write(buffer,0,n);}return m.ToArray();}
     public void Dispose()=>http.Dispose();
@@ -126,7 +144,7 @@ public sealed class WebsiteIntakeStore(StudioDatabase database,WorkspaceStore wo
             if(kind=="Booking")
             {
                 var start=p.GetProperty("startsAt").GetDateTimeOffset();var end=p.GetProperty("endsAt").GetDateTimeOffset();
-                BookingPriceSnapshot? price=null;decimal requiredDeposit=Math.Max(0,configuration.GetValue<decimal?>("BookingApi:RequiredDeposit")??0);
+                BookingPriceSnapshot? price=null;decimal requiredDeposit=Math.Max(0,configuration.GetValue<decimal?>("PublicSite:RequiredDeposit")??0);
                 if(p.TryGetProperty("pricingSnapshot",out var quote)&&quote.ValueKind==JsonValueKind.Object)
                 {
                     var requirements=quote.GetProperty("resourceRequirements").EnumerateObject().ToDictionary(x=>x.Name,x=>x.Value.GetInt32(),StringComparer.OrdinalIgnoreCase);

@@ -167,12 +167,16 @@ internal static class StudioWhatsAppWebhook
             "video" => Text(data, "caption")?.Trim() is { Length: > 0 } video ? video : "Video attachment",
             "document" => Text(data, "caption")?.Trim() is { Length: > 0 } document ? document : "Document attachment",
             "location" => string.Join("\n", new[] { Text(data, "name"), Text(data, "address"), Coordinates(data) }.Where(x => !string.IsNullOrEmpty(x))),
+            "reaction" => Text(data, "emoji") is { Length: > 0 } emoji ? "Reaction: " + emoji : "Reaction removed",
+            "button" => Text(data, "text") ?? "Button reply",
+            "interactive" => Text(Field(data, "button_reply"), "title") ?? Text(Field(data, "list_reply"), "title") ?? "Interactive reply",
             _ => "Unsupported WhatsApp message (" + type[..Math.Min(type.Length, 64)] + ")."
         };
         string? name = Text(Field(contact, "profile"), "name");
         return new(Text(message, "id")!, Text(contact, "wa_id") ?? Text(message, "from") ?? item.Participant,
             string.IsNullOrWhiteSpace(name) ? item.Participant : name[..Math.Min(150, name.Length)],
-            type, body, Timestamp(message, now), Text(Field(message, "context"), "id"),
+            type, body, Timestamp(message, now), Text(Field(message, "context"), "id") ??
+                (type == "reaction" ? Text(data, "message_id") : null),
             Text(message, "from_user_id") ?? Text(contact, "user_id"));
     }
 

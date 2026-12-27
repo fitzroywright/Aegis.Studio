@@ -54,8 +54,10 @@ function render(result) {
         block.append(title, text);
         return block;
     }));
-    document.querySelector('#response').hidden = result.status !== 'AwaitingAcceptance';
-    status.textContent = result.status === 'AwaitingAcceptance' ? 'Awaiting your decision' : result.status;
+    document.querySelector('#response').hidden = result.status !== 'AwaitingAcceptance' || result.decisionStatus === 'Pending';
+    status.textContent = result.decisionStatus === 'Pending' ? 'Decision recorded. Awaiting Studio confirmation.'
+        : result.decisionStatus === 'Rejected' ? 'Studio could not apply this decision. Contact the studio.'
+        : result.status === 'AwaitingAcceptance' ? 'Awaiting your decision' : result.status;
     quote.hidden = false;
 }
 

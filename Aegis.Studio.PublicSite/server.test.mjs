@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer as createHttpServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import sharp from 'sharp';
-import { createServer, sign } from './server.mjs';
+import { createServer } from './server.mjs';
 import { IntakeStore } from './intake-store.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -90,13 +89,6 @@ const bootstrap=await fetch(base+'/workday/bootstrap',{headers:{'X-Aegis-WorkDay
  assert.equal(acknowledged.status,200);
  const status=await fetch(base+'/workday/operations/'+operationId,{headers:{'X-Aegis-WorkDay-Token':deviceToken}});
  assert.equal((await status.json()).state,'Acknowledged');
-});
-test('signing binds method, path, exact body and idempotency key', () => {
-  const body = Buffer.from('{"ok":true}');
-  const expected = sign('secret', 'POST', '/api/public/v1/bookings', '1', 'nonce', body, 'booking-1');
-  assert.equal(expected.length, 64);
-  assert.notEqual(expected, sign('secret', 'POST', '/api/public/v1/bookings', '1', 'nonce', Buffer.from('{"ok":false}'), 'booking-1'));
-  assert.notEqual(expected, sign('secret', 'POST', '/api/public/v1/bookings', '1', 'nonce', body, 'booking-2'));
 });
 test('mock sign-in is absent and private gallery endpoints fail closed',async t=>{
  const origin=await fixture(t,{PUBLIC_DEMO_MODE:'false'});
@@ -237,30 +229,13 @@ test('gallery access expires from first publication without deleting photographs
  assert.equal((await publish()).status,409);
  assert.equal(db.prepare('select count(*) as count from media where gallery_id=?').get(publication).count,1);
 });
-test('linked customers download only after a fresh signed Studio authorization',async t=>{
+test('linked customers download only versions in a fresh outbound delivery grant',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'studio-download-test-'));
  const dbPath=join(directory,'intake.sqlite'), secret=randomBytes(32).toString('hex');
  const gallery='11111111-1111-4111-8111-111111111111',client='22222222-2222-4222-8222-222222222222',
   version='33333333-3333-4333-8333-333333333333',nextVersion='55555555-5555-4555-8555-555555555555';
- let authorized=false, failAuthorization=false, callCount=0, signatureValid=true;
- const nonces=new Set();
- const upstream=createHttpServer((req,res)=>{
-  callCount++;
-  const nonce=req.headers['x-studio-nonce'],timestamp=req.headers['x-studio-timestamp'];
-  signatureValid &&= req.headers['x-studio-client']==='reference-downloads' &&
-    req.headers['x-studio-signature']===sign(secret,'GET',req.url,timestamp,nonce,Buffer.alloc(0)) && !nonces.has(nonce);
-  nonces.add(nonce);
-  if(!signatureValid || !req.url.startsWith('/api/public/v1/gallery-downloads/'+gallery+'/'+client)){
-   res.writeHead(401).end();return;
-  }
-  if(failAuthorization){res.writeHead(503).end();return;}
-  res.writeHead(authorized?200:403,{'Content-Type':'application/json'}).end(JSON.stringify({authorized}));
- });
- await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
- t.after(()=>new Promise(resolve=>upstream.close(resolve)));
- const origin=await fixture(t,{INTAKE_DB_PATH:dbPath,STUDIO_GALLERY_API_ORIGIN:'http://127.0.0.1:'+upstream.address().port,
-  STUDIO_GALLERY_API_CLIENT:'reference-downloads',STUDIO_GALLERY_API_SECRET:secret,
-  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'gallery-publisher',secret,scopes:['gallery:publish']}])});
+ const origin=await fixture(t,{INTAKE_DB_PATH:dbPath,
+  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'gallery-publisher',secret,scopes:['gallery:publish','gallery:delivery:publish']}])});
  const store=new IntakeStore(dbPath);
  t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
  const signedIn=(subject,clientId)=>{
@@ -285,7 +260,6 @@ test('linked customers download only after a fresh signed Studio authorization',
  const download=page+'/items/'+version+'/download';
  assert.equal((await fetch(download)).status,401);
  assert.equal((await fetch(download,{headers:other})).status,404);
- assert.equal(callCount,0);
  assert.equal((await fetch(page+'/selections/'+nextVersion,{method:'PUT',
   headers:{...owner,Origin:origin,'Content-Type':'application/json'},body:'{"selected":true}'})).status,200);
  const firstPage=await (await fetch(page+'?limit=1',{headers:owner})).json();
@@ -298,7 +272,13 @@ test('linked customers download only after a fresh signed Studio authorization',
  assert.equal(secondPage.nextCursor,null);
  assert.equal((await fetch(page+'?after='+client,{headers:owner})).status,400);
  assert.equal((await fetch(download,{headers:owner})).status,403);
- authorized=true;
+ const grant=(generation,versionIds,expiresAt=new Date(Date.now()+90_000).toISOString())=>fetch(published+'/delivery-grant',{
+  method:'PUT',headers,body:JSON.stringify({clientId:client,generation,versionIds,expiresAt})});
+ assert.equal((await grant(1,[nextVersion])).status,200);
+ assert.equal((await fetch(download,{headers:owner})).status,403);
+ const originalExpiry=new Date(Date.now()+90_000).toISOString();
+ assert.equal((await grant(2,[version,nextVersion],originalExpiry)).status,200);
+ assert.equal((await grant(2,[version],originalExpiry)).status,409);
  assert.equal((await (await fetch(page,{headers:owner})).json()).finalDeliveryAvailable,true);
  const response=await fetch(download,{headers:owner});
  assert.equal(response.status,200);
@@ -341,10 +321,10 @@ test('linked customers download only after a fresh signed Studio authorization',
  assert.equal((await fetch(archive,{headers:owner})).status,403);
  assert.equal((await fetch(download,{headers:owner})).status,403);
  assert.equal((await configure(client,{...settings,downloadsAllowed:true})).status,200);
- failAuthorization=true;
- assert.equal((await fetch(download,{headers:owner})).status,503);
+ assert.equal((await grant(3,[])).status,200);
+ assert.deepEqual(await (await grant(2,[version,nextVersion],originalExpiry)).json(),{applied:false});
+ assert.equal((await fetch(download,{headers:owner})).status,403);
  assert.equal((await (await fetch(page,{headers:owner})).json()).finalDeliveryAvailable,false);
- assert.ok(signatureValid);
 });
 test('production refuses to start if mock gallery checkout is configured',()=>{
  assert.throws(()=>createServer({SESSION_SECRET:'test-only-session-secret-at-least-32-chars',
@@ -477,43 +457,67 @@ test('client proofs can be provisioned but not redeemed without verified sign-in
  assert.equal(status.status,'Pending');assert.equal('code' in status,false);
 });
 
-test('quotation bridge scopes bearer tokens to the three Studio quotation endpoints', async t => {
-  const calls = [];
-  const upstream = createHttpServer((request, response) => {
-    calls.push({ path: request.url, auth: request.headers.authorization, cookie: request.headers.cookie });
-    if (request.url.endsWith('/pdf')) {
-      response.writeHead(200, { 'Content-Type': 'application/pdf' });
-      response.end('%PDF-test');
-    } else {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ reference: 'Q-000101', total: 120 }));
-    }
+test('quotation exchange serves private revisions and durably records one decision without a Studio HTTP connection', async t => {
+  const origin = await fixture(t);
+  const provision = await fetch(origin + '/api/v1/admin/integration-keys', {
+    method: 'POST',
+    headers: { 'X-Site-Provisioning-Token': 'test-site-provisioning-token-at-least-32-chars', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Studio quotation worker',
+      scopes: ['quotations:publish', 'quotations:decisions:pull', 'quotations:decisions:ack'] })
   });
-  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => upstream.close(resolve)));
-  const origin = await fixture(t, { STUDIO_QUOTATION_API_ORIGIN: `http://127.0.0.1:${upstream.address().port}` });
-  const page = await fetch(origin + '/quotation/');
-  assert.equal(page.status, 200);
-  assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
-  assert.equal((await fetch(origin + '/api/customer-quotation')).status, 404);
+  assert.equal(provision.status, 201);
+  const integration = { Authorization: 'Bearer ' + (await provision.json()).secret, 'Content-Type': 'application/json' };
+  const token = randomBytes(32).toString('hex');
+  const capability = { Authorization: 'Bearer ' + token };
+  const series = '6afa80e0-55b9-4fdf-bda6-f522c5746e96';
+  const quoteId = '6e2b529b-deb1-47b0-a258-522938a95592';
+  const path = origin + '/api/v1/quotation-publications/' + series;
+  const customer = origin + '/api/customer-quotation';
+  const decisions = origin + '/api/v1/quotation-decisions';
+  const pdf = Buffer.from('%PDF-1.4\nquotation fixture');
+  const view = { revision: 1, reference: 'Q-17', status: 'AwaitingAcceptance', currency: 'JMD', lines: [], taxes: [] };
+  const publication = { quoteId, revision: 1, editVersion: 3,
+    grantHash: createHash('sha256').update(token).digest('hex'),
+    observedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 600_000).toISOString(), view, pdf: pdf.toString('base64') };
+  const put = value => fetch(path, { method: 'PUT', headers: integration, body: JSON.stringify(value) });
+  const decide = decision => fetch(customer + '/decision', { method: 'POST',
+    headers: { ...capability, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }) });
 
-  const headers = { Authorization: 'Bearer ' + 'A'.repeat(64), Cookie: 'private=ignored' };
-  const quote = await fetch(origin + '/api/customer-quotation', { headers });
-  assert.equal(quote.headers.get('cache-control'), 'no-store');
-  assert.equal((await quote.json()).reference, 'Q-000101');
-  assert.equal(calls[0].cookie, undefined);
-  assert.equal(calls[0].auth, headers.Authorization);
+  assert.equal((await fetch(path, { method: 'PUT', headers: capability, body: JSON.stringify(publication) })).status, 401);
+  assert.equal((await put(publication)).status, 200);
+  assert.equal((await put(publication)).status, 200);
+  assert.equal((await put({ ...publication, view: { ...view, currency: 'USD' } })).status, 409);
+  assert.equal((await fetch(origin + '/quotation/')).status, 200);
+  assert.equal((await fetch(customer)).status, 404);
+  assert.deepEqual(await (await fetch(customer, { headers: capability })).json(), view);
+  const download = await fetch(customer + '/pdf', { headers: capability });
+  assert.equal(download.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), pdf);
+  assert.equal((await fetch(customer + '/decision', { method: 'POST', headers: capability })).status, 403);
 
-  const rejected = await fetch(origin + '/api/customer-quotation/decision', { method: 'POST', headers });
-  assert.equal(rejected.status, 403);
-  const decision = await fetch(origin + '/api/customer-quotation/decision', {
-    method: 'POST', headers: { ...headers, Origin: origin }, body: '{"decision":"accept"}'
-  });
-  assert.equal(decision.status, 200);
-  const pdf = await fetch(origin + '/api/customer-quotation/pdf', { headers });
-  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
-  assert.equal(await pdf.text(), '%PDF-test');
-  assert.deepEqual(calls.map(call => call.path), ['/api/public/v1/quotations', '/api/public/v1/quotations/decision', '/api/public/v1/quotations/pdf']);
+  const posted = await decide('accept');
+  assert.equal(posted.status, 202);
+  assert.deepEqual(await posted.json(), { ...view, decisionStatus: 'Pending' });
+  assert.equal((await decide('accept')).status, 202);
+  assert.equal((await decide('decline')).status, 409);
+  const pending = (await (await fetch(decisions, { headers: integration })).json()).items;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].grantHash, publication.grantHash);
+  assert.equal(pending[0].editVersion, publication.editVersion);
+  const ack = (outcome, view) => fetch(decisions + '/' + pending[0].id + '/ack',
+    { method: 'POST', headers: integration, body: JSON.stringify({ outcome, view }) });
+  assert.equal((await ack('applied', { ...view, status: 'Declined' })).status, 400);
+  const accepted = { ...view, status: 'Accepted' };
+  assert.equal((await ack('applied', accepted)).status, 200);
+  assert.equal((await ack('applied', accepted)).status, 200);
+  assert.equal((await ack('rejected')).status, 409);
+  assert.deepEqual((await (await fetch(decisions, { headers: integration })).json()).items, []);
+  assert.deepEqual(await (await fetch(customer, { headers: capability })).json(), accepted);
+
+  assert.equal((await put({ quoteId, revision: 1, editVersion: 4 })).status, 200);
+  assert.deepEqual(await (await put(publication)).json(), { applied: false });
+  assert.equal((await fetch(customer + '/pdf', { headers: capability })).status, 404);
 });
 
 test('staff opens the real proof gallery with a single-use, read-only grant scoped to one publication',async t=>{
@@ -605,46 +609,45 @@ test('demo-only gallery preview cannot be promoted to a customer publication',as
  assert.equal((await post(api+'/'+id+'/publish',{})).status,409);
 });
 
-test('gallery commerce signs the verified client cart and authorizes every file in a paid ZIP',async t=>{
+test('gallery commerce exchanges the verified client cart and authorizes paid files without inbound Studio requests',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'studio-purchase-test-'));
  const dbPath=join(directory,'intake.sqlite'), secret=randomBytes(32).toString('hex');
  const gallery='11111111-1111-4111-8111-111111111111', client='22222222-2222-4222-8222-222222222222';
  const first='33333333-3333-4333-8333-333333333333', second='55555555-5555-4555-8555-555555555555';
  const order='66666666-6666-4666-8666-666666666666', otherId='44444444-4444-4444-8444-444444444444';
  let paid=false, uploaded, seen=[];
- const upstream=createHttpServer(async(req,res)=>{
-  const chunks=[];
-  for await(const chunk of req)chunks.push(chunk);
-  const bytes=Buffer.concat(chunks);
-  const signature=sign(secret,req.method,req.url,req.headers['x-studio-timestamp'],req.headers['x-studio-nonce'],bytes);
-  if(req.headers['x-studio-client']!=='gallery-test'||req.headers['x-studio-signature']!==signature){
-   res.writeHead(401).end();return;
-  }
-  if(req.url.startsWith('/api/public/v1/gallery-downloads/')){
-   res.writeHead(403,{'Content-Type':'application/json'}).end('{}');return;
-  }
-  const path=new URL(req.url,'http://localhost');
-  if(!path.pathname.startsWith('/api/public/v1/gallery-commerce/'+gallery+'/'+client)){
-   res.writeHead(404).end();return;
-  }
-  seen.push(path.pathname+path.search);
-  let status=200,data={enabled:true,products:[],eligibleVersions:[first,second],orders:[]};
-  if(req.method==='POST'){
-   uploaded=JSON.parse(bytes);
-   data={id:order,status:'Open'};
-  }
-  if(path.pathname.endsWith('/downloads')){
-   const version=path.searchParams.get('version');
-   data={versions:version?[first,second].filter(id=>id===version):[first,second]};
-   status=paid?200:403;
-  }
-  res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(data));
- });
- await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
- t.after(()=>new Promise(resolve=>upstream.close(resolve)));
- const origin=await fixture(t,{INTAKE_DB_PATH:dbPath,STUDIO_GALLERY_API_ORIGIN:'http://127.0.0.1:'+upstream.address().port,
-  STUDIO_GALLERY_API_CLIENT:'gallery-test',STUDIO_GALLERY_API_SECRET:secret,STUDIO_GALLERY_COMMERCE_ENABLED:'true',
-  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'publisher',secret,scopes:['gallery:publish']}])});
+ const origin=await fixture(t,{INTAKE_DB_PATH:dbPath,STUDIO_GALLERY_COMMERCE_ENABLED:'true',
+  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'publisher',secret,scopes:['gallery:publish','sandbox:commerce:pull','sandbox:commerce:ack']}])});
+ const exchangeHeaders={Authorization:'Bearer '+secret,'Content-Type':'application/json'};
+ const exchange=origin+'/api/v1/sandbox-commerce/events';
+ let working=false;
+ const timer=setInterval(async()=>{
+  if(working)return;
+  working=true;
+  try {
+   const {items}=await (await fetch(exchange,{headers:exchangeHeaders})).json();
+   for(const event of items){
+    assert.equal(event.publicationId,gallery);
+    assert.equal(event.clientId,client);
+    seen.push(event);
+    let status=200,body={enabled:true,products:[],eligibleVersions:[first,second],orders:[]};
+    if(event.kind==='cart'){
+     uploaded=event.payload;
+     body={id:order,status:'Open'};
+    }
+    if(event.kind==='downloads'){
+     const version=event.payload.version;
+     body=paid ? {versions:version?[first,second].filter(id=>id===version):[first,second],
+      authorizedUntil:new Date(Date.now()+20_000).toISOString()} : {message:'Payment required.'};
+     status=paid?200:403;
+    }
+    const ack=await fetch(exchange+'/'+event.id+'/ack',{method:'POST',headers:exchangeHeaders,
+     body:JSON.stringify({status,body,observedAt:new Date().toISOString()})});
+    assert.equal(ack.status,200);
+   }
+  }finally{working=false;}
+ },20);
+ t.after(()=>clearInterval(timer));
  const store=new IntakeStore(dbPath);
  t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
  const signIn=(subject,id)=>{
@@ -674,7 +677,7 @@ test('gallery commerce signs the verified client cart and authorizes every file 
  assert.equal(checkout.status,200);
  assert.equal(uploaded.email,'verified@example.invalid');
  const download=shop+'/orders/'+order+'/download';
- assert.equal((await fetch(download,{headers:owner})).status,403);
+ assert.equal((await fetch(download+'?version='+second,{headers:owner})).status,403);
  paid=true;
  const single=await fetch(download+'?version='+first,{headers:owner});
  assert.equal(single.status,200);
@@ -684,8 +687,8 @@ test('gallery commerce signs the verified client cart and authorizes every file 
  assert.equal(archive.headers.get('content-type'),'application/zip');
  const zipped=Buffer.from(await archive.arrayBuffer());
  assert.ok(zipped.includes(Buffer.from('Photograph-1.jpg'))&&zipped.includes(Buffer.from('Photograph-2.jpg')));
- assert.ok(seen.includes('/api/public/v1/gallery-commerce/'+gallery+'/'+client+'/orders/'+order+'/downloads?version='+first));
- assert.ok(seen.includes('/api/public/v1/gallery-commerce/'+gallery+'/'+client+'/orders/'+order+'/downloads?version='+second));
+ assert.ok(seen.some(event=>event.kind==='downloads'&&event.payload.version===first));
+ assert.ok(seen.some(event=>event.kind==='downloads'&&event.payload.version===second));
  assert.equal((await fetch(download+'?version='+otherId,{headers:owner})).status,404);
  assert.equal((await fetch(download,{headers:other})).status,404);
  const returned=await fetch(origin+'/gallery-payment-return/'+gallery+'?status=success&transaction_id=untrusted',{redirect:'manual'});

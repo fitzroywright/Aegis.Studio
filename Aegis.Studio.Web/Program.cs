@@ -231,6 +231,7 @@ if (whatsAppSettings.Enabled)
     builder.Services.AddSingleton<StudioWhatsAppChannel>();
     builder.Services.AddSingleton<global::Common.Messaging.IExternalMessageChannel>(sp => sp.GetRequiredService<StudioWhatsAppChannel>());
     builder.Services.AddHostedService<StudioWhatsAppWorker>();
+    if (!externalIntegrationsIsolated) builder.Services.AddHostedService<StudioWhatsAppPublicSiteWorker>();
 }
 global::Common.Messaging.Hosting.ServiceCollectionExtensions
     .AddCommonMessagingDiagnostics(builder.Services);
@@ -240,7 +241,6 @@ builder.Services.AddSingleton<JobAccessService>();
 builder.Services.AddSingleton<StudioStore>();
 builder.Services.AddSingleton<DemoSeedCoordinator>();
 builder.Services.AddSingleton<BookingStore>();
-builder.Services.AddSingleton<BookingApiAuthenticator>();
 builder.Services.AddSingleton<UserProfileStore>();
 builder.Services.AddSingleton<StudioInAppMessageStore>();
 builder.Services.AddSingleton<StudioEmployeeDirectoryStore>();
@@ -293,7 +293,11 @@ if (graphInboundEnabled) builder.Services.AddHostedService<InboundEmailWorker>()
 if (!externalIntegrationsIsolated || graphEmailEnabled || whatsAppSettings.Simulator is not null) builder.Services.AddHostedService<OutboundEmailWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.WebsiteIntakeWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.GalleryPushWorker>();
+if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.GalleryDeliveryWorker>();
+if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.SandboxCheckoutWorker>();
+if (!externalIntegrationsIsolated) builder.Services.AddHostedService<GalleryCommerceExchangeWorker>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Intake.GallerySelectionWorker>();
+if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.FrontDesk.QuotationExchangeWorker>();
 builder.Services.AddSingleton<Aegis.Studio.Web.Bookings.StudioPublicBookingCatalogStore>();
 builder.Services.AddHostedService<Aegis.Studio.Web.Bookings.BookingPromotionCleanup>();
 if (!externalIntegrationsIsolated) builder.Services.AddHostedService<Aegis.Studio.Web.Bookings.StudioPublicBookingCatalogPublisher>();
@@ -332,17 +336,10 @@ StudioOperationsEnhancements.EnsureSchema(
 app.Use(async (context, next) =>
 {
     bool api = context.Request.Path.StartsWithSegments("/api");
-    bool publicApi = context.Request.Path.StartsWithSegments("/api/public/v1");
     try
     {
         await next();
         if (!api || context.Response.HasStarted || context.Response.ContentType is not null) return;
-        if (publicApi)
-        {
-            if(context.Response.StatusCode==404)
-                await context.Response.WriteAsJsonAsync(new Aegis.Studio.Web.PublicApi.PublicV1Error("not_found","Unknown V1 resource.",context.TraceIdentifier));
-            return;
-        }
         if (StudioError.ForStatus(context.Response.StatusCode) is { } problem)
             await problem.ExecuteAsync(context);
     }
@@ -359,14 +356,7 @@ app.Use(async (context, next) =>
                 "This job is closed. Ask an Operations Manager to reopen it before editing its records.", "job_closed"),
             _ => StudioError.Unexpected(error)
         };
-        if (publicApi)
-        {
-            app.Logger.LogError(error,"Studio public API request failed ReferenceId={ReferenceId}",context.TraceIdentifier);
-            context.Response.StatusCode = problem.StatusCode == 500 ? 503 : problem.StatusCode;
-            await context.Response.WriteAsJsonAsync(new Aegis.Studio.Web.PublicApi.PublicV1Error(
-                "temporarily_unavailable","Studio could not finish the request. Use the reference when contacting support.",context.TraceIdentifier));
-        }
-        else await problem.ExecuteAsync(context);
+        await problem.ExecuteAsync(context);
     }
 });
 app.Use(async (context, next) =>
@@ -500,7 +490,8 @@ app.MapStudioPosHardening();
 app.MapStudioBusinessCalendar();
 app.MapStudioGalleries();
 app.MapClientGalleryLinkAdmin();
-Aegis.Studio.Web.PublicApi.PublicV1Endpoints.MapPublicV1(app);
+Aegis.Studio.Web.PublicApi.StudioPublicationEndpoints.MapStudioPublications(app);
+app.MapGalleryCommerce();
 Aegis.Studio.Web.PublicApi.PublicWebhookWorker.EnsureSchema(app.Services.GetRequiredService<StudioDatabase>());
 
 app.MapGet("/api/email/status", async (global::Common.Messaging.Channels.MicrosoftGraph.MicrosoftGraphMailboxClient client, global::Common.Messaging.Channels.MicrosoftGraph.MicrosoftGraphEmailOptions options, UnroutedEmailStore unrouted, CancellationToken cancellationToken) =>
@@ -519,7 +510,6 @@ app.MapGet("/api/email/status", async (global::Common.Messaging.Channels.Microso
         unroutedCount = unrouted.GetOpen().Count
     });
 });
-app.MapGet("/api/booking-security/status", (BookingApiAuthenticator authentication) => Results.Ok(authentication.GetStatus())).RequireAuthorization();
 
 app.MapGet("/api/workspaces", (ClaimsPrincipal user, StudioStore store, WorkspaceAccessService access) =>
 {
@@ -768,22 +758,14 @@ app.MapPost("/api/jobs/{id:guid}/pipeline-transition", (Guid id, PipelineJobTran
     }));
 
 app.MapGet("/api/bookings", (BookingStore store) => Results.Ok(store.GetAll()));
-app.MapGet("/api/bookings/{id:guid}", (Guid id, HttpContext context, BookingStore store, BookingApiAuthenticator security) => { if (!security.IsAuthorized(context)) return Results.Unauthorized(); return store.Get(id) is Booking booking ? Results.Ok(new { booking, payments = store.GetPayments(id) }) : Results.NotFound(); }).AllowAnonymous();
-// Website intake joins the same pending booking/deposit flow as FrontDesk.
-app.MapPost("/api/bookings", PublicBookingEndpoints.Create).AllowAnonymous();
-app.MapPost("/api/public/booking-requests", PublicBookingEndpoints.Create).AllowAnonymous();
-app.MapPost("/api/public/booking-requests/{id:guid}/payment-confirmations", PublicBookingEndpoints.RecordDeposit).AllowAnonymous();
-app.MapGet("/api/public/booking-requests/{id:guid}", (Guid id,HttpContext context,BookingApiAuthenticator security,StudioDatabase database)=>
-{
-    if(!security.IsAuthorized(context))return Results.Unauthorized();
-    var pending=new FrontDeskBookingRequestStore(database).GetAll().FirstOrDefault(x=>x.Id==id);
-    return pending is null?Results.NotFound():Results.Ok(new{pending.Id,pending.Status,pending.JobId,pending.RecordedDeposit,pending.Request.RequiredDeposit});
-}).AllowAnonymous();
+app.MapGet("/api/bookings/{id:guid}", (Guid id, BookingStore store) =>
+    store.Get(id) is Booking booking
+        ? Results.Ok(new { booking, payments = store.GetPayments(id) })
+        : Results.NotFound()).RequireAuthorization();
 app.MapPut("/api/bookings/{id:guid}/status", (Guid id, UpdateBookingStatusRequest request, BookingStore store, NotificationService notifications) =>
 {
     if (store.Get(id) is null) return Results.NotFound(); Booking booking = store.UpdateStatus(id, request.Status); notifications.PublishToAll("BookingChanged", $"Booking status: {booking.SessionType}", $"Booking for {booking.ClientName} is now {booking.Status}.", "Booking", id.ToString("D")); return Results.Ok(booking);
 });
-app.MapPost("/api/bookings/{id:guid}/payment-confirmations", PublicBookingEndpoints.RecordBookingPayment).AllowAnonymous();
 
 app.MapGet("/api/jobs/{jobId:guid}/pos/sales", (Guid jobId, ClaimsPrincipal user, StudioStore studio, StudioPosStore pos, JobAccessService access) =>
 {
@@ -923,5 +905,15 @@ app.MapPut("/api/admin/job-roles/{code}/active", (string code, bool active, Clai
     try { workers.SetJobRoleActive(code, active); return Results.Ok(); }
     catch (KeyNotFoundException exception) { return Results.NotFound(new { error = exception.Message }); }
 }).RequireAuthorization();
-app.MapFallbackToFile("index.html").RequireAuthorization();
+app.MapFallback("{*path:nonfile}", (HttpContext context) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api"))
+    {
+        return Results.NotFound();
+    }
+
+    return Results.File(Path.Combine(app.Environment.WebRootPath, "index.html"), "text/html");
+})
+.WithMetadata(new HttpMethodMetadata(["GET", "HEAD"]))
+.RequireAuthorization();
 app.Run();

@@ -172,10 +172,30 @@ public sealed class CommercialFinanceTests
         Assert.Equal(2, revision.Revision);
         Assert.Equal(QuotationStatus.Superseded, quotes.GetCommercial(issued.Id).Status);
         Assert.Throws<KeyNotFoundException>(() => quotes.FromToken(firstToken));
-        var sent = quotes.Act(revision.Id, QuotationAction.Send, new(null), "cashier", "https://studio.example/");
+        var sent = quotes.Act(revision.Id, QuotationAction.Send, new(null), "cashier", "https://studio.example/",
+            waitForPublication: true);
         var token = Token(fixture.Connection, sent.Id);
-        var accepted = quotes.Act(sent.Id, QuotationAction.Accept, new(null), "Customer", null, publicToken: token);
-        var duplicate = quotes.Act(sent.Id, QuotationAction.Accept, new(null), "Customer", null, publicToken: token);
+        var publication = Assert.Single(quotes.QuotationPublications("https://studio.example"));
+        Assert.Equal(sent.Id, publication.Quote.Id);
+        Assert.NotNull(publication.GrantHash);
+        string DeliveryStatus()
+        {
+            using var command = new NpgsqlCommand("""
+                select e.status from studio_quotation_deliveries d join studio_outbound_email e on e.id=d.delivery_id
+                where d.quotation_id=$1
+                """, fixture.Connection);
+            command.Parameters.AddWithValue(sent.Id);
+            return Assert.IsType<string>(command.ExecuteScalar());
+        }
+        Assert.Equal("WaitingForQuotationPublication", DeliveryStatus());
+        quotes.ConfirmQuotationPublication("https://studio.example", publication);
+        Assert.Equal("Pending", DeliveryStatus());
+        var decision = new WebsiteQuotationDecision(Guid.NewGuid(), sent.SeriesId, sent.Id, sent.Revision,
+            sent.EditVersion, publication.GrantHash!, "accept");
+        Assert.Throws<InvalidOperationException>(() => quotes.ApplyWebsiteDecision(decision with { GrantHash = new string('0', 64) }));
+        Assert.Throws<InvalidOperationException>(() => quotes.ApplyWebsiteDecision(decision with { Revision = 1 }));
+        var accepted = quotes.ApplyWebsiteDecision(decision);
+        var duplicate = quotes.ApplyWebsiteDecision(decision);
         Assert.Equal(accepted.DecisionAt, duplicate.DecisionAt);
         Assert.Equal("Secure quotation link", duplicate.DecisionMethod);
         Assert.NotEmpty(accepted.TermsVersion!);

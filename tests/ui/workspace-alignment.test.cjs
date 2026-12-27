@@ -146,7 +146,13 @@ test('Pipeline shows stage groups with schedule and task on timeline and calenda
  const dom=new JSDOM('<div id="generic"></div><div id="conversation"></div>',{runScripts:'outside-only',url:'https://studio.test'});
  const w=dom.window;w.eval(fs.readFileSync(path.join(root,'studio-message-card.js'),'utf8'));w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};w.genericView=dom.window.document.getElementById('generic');w.conversationView=dom.window.document.getElementById('conversation');w.activateNavigation=()=>{};w.esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  w.studioRememberPeople=()=>{};w.studioFirstName=value=>value;
- const today=new Date();const time=new Date(today.getFullYear(),today.getMonth(),today.getDate()+1,10).toISOString();const end=new Date(today.getFullYear(),today.getMonth(),today.getDate()+1,12).toISOString();
+ const calendarToday=new Date(2026,11,23,12).getTime();
+ w.Date=class extends w.Date {
+  constructor(...args){super(...(args.length ? args : [calendarToday]));}
+  static now(){return calendarToday;}
+ };
+ const time=new Date(2026,11,24,10).toISOString();
+ const end=new Date(2026,11,24,12).toISOString();
  const requests=[];
  w.json=async(url,options)=>{requests.push(url);if(options)return {id:'new'};if(url==='/api/jobs')return [{id:'job',title:'Wedding',status:'Needs Scheduling',clientName:'Brown'}];if(url.startsWith('/api/schedule/entries?'))return [{id:'shoot',jobId:'job',title:'Wedding shoot',startsAtUtc:time,endsAtUtc:end,resourceIds:['photographer'],status:'Scheduled'},{id:'general',jobId:null,title:'Studio booking',startsAtUtc:time,endsAtUtc:end,resourceIds:[],status:'Tentative'}];if(url==='/api/operations/activities')return [{id:'task',jobId:'job',title:'Confirm location',scheduledAtUtc:time,dueAtUtc:time,status:'NotStarted'}];if(url==='/api/schedule/resources')return [{id:'photographer',name:'Taberfa',resourceType:'Staff',isActive:true}];if(url==='/api/auth/me')return {user:{isAdministrator:true}};if(url==='/api/workspaces')return [{id:'workspace',name:'Weddings'}];throw Error(url);};
  for(const file of ['studio-dialog.js','calendar-layouts.js','studio-status-order.js','subject-picker.js','studio-page.js','scheduling.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));

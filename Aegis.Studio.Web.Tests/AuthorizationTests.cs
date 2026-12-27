@@ -8,13 +8,7 @@ public sealed class AuthorizationTests
 {
     [Theory]
     [InlineData("/api/auth/login")]
-    [InlineData("/api/bookings")]
-    [InlineData("/api/bookings/{id:guid}")]
-    [InlineData("/api/bookings/{id:guid}/payment-confirmations")]
     [InlineData("/api/auth/options")]
-    [InlineData("/api/public/booking-requests")]
-    [InlineData("/api/public/booking-requests/{id:guid}")]
-    [InlineData("/api/public/booking-requests/{id:guid}/payment-confirmations")]
     [InlineData("/api/engineering/diagnostics/run")]
     [InlineData("/api/engineering/diagnostics/runs")]
     [InlineData("/api/engineering/diagnostics/runs/{runId:guid}")]
@@ -30,7 +24,19 @@ public sealed class AuthorizationTests
     [InlineData("/api/security/roles")]
     [InlineData("/api/workflows")]
     [InlineData("/api/schedule/entries")]
+    [InlineData("/api/bookings")]
+    [InlineData("/api/bookings/{id:guid}")]
     public void InternalRoutesAreNotApprovedAnonymous(string route)
+    {
+        Assert.False(AuthorizationAuditPolicy.IsApprovedAnonymousPath(route));
+    }
+
+    [Theory]
+    [InlineData("/api/bookings/{id:guid}/payment-confirmations")]
+    [InlineData("/api/public/booking-requests")]
+    [InlineData("/api/public/booking-requests/{id:guid}")]
+    [InlineData("/api/public/booking-requests/{id:guid}/payment-confirmations")]
+    public void RetiredBookingAliasesAreAbsentFromTheAnonymousInventory(string route)
     {
         Assert.False(AuthorizationAuditPolicy.IsApprovedAnonymousPath(route));
     }

@@ -9,17 +9,16 @@ import { IntakeStore } from '../../../Aegis.Studio.PublicSite/intake-store.mjs';
 const chunks=[];
 for await(const chunk of process.stdin)chunks.push(chunk);
 const fixture=JSON.parse(Buffer.concat(chunks).toString());
-assert.equal(new URL(fixture.studio).hostname,'127.0.0.1');
 const key=randomBytes(32).toString('hex');
 const root=mkdtempSync(join(tmpdir(),'studio-gallery-http-journey-'));
 const database=join(root,'site.sqlite');
 const server=createServer({
   SESSION_SECRET:key, INTAKE_DB_PATH:database, STUDIO_GALLERY_COMMERCE_ENABLED:'true',
-  STUDIO_GALLERY_API_ORIGIN:fixture.studio, STUDIO_GALLERY_API_CLIENT:'gallery-test',
-  STUDIO_GALLERY_API_SECRET:fixture.secret,
-  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'gallery-journey-publisher',secret:key,scopes:['gallery:publish']}])
+  PUBLIC_API_KEYS_JSON:JSON.stringify([{id:'gallery-journey-publisher',secret:key,scopes:['gallery:publish']},
+    {id:'studio-poller',secret:fixture.secret,scopes:['sandbox:commerce:pull','sandbox:commerce:ack']}])
 });
 await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+console.log('http://127.0.0.1:'+server.address().port);
 const store=new IntakeStore(database);
 try {
   const origin='http://127.0.0.1:'+server.address().port;
@@ -73,7 +72,8 @@ try {
   assert.equal((await get(orderUri+'/download')).status,403);
   assert.equal((await get(orderUri,stranger)).status,404);
   assert.equal((await read(await post(orderUri+'/reconcile',{}))).status,'Pending');
-  assert.equal((await fetch(fixture.studio+'/fixture/payments/capture',{method:'POST'})).status,204);
+  console.log('capture');
+  await new Promise(resolve=>setTimeout(resolve,5100));
   const paid=await read(await post(orderUri+'/reconcile',{}));
   assert.equal(paid.status,'Paid');
   assert.equal(paid.fulfillment,'Queued');

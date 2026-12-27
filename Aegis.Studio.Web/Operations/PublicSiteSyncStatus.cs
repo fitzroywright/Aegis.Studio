@@ -29,13 +29,34 @@ public static class PublicSiteSyncStatus
         q.ExecuteNonQuery();
     }
 
-    public static DateTimeOffset? LastSuccess(StudioDatabase database, IConfiguration configuration)
+    public static DateTimeOffset? LastSuccess(StudioDatabase database, IConfiguration configuration, string? channel = null)
     {
         string? source = Source(configuration);
         if (source is null) return null;
         using var c = database.OpenConnection();
-        using var q = new NpgsqlCommand("select max(succeeded_at_utc) from studio_public_site_sync_status where source=$1", c);
+        using var q = new NpgsqlCommand("select max(succeeded_at_utc) from studio_public_site_sync_status where source=$1 and ($2::text is null or channel=$2)", c);
         q.Parameters.AddWithValue(source);
+        q.Parameters.AddWithValue(channel is null ? DBNull.Value : channel);
         return q.ExecuteScalar() is DateTime time ? new DateTimeOffset(DateTime.SpecifyKind(time, DateTimeKind.Utc)) : null;
+    }
+
+    public static IReadOnlyDictionary<string, DateTime> SuccessfulExchanges(
+        StudioDatabase database, IConfiguration configuration)
+    {
+        var exchanges = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        string? source = Source(configuration);
+        if (source is null) return exchanges;
+
+        using var connection = database.OpenConnection();
+        using var command = new NpgsqlCommand("""
+            select channel, succeeded_at_utc
+            from studio_public_site_sync_status where source = $1
+            order by channel
+            """, connection);
+        command.Parameters.AddWithValue(source);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            exchanges.Add(reader.GetString(0), reader.GetDateTime(1));
+        return exchanges;
     }
 }

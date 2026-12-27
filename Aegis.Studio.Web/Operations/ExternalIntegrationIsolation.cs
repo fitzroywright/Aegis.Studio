@@ -41,6 +41,10 @@ public static class ExternalIntegrationIsolation
             ["PublicSite:PollingEnabled"] = "false",
             ["PublicSite:GalleryPushEnabled"] = "false",
             ["PublicSite:SelectionPollingEnabled"] = "false",
+            ["PublicSite:QuotationExchangeEnabled"] = "false",
+            ["PublicSite:FinalDeliveryExchangeEnabled"] = "false",
+            ["PublicSite:SandboxCheckoutExchangeEnabled"] = "false",
+            ["PublicSite:SandboxCommerceExchangeEnabled"] = "false",
             ["PublicSite:BookingCatalogPublishingEnabled"] = "false",
             ["Accounting:Export:Enabled"] = "false"
         });

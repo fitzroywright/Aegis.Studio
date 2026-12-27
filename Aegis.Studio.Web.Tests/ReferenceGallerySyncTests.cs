@@ -137,34 +137,46 @@ public sealed class ReferenceGallerySyncTests
     }
 
     [StudioPostgresFact]
-    public void DownloadRequiresTheCurrentPublishedVersionClientAndFinancialRelease()
+    public async Task OutboundDeliveryGrantsFollowCurrentClientVersionsAndFinancialRelease()
     {
         using var f = new GalleryFixture();
-        new StudioAccountsStore(f.Context.Database).EnsureSchema();
+        var database = f.Context.Database;
+        new StudioAccountsStore(database).EnsureSchema();
         f.Export("Published");
         f.Sql("insert into studio_financial_events(id,job_id,kind,amount,created_at_utc) values(gen_random_uuid(),$1,'Charge',1000,now())", f.Context.Job);
-
-        void Authorize(Guid client, Guid? version)
+        var configuration = new ConfigurationBuilder().AddConfiguration(Config()).AddInMemoryCollection(
+            new Dictionary<string, string?> { ["PublicSite:CustomerDownloadsEnabled"] = "true" }).Build();
+        var grants = new List<JsonElement>();
+        using var site = new PublicSiteClient(configuration, new Handler(async request =>
         {
-            using var connection = f.Context.Database.OpenConnection();
-            using var transaction = connection.BeginTransaction();
-            PublicV1Store.AuthorizeReferenceDownload(connection, transaction, f.Publication, client, version, "reference-test");
-            transaction.Commit();
+            Assert.Equal(HttpMethod.Put, request.Method);
+            Assert.EndsWith($"/galleries/{f.Publication:D}/delivery-grant", request.RequestUri!.AbsolutePath);
+            var grant = await request.Content!.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(f.Client, grant.GetProperty("clientId").GetGuid());
+            grants.Add(grant);
+            return Json(new { applied = true });
+        }));
+        var worker = new GalleryDeliveryWorker(database, configuration, NullLogger<GalleryDeliveryWorker>.Instance);
+
+        async Task<Guid[]> Refresh()
+        {
+            f.Sql("update studio_gallery_delivery_sync set checked_at=now()-interval '2 minutes'");
+            await worker.Synchronize(site, CancellationToken.None);
+            return grants[^1].GetProperty("versionIds").EnumerateArray().Select(value => value.GetGuid()).ToArray();
         }
 
-        Assert.Equal(404, Assert.Throws<PublicApiException>(() => Authorize(Guid.NewGuid(), f.Version)).Status);
-        Assert.Equal(404, Assert.Throws<PublicApiException>(() => Authorize(f.Client, Guid.NewGuid())).Status);
-        Assert.Equal(403, Assert.Throws<PublicApiException>(() => Authorize(f.Client, f.Version)).Status);
+        Assert.Empty(await Refresh());
         f.Sql("insert into studio_financial_events(id,job_id,kind,amount,created_at_utc) values(gen_random_uuid(),$1,'Payment',1000,now())", f.Context.Job);
-
-        Authorize(f.Client, null);
-        Authorize(f.Client, f.Version);
-        Assert.Equal(1L, f.Scalar("select count(*) from studio_operational_audit where action='ClientFinalDownloadAuthorized'"));
-
+        Assert.Equal(new[] { f.Version }, await Refresh());
+        Assert.InRange(grants[^1].GetProperty("expiresAt").GetDateTimeOffset(),
+            DateTimeOffset.UtcNow.AddSeconds(90), DateTimeOffset.UtcNow.AddSeconds(120));
         f.Sql("insert into studio_financial_events(id,job_id,kind,amount,created_at_utc) values(gen_random_uuid(),$1,'Refund',-100,now())", f.Context.Job);
-        Assert.Equal(403, Assert.Throws<PublicApiException>(() => Authorize(f.Client, f.Version)).Status);
+        Assert.Empty(await Refresh());
+        f.Sql("insert into studio_financial_events(id,job_id,kind,amount,created_at_utc) values(gen_random_uuid(),$1,'Payment',100,now())", f.Context.Job);
+        Assert.Equal(new[] { f.Version }, await Refresh());
         f.Sql("update studio_gallery_exports set state='Revoked' where publication_id=$1", f.Publication);
-        Assert.Equal(404, Assert.Throws<PublicApiException>(() => Authorize(f.Client, f.Version)).Status);
+        Assert.Empty(await Refresh());
+        Assert.Equal(5, grants.Select(value => value.GetProperty("generation").GetInt64()).Distinct().Count());
     }
 
     [StudioPostgresFact]
@@ -383,6 +395,7 @@ public sealed class ReferenceGallerySyncTests
         GallerySelectionWorker Worker()=>new(f.Context.Database,config,NullLogger<GallerySelectionWorker>.Instance);
         await Worker().Synchronize(site,CancellationToken.None);
         Assert.Equal(new[]{"/api/v1/gallery-selections","/api/v1/gallery-selections?cursor=50","/api/v1/gallery-selections?cursor=100"},paths);
+        Assert.Empty(PublicSiteSyncStatus.SuccessfulExchanges(f.Context.Database, config));
         Assert.DoesNotContain(ids[0],attempts);Assert.Contains(ids[101],acknowledged);
         Assert.Equal(100,acknowledged.Count);
         Assert.Equal(101L,f.Scalar("select count(*) from studio_website_gallery_selections"));
@@ -394,6 +407,7 @@ public sealed class ReferenceGallerySyncTests
         Assert.Equal(102,acknowledged.Count);Assert.Equal(2,attempts.Count(x=>x==ids[1]));
         Assert.Equal(102L,f.Scalar("select count(*) from studio_website_gallery_selections"));
         Assert.Equal(102L,f.Scalar("select count(*) from studio_messages where external_message_id like 'gallery-selection:%'"));
+        Assert.Contains(GallerySelectionWorker.SyncChannel, PublicSiteSyncStatus.SuccessfulExchanges(f.Context.Database, config).Keys);
     }
 
     [StudioPostgresFact]
@@ -654,6 +668,7 @@ public sealed class ReferenceGallerySyncTests
             new GlobalOperationalRoleStore(Context.Database).EnsureSchema();
             new StudioEmployeeDirectoryStore(Context.Database).EnsureSchema();
             WorkflowSchema.Ensure(Context.Database);
+            PublicSiteSyncStatus.EnsureSchema(Context.Database);
             Sql("set studio.demo_seed='true'");
             Sql("alter table studio_conversations add column if not exists client_id uuid null references studio_clients(id)");
             // Apply the actual additive gallery migration twice, including upgrade compatibility.

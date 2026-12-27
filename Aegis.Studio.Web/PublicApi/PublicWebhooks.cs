@@ -12,7 +12,8 @@ namespace Aegis.Studio.Web.PublicApi;
 public static class PublicWebhookSigning
 {
     public static string Sign(string secret, string timestamp, string eventId, string payload)
-        => PublicV1Signing.Sign(secret, timestamp + "\n" + eventId + "\n" + payload);
+        => Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret),
+            Encoding.UTF8.GetBytes(timestamp + "\n" + eventId + "\n" + payload))).ToLowerInvariant();
     public static TimeSpan RetryDelay(int attempt) => TimeSpan.FromSeconds(Math.Min(3600, 15 * Math.Pow(2, Math.Clamp(attempt - 1, 0, 8))));
 }
 
