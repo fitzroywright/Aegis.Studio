@@ -300,7 +300,7 @@ public sealed class DemoStaffAuthenticationTests
         finally { await app.StopAsync(); }
     }
 
-    private sealed class Fixture : IAsyncDisposable
+    internal sealed class Fixture : IAsyncDisposable
     {
         private readonly NpgsqlConnection admin;
         private readonly string schema;

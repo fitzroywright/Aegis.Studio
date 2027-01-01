@@ -44,3 +44,21 @@ test('retired demo login follows only the holding response',async t=>{
  assert.deepEqual(JSON.parse(requests.at(-1).request.body),{userName:'studio.admin',password:''});
  assert.deepEqual(navigation,['/coming-soon']);
 });
+
+test('linked directory is opt-in, and switching providers never reuses a password', async t=>{
+ const {w,d,requests,submit}=await fixture(t,{defaultSource:'LocalDatabase',linkedDirectory:true});
+ const method=d.getElementById('source'),password=d.getElementById('password');
+ assert.equal(method.value,'LocalDatabase');
+ password.value='local fixture';
+ method.value='ActiveDirectory';
+ method.dispatchEvent(new w.Event('change'));
+ assert.equal(password.value,'');
+ assert.equal(d.getElementById('recoveryToggle').hidden,true);
+ d.getElementById('userName').value='staff';
+ password.value='directory fixture';
+ await submit();
+ assert.equal(JSON.parse(requests.at(-1).request.body).source,'ActiveDirectory');
+ method.value='LocalDatabase';
+ method.dispatchEvent(new w.Event('change'));
+ assert.equal(d.getElementById('recoveryToggle').hidden,false);
+});

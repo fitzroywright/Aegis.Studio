@@ -15,6 +15,22 @@ namespace Aegis.Studio.Web.Authentication;
 
 public static class AuthenticationEndpoints
 {
+    private static AuthenticationResult AuthenticateDirectory(IServiceProvider services, LoginRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Password)) return AuthenticationResult.Failed();
+        try
+        {
+            return services.GetRequiredService<IAuthenticator>().Authenticate(request.UserName, request.Password);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException and not OperationCanceledException)
+        {
+            // Provider exceptions may contain sensitive directory diagnostics.
+            services.GetRequiredService<ILoggerFactory>().CreateLogger("StudioDirectory")
+                .LogWarning("Directory authentication unavailable.");
+            return AuthenticationResult.Failed(AuthenticationFailure.ProviderUnavailable);
+        }
+    }
+
     public static void MapStudioAuthentication(this WebApplication app)
     {
         var mock = StudioAuthenticationProvider.ReadMockOptions(app.Configuration.GetSection("MockAuthentication"),
@@ -23,12 +39,17 @@ public static class AuthenticationEndpoints
         if (mock.Enabled && !mockEnabled) throw new InvalidOperationException("Mock authentication requires an explicitly isolated Development or Demo environment.");
         bool entraEnabled = app.Configuration.GetValue("Authentication:Entra:Enabled", false);
         string provider = StudioAuthenticationProvider.Resolve(app.Configuration, mockEnabled, entraEnabled);
+        bool linkedDirectory = provider == "LocalDatabase" && !mockEnabled && !entraEnabled &&
+            app.Configuration.GetValue("Authentication:LinkedDirectory", false) &&
+            app.Configuration.GetValue("AuthenticationPlugin:Enabled", false) &&
+            app.Configuration.GetValue("AuthenticationPlugin:Settings:RequireExplicitUpn", false);
         string? privateAdministrator = app.Configuration["MockAuthentication:PrivateAdministratorLogin"];
         app.MapGet("/api/auth/options", () => Results.Ok(new
         {
             defaultUserName = provider == "Mock" ? mock.Identities.FirstOrDefault(identity =>
                 StudioPreviewAccess.IsRetiredLogin(identity.LoginName))?.LoginName ?? "" : "",
             defaultSource = provider,
+            linkedDirectory,
             demoAccountsEnabled = DemoStaffAuthentication.CanManage(mock, provider)
         })).AllowAnonymous();
 
@@ -40,9 +61,11 @@ public static class AuthenticationEndpoints
                 await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
                 return Results.Ok(new { comingSoon = true });
             }
-            if (provider == "EntraId" || !StudioAuthenticationProvider.AcceptsSource(provider, request.Source))
+            // A missing source retains the existing local contract. Never retry a password against another store.
+            bool useLinkedDirectory = linkedDirectory && request.Source == "ActiveDirectory";
+            if (provider == "EntraId" || (!useLinkedDirectory && !StudioAuthenticationProvider.AcceptsSource(provider, request.Source)))
                 return Results.BadRequest(new { error = "Use the configured sign-in service." });
-            AuthenticationResult result = provider switch
+            AuthenticationResult result = useLinkedDirectory ? AuthenticateDirectory(services, request) : provider switch
             {
                 "ActiveDirectory" => services.GetService<IAuthenticator>()?.Authenticate(request.UserName, request.Password)
                     ?? AuthenticationResult.Failed(AuthenticationFailure.ProviderUnavailable),
@@ -53,7 +76,7 @@ public static class AuthenticationEndpoints
             if (!result.IsAuthenticated) return Results.Unauthorized();
             try
             {
-                ClaimsPrincipal? principal = await StudioSignIn.CreatePrincipalAsync(result.Identity!, services, context.RequestAborted, result.UserInfo);
+                ClaimsPrincipal? principal = await StudioSignIn.CreatePrincipalAsync(result.Identity!, services, context.RequestAborted, result.UserInfo, useLinkedDirectory);
                 if (principal is null) return Results.Json(new { error = "This account has no approved Studio access." }, statusCode: 403);
                 await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal,
                     new AuthenticationProperties { IsPersistent = false, AllowRefresh = true });
@@ -150,13 +173,35 @@ public static class StudioSignIn
     }
 
     public static async Task<ClaimsPrincipal?> CreatePrincipalAsync(VerifiedIdentity identity, IServiceProvider services,
-        CancellationToken cancellationToken, ApplicationUserInfo? profile = null)
+        CancellationToken cancellationToken, ApplicationUserInfo? profile = null, bool linkedDirectory = false)
     {
         if (StudioPreviewAccess.IsRetiredLogin(identity.LoginName)) return null;
         var provisioning = services.GetRequiredService<Common.Security.Services.AccountProvisioningService>();
-        var account = provisioning.Provision(identity, AccountPopulation.Staff).Account;
+        SecurityAccount account;
+        if (linkedDirectory)
+        {
+            if (identity.ProviderKind != AuthenticationProviderKind.ActiveDirectory ||
+                identity.Key.ProviderId != "active-directory") return null;
+            try
+            {
+                account = provisioning.Provision(identity, AccountPopulation.Staff, allowAutomaticCreation: false).Account;
+            }
+            catch (InvalidOperationException)
+            {
+                // Missing, revoked, stale or wrong-population bindings cannot sign in.
+                return null;
+            }
+            if (account.Status != SecurityAccountStatus.Active) return null;
+        }
+        else account = provisioning.Provision(identity, AccountPopulation.Staff).Account;
         if (StudioPreviewAccess.IsRetiredLogin(account.LoginName)) return null;
-        SyncDirectoryProfile(identity,profile,services);
+        // A linked identity proves access to an existing account. It never imports roles or a new employee.
+        IReadOnlyList<string> groups = identity.GroupNames;
+        if (linkedDirectory)
+            groups = identity.Claims.TryGetValue("ad.domain-admin", out string? domain) && domain == identity.Key.ScopeId
+                ? ["ad-domain-admins:" + domain] : [];
+        if (linkedDirectory) profile = null;
+        else SyncDirectoryProfile(identity,profile,services);
         if (account.Status is SecurityAccountStatus.Disabled or SecurityAccountStatus.Suspended) return null;
         List<Claim> claims = [new(ClaimTypes.NameIdentifier, account.LoginName), new(ClaimTypes.Name, account.DisplayName), new("login_name", account.LoginName)];
         claims.AddRange(AccountSecurityHosting.SessionClaims(account, identity));
@@ -167,9 +212,9 @@ public static class StudioSignIn
         {
             var roles = new GlobalOperationalRoleStore(services.GetRequiredService<StudioDatabase>());
             var decision = await new PermissionAuthorizer(roles).AuthorizeAsync(
-                AuthorizationSubject.Create(account.LoginName, identity.GroupNames), StudioPermissions.Access, cancellationToken);
+                AuthorizationSubject.Create(account.LoginName, groups), StudioPermissions.Access, cancellationToken);
             if (!decision.Allowed) return null;
-            claims.AddRange(identity.GroupNames.Select(g => new Claim("directory_group", g)));
+            claims.AddRange(groups.Select(g => new Claim("directory_group", g)));
             claims.AddRange(decision.EffectiveRoles.Select(r => new Claim(ClaimTypes.Role, r)));
         }
         return new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
@@ -194,5 +239,8 @@ public static class StudioSignIn
     }
 }
 
-public sealed record LoginRequest(string UserName, string Password = "", string? Source = null);
+public sealed record LoginRequest(string UserName, string Password = "", string? Source = null)
+{
+    public override string ToString() => "LoginRequest [redacted]";
+}
 

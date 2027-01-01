@@ -14,6 +14,7 @@ public static class StudioRoleNames
     public const string User = "User";
     public const string FrontDesk = "Front Desk";
     public const string OperationsManager = "Operations Manager";
+    public const string StudioAdmin = "Studio Admin";
     public const string Administrator = "Administrator";
     public const string FinanceManager = "Finance Manager";
     public const string ProductionManager = "Production Manager";
@@ -63,6 +64,7 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
 
     private static readonly Guid UserRoleId = Guid.Parse("f40f8c48-233b-49f4-a1d3-5ba85d6fc002");
     private static readonly Guid FrontDeskRoleId = Guid.Parse("f40f8c48-233b-49f4-a1d3-5ba85d6fc001");
+    private static readonly Guid StudioAdminRoleId = Guid.Parse("c5418c77-3c47-4fae-9615-707aa323fbf8");
     private static readonly Guid AdministratorRoleId = Guid.Parse("f40f8c48-233b-49f4-a1d3-5ba85d6fc003");
     private static readonly Guid OperationsManagerRoleId = Guid.Parse("f40f8c48-233b-49f4-a1d3-5ba85d6fc004");
 
@@ -276,6 +278,7 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
 
     public GlobalOperationalRole UpdateRole(Guid roleId,GlobalOperationalRoleDefinitionRequest request)
     {
+        if(roleId==StudioAdminRoleId) throw new InvalidOperationException("Studio Admin is a protected role.");
         if(roleId==AdministratorRoleId)
             throw new InvalidOperationException("The built-in Administrator role is required and cannot be edited or retired.");
         (string name,string? description,string[] permissions)=ValidateDefinition(request);
@@ -394,7 +397,7 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();
         command.CommandText = """
-            select r.name
+            select r.name,r.id
             from studio_global_operational_role_members m
             join studio_global_operational_roles r on r.id=m.role_id
             where m.is_active and r.is_active and lower(m.user_name)=lower($1)
@@ -402,9 +405,7 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
             """;
         command.Parameters.AddWithValue(subjectId.Trim());
         using NpgsqlDataReader reader = command.ExecuteReader();
-        List<string> results = [];
-        while (reader.Read()) results.Add(reader.GetString(0));
-        return Task.FromResult<IReadOnlyCollection<string>>(results);
+        return Task.FromResult(ReadEffectiveRoleKeys(reader));
     }
 
     public Task<IReadOnlyCollection<string>> GetRoleKeysForGroupsAsync(IReadOnlyCollection<string> groupNames, CancellationToken cancellationToken = default)
@@ -413,7 +414,7 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
         using NpgsqlConnection connection = database.OpenConnection();
         using NpgsqlCommand command = connection.CreateCommand();
         command.CommandText = """
-            select distinct r.name
+            select distinct r.name,r.id
             from studio_directory_group_roles g
             join studio_global_operational_roles r on r.id=g.role_id
             where r.is_active and lower(g.group_name)=any($1)
@@ -421,9 +422,21 @@ public sealed class GlobalOperationalRoleStore : IAuthorizationStore
             """;
         command.Parameters.AddWithValue(groupNames.Select(group => group.Trim().ToLowerInvariant()).ToArray());
         using NpgsqlDataReader reader = command.ExecuteReader();
-        List<string> results = [];
-        while (reader.Read()) results.Add(reader.GetString(0));
-        return Task.FromResult<IReadOnlyCollection<string>>(results);
+        return Task.FromResult(ReadEffectiveRoleKeys(reader));
+    }
+
+    private static IReadOnlyCollection<string> ReadEffectiveRoleKeys(NpgsqlDataReader reader)
+    {
+        HashSet<string> roles = new(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read())
+        {
+            string name = reader.GetString(0);
+            roles.Add(name);
+            // Existing authorization policies require the built-in role claim. Never elevate a name alone.
+            if (reader.GetGuid(1) == StudioAdminRoleId && name == StudioRoleNames.StudioAdmin)
+                roles.Add(StudioRoleNames.Administrator);
+        }
+        return roles;
     }
 
     public Task<IReadOnlyCollection<RoleDefinition>> GetRolesAsync(IReadOnlyCollection<string> roleKeys, CancellationToken cancellationToken = default)

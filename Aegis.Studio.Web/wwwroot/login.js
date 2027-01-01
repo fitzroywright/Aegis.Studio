@@ -1,5 +1,6 @@
 const loginForm = document.getElementById('loginForm');
 const userName = document.getElementById('userName');
+let source = null;
 const password = document.getElementById('password');
 const signInButton = document.getElementById('signInButton');
 const error = document.getElementById('error');
@@ -20,6 +21,16 @@ document.getElementById('togglePassword').addEventListener('click', () => {
         const provider = authenticationOptions.defaultSource;
         if (!['ActiveDirectory', 'LocalDatabase', 'Mock', 'EntraId'].includes(provider))
             throw Error('Sign-in is not configured. Contact your administrator.');
+        if (provider === 'LocalDatabase' && authenticationOptions.linkedDirectory === true) {
+            const template = document.getElementById('directoryChoice');
+            source = template.content.getElementById('source');
+            template.replaceWith(template.content);
+            source.addEventListener('change', () => {
+                password.value = '';
+                error.textContent = '';
+                document.getElementById('recoveryToggle').hidden = source.value !== 'LocalDatabase';
+            });
+        }
         const redirect = provider === 'EntraId';
         const mock = provider === 'Mock';
         userName.required = !redirect;
@@ -48,7 +59,7 @@ loginForm.addEventListener('submit', async event => {
     try {
         const response = await fetch('/api/auth/login', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userName: userName.value.trim(), password: password.disabled ? '' : password.value })
+            body: JSON.stringify({ source: source?.value, userName: userName.value.trim(), password: password.disabled ? '' : password.value })
         });
         if (response.status === 401) throw Error('The user name or password was not accepted.');
         if (response.status === 429) throw Error('Too many sign-in attempts. Wait a minute and try again.');

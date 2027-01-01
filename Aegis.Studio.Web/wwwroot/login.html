@@ -20,8 +20,10 @@ h1 {font-size:clamp(29px,2.1vw,40px);letter-spacing:-.035em;line-height:1.2;marg
 .form-field {display:block;font-size:15px;font-weight:600;margin:0 0 23px}
 .input-wrap {display:flex;align-items:center;position:relative;margin-top:9px}
 .input-wrap svg {position:absolute;left:17px;width:21px;height:21px;stroke:#344054;pointer-events:none}
-input {width:100%;height:52px;padding:0 50px;border:1px solid rgba(255,255,255,.65);border-radius:9px;font:400 16px Inter,"Segoe UI",Arial,sans-serif;color:#101828;background:rgba(255,255,255,.4)}
-input:focus {outline:2px solid #9dc1e8;outline-offset:1px}
+input {padding:0 50px}
+input,select {width:100%;height:52px;border:1px solid rgba(255,255,255,.65);border-radius:9px;font:400 16px Inter,"Segoe UI",Arial,sans-serif;color:#101828;background:rgba(255,255,255,.4)}
+select {padding:0 12px; margin-top:9px}
+input:focus,select:focus {outline:2px solid #9dc1e8;outline-offset:1px}
 .toggle-password {position:absolute;right:12px;border:0;background:transparent;padding:8px;cursor:pointer;color:#344054;display:grid;place-items:center}
 .toggle-password svg {position:static;width:20px;height:20px}
 #signInButton,#recoverButton {display:grid;place-items:center;text-decoration:none;width:100%;height:54px;margin-top:2px;border:0;border-radius:8px;background:#222529;color:white;font:600 18px Inter,"Segoe UI",Arial,sans-serif;cursor:pointer}
@@ -42,6 +44,14 @@ input:focus {outline:2px solid #9dc1e8;outline-offset:1px}
 <h1>Welcome to Studio</h1>
 <p id="signInHelp" class="intro">Sign in to access your workspace.</p>
 <form id="loginForm">
+<template id="directoryChoice">
+<label class="form-field">Sign in with
+<select id="source">
+<option value="LocalDatabase">Local Studio account</option>
+<option value="ActiveDirectory">Active Directory</option>
+</select>
+</label>
+</template>
 <label class="form-field" id="userNameLabel" for="userName">Username
 <span class="input-wrap"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3"/></svg><input id="userName" autocomplete="username" required placeholder="Enter your username"></span>
 </label>
@@ -56,7 +66,7 @@ input:focus {outline:2px solid #9dc1e8;outline-offset:1px}
 </div>
 </section>
 </main>
-  <script src="/login.js?v=coming-soon-v1" defer></script>
+  <script src="/login.js?v=linked-directory-v1" defer></script>
 
 
 </body>
