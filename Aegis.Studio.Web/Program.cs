@@ -119,7 +119,7 @@ if (storageTarget.Kind is StorageTargetKind.LocalFolder or StorageTargetKind.Net
         RootPath = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, storageTarget.RootPath!))
     };
 }
-builder.Services.AddCommonStorage(storageTarget);
+NfsAccess.Register(builder.Services, builder.Configuration, storageTarget);
 
 builder.Services.AddCommonDiagnostics();
 builder.Services.AddSingleton(new DiagnosticLevelExecutionOptions

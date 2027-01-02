@@ -39,6 +39,16 @@ For development the repository default uses `.`, resolved from the Studio conten
 `NetworkFolder` is a production deployment option only. Configure it in `appsettings.Production.json` or production deployment configuration; do not place NetworkFolder settings in base or Development configuration.
 
 
+#### Guarded Linux NFS 4.1
+
+For an NFS deployment set both `Storage:NetworkFolder:NfsMount` (absolute Linux mountpoint) and `Storage:NetworkFolder:ExpectedNfsSource` (the exact server and export shown in mountinfo). Set `Storage:NetworkFolder:RootPath` to an existing private directory below the mount. Set `Storage:MediaArchivePath` to its existing `media-archive` subdirectory. Supply all values through the service environment. Keep deployment addresses and credentials out of the repository.
+
+Use a systemd automount over an empty, inaccessible local mountpoint. The service must run unprivileged. Require hard NFS 4.1, TCP, AUTH_SYS, nodev, nosuid and noexec. A missing mount, wrong source, nested mount or linked root must fail closed. Restrict writes to the application. Do not grant interactive clients direct write access to storage metadata or application objects.
+
+Existing object keys and versions are retained. In guarded mode, archive registration and verification use paths relative to `media-archive/{jobId:N}/` with the immutable job ID supplied by Studio. Check any previous archive registrations before enabling this mode. Archive manifests describe names, lengths and timestamps. Use independent content digests to verify migrations.
+
+The provider limits concurrent I/O to eight operations with a 30-second deadline per operation or read chunk and three seconds per readiness probe. Hard NFS calls can remain pending in the kernel after the caller receives an error. Slots stay reserved while work is outstanding. Check the object and version before retrying a timed-out write. Storage readiness should fail when unavailable. Keep non-storage functions running and avoid restart loops based on dependency readiness alone.
+
 ### SharePoint
 
 ```json

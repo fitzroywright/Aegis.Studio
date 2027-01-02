@@ -207,26 +207,8 @@ public sealed class AttachmentStore
         ArgumentNullException.ThrowIfNull(attachment);
         if(Get(attachment.Id)?.StorageStatus=="Quarantined")throw new InvalidOperationException("Attachment is quarantined and cannot be opened.");
 
-        string cachePath = Path.Combine(deliveryCacheRoot, attachment.StoredName);
-        if (File.Exists(cachePath))
-        {
-            return cachePath;
-        }
-
-        using Stream source = storage
-            .OpenReadAsync(attachment.StoredName)
-            .GetAwaiter()
-            .GetResult();
-        using FileStream destination = new(
-            cachePath,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.Read,
-            128 * 1024,
-            FileOptions.SequentialScan);
-        source.CopyTo(destination);
-        destination.Flush();
-        return cachePath;
+        return Aegis.Studio.Web.Storage.DeliveryCache.Materialize(deliveryCacheRoot, attachment.StoredName, attachment.Size,
+            () => storage.OpenReadAsync(attachment.StoredName).GetAwaiter().GetResult());
     }
 
     public Task<StorageHealth> CheckStorageHealthAsync(

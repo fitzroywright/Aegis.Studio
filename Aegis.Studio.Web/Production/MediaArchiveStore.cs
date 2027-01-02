@@ -8,13 +8,15 @@ public sealed class MediaArchiveStore
 {
     private readonly StudioDatabase database;
     private readonly string mediaRoot;
+    private readonly bool jobScoped;
 
     public MediaArchiveStore(StudioDatabase database, IConfiguration configuration, IWebHostEnvironment environment)
     {
         this.database = database;
         string configured = configuration["Storage:MediaArchivePath"] ?? string.Empty;
         mediaRoot = string.IsNullOrWhiteSpace(configured) ? Path.Combine(environment.ContentRootPath, "MediaArchive") : configured;
-        Directory.CreateDirectory(mediaRoot);
+        jobScoped = configuration["Storage:NetworkFolder:ExpectedNfsSource"] != null;
+        if (!jobScoped) Directory.CreateDirectory(mediaRoot);
     }
 
     public IReadOnlyList<MediaArchiveRecord> GetForJob(Guid jobId)
@@ -26,17 +28,32 @@ public sealed class MediaArchiveStore
 
     public MediaArchiveRecord Register(Guid jobId, MediaArchiveRegistrationRequest request)
     {
+        if (request.ShootId is Guid shoot)
+        {
+            using var connection = database.OpenConnection();
+            using var command = new NpgsqlCommand("select exists(select 1 from studio_shoot_sessions where job_id=$1 and id=$2)", connection);
+            command.Parameters.AddWithValue(jobId);
+            command.Parameters.AddWithValue(shoot);
+            if (command.ExecuteScalar() is not true) throw new InvalidOperationException("Invalid job session.");
+        }
         string relative = NormalizeRelativePath(request.RelativePath);
         string? backup = string.IsNullOrWhiteSpace(request.BackupRelativePath) ? null : NormalizeRelativePath(request.BackupRelativePath);
+        if (string.Equals(relative, backup, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Backup and original must be separate.");
         MediaArchiveRecord value = new(Guid.NewGuid(),jobId,request.ShootId,relative,backup,0,0,null,null,null,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow);
         Save(value); return value;
     }
 
-    public MediaArchiveRecord Verify(Guid id)
+    internal async Task<MediaArchiveRecord?> VerifyAsync(Guid jobId, Guid id, Storage.NfsAccess? access, CancellationToken token)
     {
-        MediaArchiveRecord current = Get(id) ?? throw new KeyNotFoundException("Media archive record was not found.");
-        Verification primary = VerifyDirectory(current.RelativePath);
-        Verification? backup = current.BackupRelativePath is null ? null : VerifyDirectory(current.BackupRelativePath);
+        MediaArchiveRecord? current = Get(id);
+        if (current == null || current.JobId != jobId) return null;
+        if (jobScoped && access == null) throw new InvalidOperationException("Media storage is unavailable.");
+        (Verification, Verification?) Scan() =>
+            (VerifyDirectory(jobId, current.RelativePath),
+             current.BackupRelativePath is null ? null : VerifyDirectory(jobId, current.BackupRelativePath));
+        var (primary, backup) = access == null ? Scan() : await access.Run(_ => Task.FromResult(Scan()), token);
+        token.ThrowIfCancellationRequested();
         MediaArchiveRecord updated = current with
         {
             FileCount=primary.FileCount,TotalBytes=primary.TotalBytes,ManifestSha256=primary.ManifestSha256,
@@ -57,11 +74,11 @@ public sealed class MediaArchiveStore
         command.CommandText="select exists(select 1 from studio_media_archives where shoot_id=$1 and backup_verified_at_utc is not null and file_count>0)"; command.Parameters.AddWithValue(shootId); return command.ExecuteScalar() is bool value && value;
     }
 
-    private Verification VerifyDirectory(string relativePath)
+    private Verification VerifyDirectory(Guid jobId, string relativePath)
     {
-        string full = Resolve(relativePath);
+        string full = Resolve(mediaRoot, jobId, relativePath, jobScoped);
         if (!Directory.Exists(full)) throw new DirectoryNotFoundException($"Media directory does not exist: {relativePath}");
-        string[] files = Directory.GetFiles(full,"*",SearchOption.AllDirectories).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
+        string[] files = Enumerate(full).OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
         long total = files.Sum(x=>new FileInfo(x).Length);
         using SHA256 sha = SHA256.Create();
         foreach(string file in files)
@@ -91,18 +108,42 @@ public sealed class MediaArchiveStore
         foreach(object? item in values) command.Parameters.AddWithValue(item??DBNull.Value); command.ExecuteNonQuery();
     }
 
-    private string Resolve(string relative)
+    private static IEnumerable<string> Enumerate(string directory)
     {
-        string root = Path.GetFullPath(mediaRoot); string full = Path.GetFullPath(Path.Combine(root,relative));
-        if (!full.StartsWith(root + Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase) && !string.Equals(full,root,StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Media path must remain inside the configured media archive root.");
-        return full;
+        foreach (var item in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+        {
+            if (item.LinkTarget != null) throw new InvalidOperationException("Linked media is not allowed.");
+            if (item is DirectoryInfo child)
+            {
+                foreach (string file in Enumerate(child.FullName)) yield return file;
+            }
+            else yield return item.FullName;
+        }
+    }
+
+    internal static string Resolve(string root, Guid jobId, string relative, bool jobScoped)
+    {
+        string path = Path.GetFullPath(root);
+        if (new DirectoryInfo(path).LinkTarget != null) throw new InvalidOperationException("Linked archive.");
+        string subpath = NormalizeRelativePath(relative);
+        if (jobScoped) subpath = $"{jobId:N}/{subpath}";
+        foreach (string part in subpath.Split('/'))
+        {
+            path = Path.Combine(path, part);
+            if (new DirectoryInfo(path).LinkTarget != null) throw new InvalidOperationException("Linked media.");
+        }
+        return path;
     }
 
     private static string NormalizeRelativePath(string value)
     {
-        if (string.IsNullOrWhiteSpace(value)) throw new InvalidOperationException("Media relative path is required.");
-        string result=value.Trim().Replace('\\','/').TrimStart('/'); if (result.Contains("..",StringComparison.Ordinal)) throw new InvalidOperationException("Parent path traversal is not allowed."); return result;
+        string result = (value ?? "").Trim().Replace('\\','/');
+        if (result.Contains(':') || result.Split('/').Any(x =>
+            string.IsNullOrWhiteSpace(x) || x is "." or ".." || x.Any(char.IsControl)))
+            throw new InvalidOperationException("Use a relative path inside the media directory.");
+        return result;
     }
+
     private static MediaArchiveRecord Read(NpgsqlDataReader r)=>new(r.GetGuid(0),r.GetGuid(1),r.IsDBNull(2)?null:r.GetGuid(2),r.GetString(3),r.IsDBNull(4)?null:r.GetString(4),r.GetInt32(5),r.GetInt64(6),r.IsDBNull(7)?null:r.GetString(7),r.IsDBNull(8)?null:r.GetFieldValue<DateTimeOffset>(8),r.IsDBNull(9)?null:r.GetFieldValue<DateTimeOffset>(9),r.GetFieldValue<DateTimeOffset>(10),r.GetFieldValue<DateTimeOffset>(11));
     private sealed record Verification(int FileCount,long TotalBytes,string ManifestSha256,DateTimeOffset VerifiedAtUtc);
 }

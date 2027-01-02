@@ -411,7 +411,25 @@ public static class ProductionReadiness
             checks.Add(new ProductionReadinessCheck("Common.Storage target", false, "Studio could not verify file storage. Ask a Studio administrator to check the configured storage."));
         }
 
-        checks.Add(CheckStorage("Media archive", configuration["Storage:MediaArchivePath"], Path.Combine(environment.ContentRootPath,"Storage","media"), logger));
+        if (services.GetService<Storage.NfsAccess>() is { } nfs)
+        {
+            try
+            {
+                checks.Add(await nfs.Run(_ =>
+                {
+                    string archive = Path.Combine(nfs.Root, "media-archive");
+                    if (!Directory.Exists(archive) || new DirectoryInfo(archive).LinkTarget != null)
+                        throw new IOException();
+                    return Task.FromResult(CheckStorage("Media archive", archive, archive, logger, create: false));
+                }, token, TimeSpan.FromSeconds(3)));
+            }
+            catch (StorageException)
+            {
+                checks.Add(new ProductionReadinessCheck("Media archive", false, "Media archive unavailable."));
+            }
+        }
+        else
+            checks.Add(CheckStorage("Media archive", configuration["Storage:MediaArchivePath"], Path.Combine(environment.ContentRootPath,"Storage","media"), logger));
 
         bool production = !environment.IsDevelopment();
         bool requireHttps = configuration.GetValue("Security:RequireHttps", true);
@@ -420,12 +438,12 @@ public static class ProductionReadiness
         return new ProductionReadinessReport(checks.All(x => x.Passed), environment.EnvironmentName, DateTimeOffset.UtcNow, checks);
     }
 
-    private static ProductionReadinessCheck CheckStorage(string name, string? configuredPath, string fallback, ILogger logger)
+    private static ProductionReadinessCheck CheckStorage(string name, string? configuredPath, string fallback, ILogger logger, bool create = true)
     {
         try
         {
             string path = string.IsNullOrWhiteSpace(configuredPath) ? fallback : Path.GetFullPath(configuredPath);
-            Directory.CreateDirectory(path);
+            if (create) Directory.CreateDirectory(path);
             string probe = Path.Combine(path, ".studio-write-probe-" + Guid.NewGuid().ToString("N"));
             File.WriteAllText(probe, "ok");
             File.Delete(probe);

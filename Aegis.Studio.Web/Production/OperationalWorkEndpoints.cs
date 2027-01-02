@@ -150,7 +150,22 @@ public static class OperationalWorkEndpoints
 
         app.MapGet("/api/jobs/{jobId:guid}/media-archives", (Guid jobId,ClaimsPrincipal user,JobAccessService access,StudioDatabase database,IConfiguration configuration,IWebHostEnvironment environment) => access.HasPermission(user,jobId,"ViewJob")?Results.Ok(new MediaArchiveStore(database,configuration,environment).GetForJob(jobId)):Results.Forbid()).RequireAuthorization();
         app.MapPost("/api/jobs/{jobId:guid}/media-archives", (Guid jobId,MediaArchiveRegistrationRequest request,ClaimsPrincipal user,JobAccessService access,StudioDatabase database,IConfiguration configuration,IWebHostEnvironment environment) => { if(!access.HasPermission(user,jobId,"ManageProduction")) return Results.Forbid(); try{return Results.Ok(new MediaArchiveStore(database,configuration,environment).Register(jobId,request));}catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); } }).RequireAuthorization();
-        app.MapPost("/api/jobs/{jobId:guid}/media-archives/{id:guid}/verify", (Guid jobId,Guid id,ClaimsPrincipal user,JobAccessService access,StudioDatabase database,IConfiguration configuration,IWebHostEnvironment environment) => { if(!access.HasPermission(user,jobId,"ManageProduction")) return Results.Forbid(); try{MediaArchiveRecord value=new MediaArchiveStore(database,configuration,environment).Verify(id); return value.JobId==jobId?Results.Ok(value):Results.NotFound();}catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) { return StudioError.Validation(exception.Message); } }).RequireAuthorization();
+        app.MapPost("/api/jobs/{jobId:guid}/media-archives/{id:guid}/verify", async (
+            Guid jobId, Guid id, ClaimsPrincipal user, JobAccessService access, StudioDatabase database,
+            IConfiguration configuration, IWebHostEnvironment environment, HttpContext context) =>
+        {
+            if (!access.HasPermission(user, jobId, "ManageProduction")) return Results.Forbid();
+            try
+            {
+                var store = new MediaArchiveStore(database, configuration, environment);
+                var value = await store.VerifyAsync(jobId, id, context.RequestServices.GetService<Storage.NfsAccess>(), context.RequestAborted);
+                return value == null ? Results.NotFound() : Results.Ok(value);
+            }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or DirectoryNotFoundException)
+            {
+                return StudioError.Validation(exception.Message);
+            }
+        }).RequireAuthorization();
 
         app.MapGet("/api/workspaces/{workspaceId:guid}/performance", (
             Guid workspaceId,

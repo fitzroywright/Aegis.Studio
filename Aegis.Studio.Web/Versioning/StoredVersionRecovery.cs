@@ -30,6 +30,7 @@ public sealed class StoredVersionRecovery(IFileStorage storage, IWebHostEnvironm
                     return await versions.OpenReadAsync(version.StoredPath, cancellationToken);
                 }
             }
+            if (storage is Storage.NfsStorage) throw;
             foreach (string root in new[] { Path.Combine(environment.ContentRootPath, "VersionStore"), Path.Combine(environment.ContentRootPath, "Storage", "VersionStore") })
             {
                 string boundary = Path.GetFullPath(root) + Path.DirectorySeparatorChar;

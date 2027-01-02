@@ -145,10 +145,8 @@ public sealed class StudioMessageAttachmentStore
 
     public string GetPhysicalPath(StudioMessageAttachment attachment)
     {
-        string path=Path.Combine(deliveryCacheRoot,attachment.StoredName);if(File.Exists(path))return path;
-        using Stream source=storage.OpenReadAsync(attachment.StoredName).GetAwaiter().GetResult();
-        using FileStream destination=new(path,FileMode.Create,FileAccess.Write,FileShare.Read);
-        source.CopyTo(destination);destination.Flush();return path;
+        return Aegis.Studio.Web.Storage.DeliveryCache.Materialize(deliveryCacheRoot, attachment.StoredName, attachment.Size,
+            () => storage.OpenReadAsync(attachment.StoredName).GetAwaiter().GetResult());
     }
 
     private static StudioMessageAttachment Read(NpgsqlDataReader r)=>new(
